@@ -217,7 +217,19 @@ mod tests {
     fn refresh_reuses_updates_and_removes_files() {
         let root = tempdir().unwrap();
         let code = root.path().join("demo.rs");
-        fs::write(&code, "pub struct UniqueExample;\n").unwrap();
+        std::fs::write(&code, "pub struct UniqueExample;\n").unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["add", "demo.rs"])
+            .status()
+            .unwrap();
         let session_dir = root.path().join(".oneloop/sessions");
         fs::create_dir_all(&session_dir).unwrap();
         let log = session_dir.join("sample.jsonl");
@@ -258,6 +270,18 @@ mod tests {
         let root = tempdir().unwrap();
         let file = root.path().join("demo.rs");
         fs::write(&file, "pub struct ConfigExample;\n").unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["add", "demo.rs"])
+            .status()
+            .unwrap();
         let path = cache_path(&root.path().canonicalize().unwrap());
         refresh(root.path()).unwrap();
         let mut written = codec::read(&path).unwrap();
