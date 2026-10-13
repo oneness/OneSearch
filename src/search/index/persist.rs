@@ -126,14 +126,60 @@ pub fn refresh(root: &Path) -> Result<(SearchIndex, Stats)> {
         deleted: 0,
     };
 
-    for (file, kind) in code::paths(&root)?
-        .into_iter()
-        .map(|path| (path, "code"))
-        .chain(
-            session::paths(&root.join(".oneloop/sessions"))?
+    for path in code::tracked_paths(&root)? {
+        let metadata = match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() && metadata.len() <= 1024 * 1024 => metadata,
+            _ => continue,
+        };
+        let relative = path.strip_prefix(&root)?;
+        let key = format!("code/{}", relative.to_string_lossy());
+        let (size, mtime_ns) = (
+            metadata.len(),
+            metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos(),
+        );
+        if let Some(entry) = old.remove(&key) {
+            if entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent() {
+                files.insert(key, entry);
+                stats.reused += 1;
+                continue;
+            }
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            stats.deleted += usize::from(old.remove(&key).is_some());
+            continue;
+        };
+        let chunks = chunking::chunk(&content, &key)?;
+        let vectors = if chunks.is_empty() {
+            Vec::new()
+        } else {
+            embed::encode(&chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>())?
                 .into_iter()
-                .map(|path| (path, "session")),
-        )
+                .flatten()
+                .collect()
+        };
+        files.insert(
+            key,
+            codec::FileEntry {
+                size,
+                mtime_ns,
+                chunks: chunks
+                    .into_iter()
+                    .map(|chunk| codec::StoredChunk {
+                        content: chunk.content,
+                        start_line: chunk.start_line,
+                        end_line: chunk.end_line,
+                        language: chunk.language,
+                    })
+                    .collect(),
+                vectors,
+            },
+        );
+        stats.rebuilt += 1;
+    }
+
+    for (file, kind) in session::paths(&root.join(".oneloop/sessions"))?
+        .into_iter()
+        .map(|path| (path, "session"))
     {
         let relative = if kind == "code" {
             file.strip_prefix(&root)?

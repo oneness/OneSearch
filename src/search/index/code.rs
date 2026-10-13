@@ -1,28 +1,34 @@
 use super::SearchIndex;
 use crate::search::chunking;
-use anyhow::Result;
-use std::path::Path;
+use anyhow::{Context, Result};
+use std::path::{Path, PathBuf};
 
-pub fn paths(root: &Path) -> Result<Vec<std::path::PathBuf>> {
+pub fn paths(root: &Path) -> Result<Vec<PathBuf>> {
     let mut paths = tracked_paths(root)?
         .into_iter()
         .filter(|path| path.is_file())
         .filter(|path| path.metadata().is_ok_and(|meta| meta.len() <= 1024 * 1024))
-        .filter(|path| std::fs::read_to_string(path).is_ok())
         .collect::<Vec<_>>();
     paths.sort();
     paths.dedup();
     Ok(paths)
 }
 
-fn tracked_paths(root: &Path) -> Result<Vec<std::path::PathBuf>> {
+pub(super) fn tracked_paths(root: &Path) -> Result<Vec<PathBuf>> {
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["ls-files", "--cached", "--full-name", "-z"])
-        .output()?;
+        .args(["ls-files", "--cached", "-z"])
+        .output()
+        .context(
+            "running `git ls-files`; code indexing requires a Git repository and Git executable",
+        )?;
     if !output.status.success() {
-        return Ok(Vec::new());
+        anyhow::bail!(
+            "git ls-files failed in {}: {}",
+            root.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
     Ok(output
         .stdout
@@ -78,9 +84,42 @@ mod tests {
             .args(["add", "tracked.rs"])
             .status()
             .unwrap();
+        std::fs::write(root.path().join(".gitignore"), "ignored.rs\n").unwrap();
+        let ignored = root.path().join("ignored.rs");
+        std::fs::write(&ignored, "fn ignored() {}\n").unwrap();
         let indexed = paths(root.path()).unwrap();
         assert!(indexed.contains(&tracked));
         assert!(!indexed.contains(&untracked));
+        assert!(!indexed.contains(&ignored));
+    }
+
+    #[test]
+    fn root_can_be_a_git_subdirectory() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path().join("src");
+        std::fs::create_dir_all(&root).unwrap();
+        let target = root.join("lib.rs");
+        std::fs::write(&target, "pub fn subdirectory_target() {}\n").unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo.path())
+            .args(["add", "src/lib.rs"])
+            .status()
+            .unwrap();
+        assert_eq!(paths(&root).unwrap(), vec![target]);
+    }
+
+    #[test]
+    fn non_git_root_returns_actionable_error() {
+        let root = tempfile::tempdir().unwrap();
+        let error = paths(root.path()).unwrap_err().to_string();
+        assert!(error.contains("git ls-files failed"));
     }
 
     #[test]
@@ -89,7 +128,19 @@ mod tests {
         let cache = root.path().join(".oneloop/cache.txt");
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
         std::fs::write(&cache, "not source").unwrap();
-        assert!(!paths(root.path()).unwrap().contains(&cache));
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["add", "-f", ".oneloop/cache.txt"])
+            .status()
+            .unwrap();
+        assert!(paths(root.path()).unwrap().contains(&cache));
     }
 }
 
