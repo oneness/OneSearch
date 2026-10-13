@@ -62,7 +62,7 @@ impl SearchIndex {
     }
 
     fn lexical_text(enabled: bool, chunk: &Chunk) -> String {
-        if !enabled || !chunk.file_path.starts_with("code/") {
+        if !enabled || chunk.source_type == SourceType::Session {
             return chunk.content.clone();
         }
         let path = std::path::Path::new(&chunk.file_path);
@@ -127,8 +127,8 @@ impl SearchIndex {
         }
         let allowed = |id: usize| match filter {
             None => true,
-            Some(SourceType::Code) => self.chunks[id].file_path.starts_with("code/"),
-            Some(SourceType::Session) => self.chunks[id].file_path.starts_with("session/"),
+            Some(SourceType::Code) => self.chunks[id].source_type == SourceType::Code,
+            Some(SourceType::Session) => self.chunks[id].source_type == SourceType::Session,
         };
         let vector = embed::encode(&[query.to_owned()])?.remove(0);
         // Fetch all, then filter, so the ranks describe the selected source.
@@ -183,8 +183,8 @@ impl SearchIndex {
         let query_vec = embed::encode(&[query.to_owned()])?.remove(0);
         let allowed = |id: usize| match filter {
             None => true,
-            Some(SourceType::Code) => self.chunks[id].file_path.starts_with("code/"),
-            Some(SourceType::Session) => self.chunks[id].file_path.starts_with("session/"),
+            Some(SourceType::Code) => self.chunks[id].source_type == SourceType::Code,
+            Some(SourceType::Session) => self.chunks[id].source_type == SourceType::Session,
         };
         let limit = self.chunks.len();
         // Candidate depth is a property of the query class, not of how many
@@ -302,6 +302,13 @@ impl SearchIndex {
 mod path_term_tests {
     use super::*;
     #[test]
+    fn code_results_keep_repository_relative_paths() {
+        let content = "pub fn example() {}\n";
+        let chunks = crate::search::chunking::chunk(content, "src/example.rs").unwrap();
+        assert_eq!(chunks[0].file_path, "src/example.rs");
+    }
+
+    #[test]
     fn path_terms_affect_lexical_candidates_not_embeddings_or_sessions() {
         // Explicit configuration: this test is about the switch, not the
         // process environment.
@@ -312,14 +319,16 @@ mod path_term_tests {
         let chunks = vec![
             Chunk {
                 content: "fn execute() {}".into(),
-                file_path: "code/src/audio/player.rs".into(),
+                file_path: "src/audio/player.rs".into(),
+                source_type: SourceType::Code,
                 start_line: 1,
                 end_line: 1,
                 language: Some("rs".into()),
             },
             Chunk {
                 content: "User: talked about recording".into(),
-                file_path: "session/audio.jsonl".into(),
+                file_path: "day.jsonl".into(),
+                source_type: SourceType::Session,
                 start_line: 1,
                 end_line: 1,
                 language: None,

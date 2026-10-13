@@ -148,7 +148,7 @@ pub fn index(root: &Path, output: &mut SearchIndex) -> Result<()> {
     for path in paths(root)? {
         let content = std::fs::read_to_string(&path)?;
         let relative = path.strip_prefix(root)?.to_string_lossy();
-        output.add(chunking::chunk(&content, &format!("code/{relative}"))?)?;
+        output.add(chunking::chunk(&content, &relative)?)?;
     }
     Ok(())
 }

@@ -286,7 +286,7 @@ mod tests {
     fn sample() -> (u64, PathBuf, BTreeMap<String, FileEntry>) {
         let mut files = BTreeMap::new();
         files.insert(
-            "code/src/lib.rs".to_string(),
+            "src/lib.rs".to_string(),
             FileEntry {
                 size: 42,
                 mtime_ns: 1_700_000_000_000_000_001,
@@ -324,7 +324,7 @@ mod tests {
         let decoded = decode(&bytes).unwrap();
         assert_eq!(decoded.config_hash, 99);
         assert_eq!(decoded.root, PathBuf::from("/tmp/repo"));
-        let entry = &decoded.files["code/src/lib.rs"];
+        let entry = &decoded.files["src/lib.rs"];
         assert_eq!(entry.size, 42);
         assert_eq!(entry.mtime_ns, 1_700_000_000_000_000_001);
         assert_eq!(entry.chunks[0].content, "fn main() {}");

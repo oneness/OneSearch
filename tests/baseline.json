@@ -129,7 +129,7 @@
     "alternatives": [
       {
         "expected_path": "src/app.rs",
-        "line": 314,
+        "line": 401,
         "anchor": "ToolRegistry::with_builtin_tools",
         "reason": "Alternative answer location: ToolRegistry::with_builtin_tools"
       }
@@ -205,7 +205,7 @@
     "alternatives": [
       {
         "expected_path": "src/app.rs",
-        "line": 315,
+        "line": 402,
         "anchor": "build_system_prompt",
         "reason": "Alternative answer location: build_system_prompt"
       }

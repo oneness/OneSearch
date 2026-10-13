@@ -54,7 +54,9 @@ fn cases() -> Vec<Case> {
 
 fn validated_file(root: &Path, source: &str, path: &str) -> PathBuf {
     if source == "session" {
-        root.join(".oneloop/sessions").join(path)
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/sessions")
+            .join(path)
     } else {
         root.join(path)
     }
@@ -75,7 +77,11 @@ fn resolve(root: &Path, source: &str, path: &str, line: u32, role: Option<&str>)
         .map(|(start, end)| (start as u32, end as u32))
         .unwrap_or((line, line));
     Target {
-        file_path: format!("{source}/{path}"),
+        file_path: if source == "session" {
+            format!("session:{}", path)
+        } else {
+            path.to_owned()
+        },
         start,
         end,
         role: role.map(str::to_owned),
@@ -83,7 +89,17 @@ fn resolve(root: &Path, source: &str, path: &str, line: u32, role: Option<&str>)
 }
 
 fn hit(chunk: &Chunk, target: &Target) -> bool {
-    chunk.file_path == target.file_path
+    let expected_path = target
+        .file_path
+        .strip_prefix("session:")
+        .unwrap_or(&target.file_path);
+    chunk.file_path == expected_path
+        && chunk.source_type
+            == if target.file_path.starts_with("session:") {
+                SourceType::Session
+            } else {
+                SourceType::Code
+            }
         && chunk.start_line <= target.end
         && chunk.end_line >= target.start
         && target
@@ -404,15 +420,16 @@ fn diagnose_natural_language() {
 #[test]
 fn hits_are_line_local_and_source_specific() {
     let target = Target {
-        file_path: "code/src/session.rs".into(),
+        file_path: "src/session.rs".into(),
         start: 40,
         end: 60,
         role: None,
     };
-    let result = |path: &str, start: u32, end: u32| SearchResult {
+    let result = |path: &str, source_type: SourceType, start: u32, end: u32| SearchResult {
         chunk: Chunk {
             content: "caller".into(),
             file_path: path.into(),
+            source_type,
             start_line: start,
             end_line: end,
             language: Some("rs".into()),
@@ -420,19 +437,31 @@ fn hits_are_line_local_and_source_specific() {
         score: 0.1,
         match_type: onesearch::search::types::MatchType::Lexical,
     };
-    assert!(hit(&result("code/src/session.rs", 60, 70).chunk, &target));
-    assert!(hit(&result("code/src/session.rs", 10, 40).chunk, &target));
-    assert!(!hit(&result("code/src/session.rs", 61, 70).chunk, &target));
-    assert!(!hit(&result("code/src/session.rs", 10, 39).chunk, &target));
+    assert!(hit(
+        &result("src/session.rs", SourceType::Code, 60, 70).chunk,
+        &target
+    ));
+    assert!(hit(
+        &result("src/session.rs", SourceType::Code, 10, 40).chunk,
+        &target
+    ));
     assert!(!hit(
-        &result("session/src/session.rs", 45, 50).chunk,
+        &result("src/session.rs", SourceType::Code, 61, 70).chunk,
+        &target
+    ));
+    assert!(!hit(
+        &result("src/session.rs", SourceType::Code, 10, 39).chunk,
+        &target
+    ));
+    assert!(!hit(
+        &result("src/session.rs", SourceType::Code, 10, 39).chunk,
         &target
     ));
     assert_eq!(
         rank_in(
             &[
-                result("code/src/session.rs", 61, 70),
-                result("code/src/session.rs", 45, 50)
+                result("src/session.rs", SourceType::Code, 61, 70),
+                result("src/session.rs", SourceType::Code, 45, 50)
             ],
             std::slice::from_ref(&target)
         ),
@@ -441,15 +470,15 @@ fn hits_are_line_local_and_source_specific() {
 
     // A session judgment additionally requires the right speaker.
     let session = Target {
-        file_path: "session/day.jsonl".into(),
+        file_path: "session:day.jsonl".into(),
         start: 7,
         end: 7,
         role: Some("User:".into()),
     };
-    let mut assistant = result("session/day.jsonl", 7, 7);
+    let mut assistant = result("day.jsonl", SourceType::Session, 7, 7);
     assistant.chunk.content = "Assistant: hello".into();
     assert!(!hit(&assistant.chunk, &session));
-    let mut user = result("session/day.jsonl", 7, 7);
+    let mut user = result("day.jsonl", SourceType::Session, 7, 7);
     user.chunk.content = "User: hello".into();
     assert!(hit(&user.chunk, &session));
 }

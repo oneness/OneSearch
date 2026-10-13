@@ -8,8 +8,8 @@ const AGENT: &str = "pub struct Agent {\n    tool_registry: ToolRegistry,\n}\n\n
 
 #[test]
 fn declaration_is_not_confused_with_reference() {
-    let declarations = chunking::chunk(TOOLS, "code/src/tools.rs").unwrap();
-    let references = chunking::chunk(AGENT, "code/src/agent.rs").unwrap();
+    let declarations = chunking::chunk(TOOLS, "src/tools.rs").unwrap();
+    let references = chunking::chunk(AGENT, "src/agent.rs").unwrap();
     let declaration = declarations
         .iter()
         .find(|c| c.content.contains("pub struct ToolRegistry"))
@@ -29,15 +29,15 @@ fn declaration_is_not_confused_with_reference() {
 // Hand-reviewed OneLoop queries; exact ranking is asserted only where the
 // target is unambiguous. NL queries allow a top-three match.
 const CASES: &[(&str, &str, usize)] = &[
-    ("ToolRegistry", "code/src/tools.rs", 1),
-    ("Agent", "code/src/agent.rs", 1),
-    ("where are builtin tools registered", "code/src/tools.rs", 3),
+    ("ToolRegistry", "src/tools.rs", 1),
+    ("Agent", "src/agent.rs", 1),
+    ("where are builtin tools registered", "src/tools.rs", 3),
     (
         "where does the agent store tool registry",
-        "code/src/agent.rs",
+        "src/agent.rs",
         3,
     ),
-    ("how are sessions loaded", "code/src/agent/session.rs", 3),
+    ("how are sessions loaded", "src/agent/session.rs", 3),
 ];
 
 // End-to-end checks against the real checkout are opt-in because they require
@@ -67,5 +67,5 @@ fn live_repo_relevance() {
     assert!(!session_hits.is_empty());
     assert!(session_hits
         .iter()
-        .all(|h| h.chunk.file_path.starts_with("session/")));
+        .all(|h| h.chunk.source_type == SourceType::Session));
 }

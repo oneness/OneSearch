@@ -37,6 +37,7 @@ pub fn chunk(content: &str, path: &str, language: Option<&str>, max_chars: usize
             out.push(Chunk {
                 content: text.trim_end().to_owned(),
                 file_path: path.to_owned(),
+                source_type: crate::search::types::SourceType::Code,
                 start_line,
                 end_line,
                 language: language.map(str::to_owned),

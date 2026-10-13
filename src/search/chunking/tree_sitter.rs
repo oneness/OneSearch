@@ -106,6 +106,7 @@ fn push(out: &mut Vec<Chunk>, content: &str, path: &str, ext: &str, start: usize
     out.push(Chunk {
         content: content[start..end].trim_end().to_owned(),
         file_path: path.to_owned(),
+        source_type: crate::search::types::SourceType::Code,
         start_line,
         end_line,
         language: Some(ext.to_owned()),

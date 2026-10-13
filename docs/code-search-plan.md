@@ -93,7 +93,7 @@ src/search/
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct Chunk {
     pub content: String,
-    pub file_path: String,        // repo-relative (or "code/...", "session/...")
+    pub file_path: String,        // repository-relative for code; "session/..." for sessions
     pub start_line: u32,
     pub end_line: u32,
     pub language: Option<String>,
@@ -165,7 +165,7 @@ pub type Manifest = HashMap<PathBuf, FileManifestEntry>;
   - Same model (`potion-code-16M-v2`) → **mergeable with CodeIndex**
   - Watch `.oneloop/sessions/` → incremental reindex (tiny, fast)
 - [ ] **UnifiedIndex**: `merge([("code", code_idx), ("session", session_idx)])`
-  - Prefix chunk paths: `code/src/main.rs`, `session/2025-01-15.jsonl`
+  - Paths stay repository-relative for code; session chunks use a `session/` namespace.
   - Single search call returns mixed results
   - Filter by `source_type` in results
 

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 pub struct Chunk {
     pub content: String,
     pub file_path: String,
+    pub source_type: SourceType,
     pub start_line: u32,
     pub end_line: u32,
     pub language: Option<String>,
@@ -54,7 +55,7 @@ pub struct ExplainedResult {
     pub breakdown: ScoreBreakdown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum SourceType {
     Code,
     Session,

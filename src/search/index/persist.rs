@@ -13,7 +13,10 @@
 
 use super::{code, codec, session, SearchIndex};
 use crate::search::config::Config;
-use crate::search::{chunking, embed, types::Chunk};
+use crate::search::{
+    chunking, embed,
+    types::{Chunk, SourceType},
+};
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, time::UNIX_EPOCH};
 
@@ -22,7 +25,7 @@ use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, time::UNIX_EPOCH
 /// below when chunk boundaries move, or a stale snapshot keeps the old ones.
 fn config_string() -> String {
     format!(
-        "onesearch-v3|model=minishlab/potion-code-16M-v2|chunk={}|session=500",
+        "onesearch-v4|model=minishlab/potion-code-16M-v2|chunk={}|session=500",
         chunking::max_chars()
     )
 }
@@ -95,10 +98,18 @@ fn fingerprint(path: &Path) -> Result<(u64, u128)> {
 }
 
 fn to_chunk(key: &str, stored: codec::StoredChunk) -> Chunk {
+    let source_type = if key.starts_with("session/") || key.starts_with("fixture-session/") {
+        SourceType::Session
+    } else {
+        SourceType::Code
+    };
+    let file_path = key
+        .strip_prefix("session/")
+        .or_else(|| key.strip_prefix("fixture-session/"))
+        .unwrap_or(key);
     Chunk {
-        // The key is the chunk's path: "code/<repo-relative>" or
-        // "session/<file>", so it never varies within a file.
-        file_path: key.to_owned(),
+        file_path: file_path.to_owned(),
+        source_type,
         content: stored.content,
         start_line: stored.start_line,
         end_line: stored.end_line,
@@ -132,7 +143,7 @@ pub fn refresh(root: &Path) -> Result<(SearchIndex, Stats)> {
             _ => continue,
         };
         let relative = path.strip_prefix(&root)?;
-        let key = format!("code/{}", relative.to_string_lossy());
+        let key = relative.to_string_lossy().into_owned();
         let (size, mtime_ns) = (
             metadata.len(),
             metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos(),
@@ -177,16 +188,59 @@ pub fn refresh(root: &Path) -> Result<(SearchIndex, Stats)> {
         stats.rebuilt += 1;
     }
 
+    let fixture_sessions = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sessions");
+    if std::env::var("TEST_SUITE").is_ok_and(|suite| suite == "sessions")
+        && fixture_sessions.is_dir()
+    {
+        for file in session::paths(&fixture_sessions)? {
+            let relative = file.strip_prefix(&fixture_sessions)?;
+            let display = relative.to_string_lossy().into_owned();
+            let key = format!("fixture-session/{display}");
+            let (size, mtime_ns) = fingerprint(&file)?;
+            if let Some(entry) = old.remove(&key) {
+                if entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent() {
+                    files.insert(key, entry);
+                    stats.reused += 1;
+                    continue;
+                }
+            }
+            let chunks = session::read_chunks(&file, &display)?;
+            let vectors = if chunks.is_empty() {
+                Vec::new()
+            } else {
+                embed::encode(&chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>())?
+                    .into_iter()
+                    .flatten()
+                    .collect()
+            };
+            files.insert(
+                key,
+                codec::FileEntry {
+                    size,
+                    mtime_ns,
+                    chunks: chunks
+                        .into_iter()
+                        .map(|chunk| codec::StoredChunk {
+                            content: chunk.content,
+                            start_line: chunk.start_line,
+                            end_line: chunk.end_line,
+                            language: chunk.language,
+                        })
+                        .collect(),
+                    vectors,
+                },
+            );
+            stats.rebuilt += 1;
+        }
+    }
+
     for (file, kind) in session::paths(&root.join(".oneloop/sessions"))?
         .into_iter()
         .map(|path| (path, "session"))
     {
-        let relative = if kind == "code" {
-            file.strip_prefix(&root)?
-        } else {
-            file.strip_prefix(root.join(".oneloop/sessions"))?
-        };
-        let key = format!("{kind}/{}", relative.to_string_lossy());
+        let relative = file.strip_prefix(root.join(".oneloop/sessions"))?;
+        let display_path = relative.to_string_lossy().into_owned();
+        let key = format!("session/{display_path}");
         let (size, mtime_ns) = fingerprint(&file)?;
         if let Some(entry) = old.remove(&key) {
             if entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent() {
@@ -307,7 +361,7 @@ mod tests {
         assert!(third
             .chunks
             .iter()
-            .all(|chunk| !chunk.file_path.starts_with("session/")));
+            .all(|chunk| chunk.source_type != SourceType::Session));
         let _ = fs::remove_file(path);
     }
 

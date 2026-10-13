@@ -96,15 +96,14 @@ rather than kept behind switches; the numbers are in the log.
 Two kinds of judgment are used, and both are needed:
 
 - **Hand-built suites** (`tests/baseline*.json` for OneLoop, OneSwitch and
-  VoiceToText, plus OneLoop's session logs) — a few dozen queries per
-  repository, including natural-language questions with explicitly reviewed
-  *alternative* answer locations. They are the only evidence on paraphrase-style
-  questions, and they are the axis I trust least. OneSwitch is the Swift + GJS
-  desktop switcher and contributes 17 symbol and 6 natural-language judgments.
-- **A mechanically derived benchmark** — `scripts/build_docstring_eval.py`
-  turns a repository's own doc comments into queries whose answers are the
-  documented declarations. Nothing consults search output, so it cannot be
-  tuned toward either system.
+  VoiceToText, plus OneLoop's checked-in session fixtures) — a few dozen
+  queries per repository, including natural-language questions with explicitly
+  reviewed *alternative* answer locations. They are the evidence on
+  paraphrase-style questions, and the axis I trust least.
+- **A mechanically derived comparison** — one script selects up to 75
+  documented declarations from a checkout and runs the same queries through
+  OneSearch and Semble. It is a quick development signal, not a replacement for
+  the hand-built suites or a universal parity claim.
 
 ```sh
 # hand-built suites: TEST_REPO points at the checkout the judgments refer to
@@ -113,61 +112,51 @@ TEST_REPO=~/repos/OneSwitch TEST_SUITE=oneswitch cargo test --test baseline -- -
 TEST_REPO=~/repos/VoiceToText TEST_SUITE=voicetotext cargo test --test baseline -- --nocapture
 TEST_REPO=~/repos/OneLoop TEST_SUITE=sessions  cargo test --test baseline -- --nocapture
 
-# the model also has to be validated against Semble's Python path
-python3 scripts/compare_embeddings.py
-
-# a mechanical benchmark on any checkout
+# mechanically sampled same-repository comparison (default <=75 judgments)
 cargo build --release --example enclosing
-python3 scripts/build_docstring_eval.py ~/repos/<repo> --limit 300 -o /tmp/eval-a.json
-ONELOOP_SEARCH_CACHE_DIR=/tmp/bench-cache python3 scripts/eval_parity.py ~/repos/<repo> \
-  /tmp/eval-a.json --binary target/release/onesearch --depth 10 \
-  --semble-cache /tmp/semble-cache.json          # omit --semble-cache to skip Semble
-python3 scripts/compare_reports.py before.json after.json   # what moved, and which way
+cargo build --release
+ONELOOP_SEARCH_CACHE_DIR=/tmp/onesearch-eval-cache python3 scripts/eval_parity.py \
+  ~/repos/vscode --binary target/release/onesearch --limit 75 \
+  --semble-cache /tmp/onesearch-vscode-semble.json --report /tmp/onesearch-vscode-report.json
+# add --ours-only for a fast OneSearch-only development check
+# add --strict to require the judged declaration line, not span overlap
 ```
 
-Three smaller tools, all used to produce the numbers in the log:
+The sample is selected deterministically across tracked source paths. Semble is
+run on the exact same queries; its optional cache is keyed by judgment identity
+(path, span and query), not query text alone. This comparison is a development
+signal for that repository/revision, not a broad quality claim.
+
+Three separate diagnostic tools remain available:
 
 ```sh
-# side-by-side with Semble on the hand-built suites (primary, acceptable, and
-# both scoring rules), using the same answer-span rule as the Rust suites
-python3 scripts/compare_semble.py ~/repos/OneSwitch --suite oneswitch
+# Rust/Python Model2Vec compatibility check
+python3 scripts/compare_embeddings.py
 
-# warm in-process latency, on a disposable cache
+# warm in-process latency on a disposable cache
 python3 scripts/benchmark_batch.py ~/repos/vscode --repeats 25
-
-# where a judged answer sits in the raw semantic and lexical lists, before
-# fusion — the diagnostic that separates "never a candidate" from "ranked low"
-ONELOOP_SEARCH_CACHE_DIR=/tmp/bench ./target/release/examples/candidates ~/repos/vscode 200 < /tmp/cands.jsonl
-ONELOOP_SEARCH_CACHE_DIR=/tmp/bench ./target/release/examples/chunks ~/repos/vscode src/vs/base 20
 ```
 
-`eval_parity.py --strict` counts a hit only when the result **contains the
-judged declaration line**, instead of merely overlapping its enclosing span.
-Both numbers are useful: the lenient rule credits a result that shows the
-documentation, the strict rule asks whether the declaration itself was returned.
+`eval_parity.py --strict` counts a hit only when the result contains the judged
+declaration line. Default span-overlap scoring credits results that return the
+documented declaration together with its comment.
 
 ### Where it stands
 
-The headline measurement is on the most popular TypeScript codebase there is:
-`microsoft/vscode` at commit `18ab3d9c` (October 2026) — 20,389 tracked files,
-14,387 of them TypeScript, indexing to 351,150 chunks. Judgments were harvested
-from VS Code's own JSDoc with `build_docstring_eval.py` (300 of them, 288
-TypeScript); OneSearch and Semble 5.5.4 answered identical queries. The Semble
-pass is slow enough on a repo this size (~13 s per query, see below) that the
-head-to-head used every fourth judgment:
+The current routine head-to-head uses the bounded 75-query sample described
+above. On a fresh shallow VS Code clone, it measured:
 
-| judgments | rule | system | retrieved@10 | top-1 | top-5 | MRR |
-|---|---|---:|---:|---:|---:|---:|
-| 75 (subsample) | span-overlap | OneSearch | **73** | **43** | **65** | **0.720** |
-| 75 (subsample) | span-overlap | Semble | 60 | 26 | 48 | 0.602 |
-| 75 (subsample) | declaration-line | OneSearch | **53** | **26** | **47** | **0.667** |
-| 75 (subsample) | declaration-line | Semble | 47 | 23 | 41 | 0.658 |
-| 300 (full) | span-overlap | OneSearch | 290 | 181 | 269 | 0.751 |
-| 300 (full) | declaration-line | OneSearch | 236 | 126 | 212 | 0.688 |
+| system | retrieved@10 | top-1 | top-5 | MRR |
+|---|---:|---:|---:|---:|
+| OneSearch | **71/75** | **43/75** | **67/75** | **0.749** |
+| Semble | 58/75 | 32/75 | 52/75 | 0.708 |
 
-This is the first large TypeScript-only measurement and it is the strongest
-result so far: 60% top-1 under the lenient rule and 42% under the strict one,
-both above every earlier repository.
+OneSearch took 13.4 s; Semble took 1084.6 s for 75 CLI searches. This is a
+small doc-comment-derived sample from one revision, not a general superiority
+claim. It differs from the historical VS Code figures below, which used a
+different checkout and an every-fourth-query sample.
+
+Historical VS Code comparison:
 
 On `tauri-apps/tauri` at `9c94eef` (300 judgments, 90% Rust) the same
 side-by-side gave OneSearch 274/172/251/0.747 against Semble 240/114/211/0.640

@@ -1,5 +1,5 @@
 use super::SearchIndex;
-use crate::search::types::Chunk;
+use crate::search::types::{Chunk, SourceType};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use std::{
@@ -55,6 +55,7 @@ fn message_chunks(line: &str, path: &str, line_number: u32) -> Vec<Chunk> {
             chunks.push(Chunk {
                 content: format!("{role}: {slice}"),
                 file_path: path.to_owned(),
+                source_type: SourceType::Session,
                 start_line: line_number,
                 end_line: line_number,
                 language: None,
@@ -90,7 +91,7 @@ pub fn read_chunks(path: &Path, display_path: &str) -> Result<Vec<Chunk>> {
 
 pub fn index(root: &Path, output: &mut SearchIndex) -> Result<()> {
     for path in paths(root)? {
-        let display = format!("session/{}", path.file_name().unwrap().to_string_lossy());
+        let display = path.file_name().unwrap().to_string_lossy().to_string();
         output.add(read_chunks(&path, &display)?)?;
     }
     Ok(())
@@ -108,7 +109,7 @@ mod tests {
             "broken json\n",
             "{\"message\":{\"Assistant\":{\"content\":\"Here it is\"}}}\n"
         );
-        let chunks = chunk_jsonl(input, "session/day.jsonl");
+        let chunks = chunk_jsonl(input, "day.jsonl");
         assert_eq!(chunks.len(), 2);
         assert_eq!(chunks[0].start_line, 1);
         assert_eq!(chunks[1].start_line, 4);
@@ -118,7 +119,7 @@ mod tests {
     #[test]
     fn long_unicode_message_is_chunked() {
         let input = serde_json::json!({"message": {"User": {"content": "é".repeat(800)}}});
-        let chunks = chunk_jsonl(&input.to_string(), "session/day.jsonl");
+        let chunks = chunk_jsonl(&input.to_string(), "day.jsonl");
         assert!(chunks.len() > 1);
         assert!(chunks.iter().all(|c| c.start_line == 1));
     }

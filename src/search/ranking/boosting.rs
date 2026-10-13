@@ -29,7 +29,7 @@ fn normalize_identifier(s: &str) -> String {
 /// a case-insensitive match let such helpers outrank the real declaration.
 /// Namespace qualifiers are dropped, so `Client::new` looks for `new`.
 pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
-    if !is_source_file(&chunk.file_path) {
+    if !is_source_file(&chunk.file_path, chunk.source_type) {
         return 1.0;
     }
     let target = query
@@ -71,8 +71,8 @@ pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
 /// Whether a path is source code we can call a declaration in. Documentation and
 /// configuration mention identifiers inside code fences and examples, and
 /// boosting those lets prose outrank the implementation it describes.
-pub fn is_source_file(file_path: &str) -> bool {
-    if !file_path.starts_with("code/") {
+pub fn is_source_file(file_path: &str, source_type: crate::search::types::SourceType) -> bool {
+    if source_type != crate::search::types::SourceType::Code {
         return false;
     }
     matches!(

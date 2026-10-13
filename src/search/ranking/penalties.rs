@@ -32,7 +32,10 @@ pub fn multiplier(path: &str) -> f32 {
 /// being described. Symbol lookups and session messages are exempt.
 pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty: bool) -> f32 {
     let base = multiplier(&chunk.file_path);
-    if !natural_language || !metadata_penalty || !chunk.file_path.starts_with("code/") {
+    if !natural_language
+        || !metadata_penalty
+        || chunk.source_type == crate::search::types::SourceType::Session
+    {
         return base;
     }
     let ext = std::path::Path::new(&chunk.file_path)
@@ -65,9 +68,10 @@ pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty:
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn chunk(path: &str) -> Chunk {
+    fn chunk(path: &str, source_type: crate::search::types::SourceType) -> Chunk {
         Chunk {
             file_path: path.into(),
+            source_type,
             content: "example".into(),
             start_line: 1,
             end_line: 1,
@@ -76,7 +80,7 @@ mod tests {
     }
     #[test]
     fn documentation_is_damped_for_questions_only() {
-        let readme = chunk("code/README.md");
+        let readme = chunk("README.md", crate::search::types::SourceType::Code);
         assert_eq!(noise_multiplier(&readme, true, true), 0.5);
         assert_eq!(
             noise_multiplier(&readme, false, true),
@@ -88,16 +92,24 @@ mod tests {
 
     #[test]
     fn metadata_is_nl_only_and_ablatable() {
-        let desktop = chunk("code/project.desktop");
+        let desktop = chunk("project.desktop", crate::search::types::SourceType::Code);
         assert_eq!(noise_multiplier(&desktop, true, true), 0.5);
         assert_eq!(noise_multiplier(&desktop, true, false), 1.0);
         assert_eq!(noise_multiplier(&desktop, false, true), 1.0);
         assert_eq!(
-            noise_multiplier(&chunk("code/src/main.rs"), true, true),
+            noise_multiplier(
+                &chunk("src/main.rs", crate::search::types::SourceType::Code),
+                true,
+                true
+            ),
             1.0
         );
         assert_eq!(
-            noise_multiplier(&chunk("session/day.jsonl"), true, true),
+            noise_multiplier(
+                &chunk("day.jsonl", crate::search::types::SourceType::Session),
+                true,
+                true
+            ),
             1.0
         );
     }

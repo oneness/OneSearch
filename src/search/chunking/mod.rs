@@ -51,7 +51,7 @@ mod tests {
     #[test]
     fn rust_chunks_preserve_source_and_lines() {
         let source = "fn first() {}\n\nfn second() {}\n";
-        let chunks = chunk(source, "code/src/main.rs").unwrap();
+        let chunks = chunk(source, "src/main.rs").unwrap();
         assert_eq!(
             chunks
                 .iter()
@@ -65,7 +65,7 @@ mod tests {
     #[test]
     fn oversized_utf8_fallback_is_safe() {
         let source = "é".repeat(800);
-        let chunks = chunk(&source, "code/test.unknown").unwrap();
+        let chunks = chunk(&source, "test.unknown").unwrap();
         assert_eq!(
             chunks
                 .iter()

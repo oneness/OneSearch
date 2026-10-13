@@ -15,7 +15,6 @@ systems on the **same** OneLoop checkout:
 
 ```sh
 TEST_REPO=~/repos/OneLoop cargo test --test baseline -- --nocapture
-python3 scripts/compare_semble.py ~/repos/OneLoop   # requires semble on PATH
 ```
 
 At the initial baseline, OneSearch scored 16/20 top-1 and 17/20 top-5;
@@ -26,17 +25,18 @@ a general parity claim. Semble is compared on code only (no JSONL sessions).
 ## Broader evaluation (frozen judgments)
 
 The baseline harness accepts three suites. `baseline-oneswitch.json` contains the app-repo code targets; `baseline-sessions.json` contains eight specific OneLoop
-**user-message** JSONL records (no conversation text stored in the fixtures).
+**user-message** records in synthetic checked-in fixtures (no private conversation text or external logs are required).
 Targets are exact file + original line, and session judgments also check role.
-The validation test checks the line still contains the declared symbol or a
-small identifying fragment before reporting scores. Use a clean checkout of
-each repo: edits may shift the judged lines.
+The validation test checks each fixture line contains its identifying fragment.
+
+
+The bounded parity workflow used for development is documented in the section
+near the end of this log. Earlier exploratory 300-query runs and parameter sweeps below are historical measurements; they used an older standalone builder and larger samples. Do not use those workflows as the current routine command.
 
 ```sh
 TEST_REPO=~/repos/OneLoop TEST_SUITE=oneloop cargo test --test baseline -- --nocapture
 TEST_REPO=$REPO TEST_SUITE=oneswitch cargo test --test baseline -- --nocapture
 TEST_REPO=~/repos/OneLoop TEST_SUITE=sessions cargo test --test baseline -- --nocapture
-python3 scripts/compare_semble.py $REPO --suite oneswitch  # code only
 cargo build
 python3 scripts/benchmark.py ~/repos/OneLoop --runs 10
 python3 scripts/benchmark.py $REPO --runs 10
@@ -49,8 +49,7 @@ judgment to the enclosing definition **plus the documentation comment attached
 to it** (`innermost`, and `bare` for the declaration alone). Measured with that
 rule, a system that returns the documented declaration, documentation included,
 is credited — which matters, because the query is often that documentation.
-Both the Rust suites and the Python comparison scripts use the same helper, so
-their numbers are comparable. Recorded on local checkouts:
+Both the Rust suites and the bounded parity script use answer-span matching: a result including the documented declaration and its comment can count as a hit.
 
 | Code suite | OneSearch primary t1/t5 | OneSearch acceptable | Semble primary | Semble acceptable |
 |---|---:|---:|---:|---:|
@@ -354,7 +353,7 @@ locations):
 
 ```sh
 TEST_REPO=~/repos/VoiceToText TEST_SUITE=voicetotext cargo test --test baseline -- --nocapture
-python3 scripts/compare_semble.py ~/repos/VoiceToText --suite voicetotext
+The VS Code measurement section records the Semble comparison command and query set.
 ```
 
 OneSearch scored **10/15 top-1, 11/15 top-5**, Semble **10/15, 10/15**
@@ -455,59 +454,28 @@ remain at the established minimum of 25. `ONESEARCH_MIN_CANDIDATES=25` ablates
 the NL increase. Candidate depth affects reranking work and should be measured
 on larger repositories before increasing it further.
 
-## Neutral natural-language benchmark (monorepo A)
+### Deterministic parity sample
 
-`scripts/build_docstring_eval.py` builds a query set mechanically from a
-repository's own doc comments: the query is the first sentence of a doc
-comment, and the answer is that declaration's enclosing span (computed with
-tree-sitter). Nothing consults search output, so the set cannot be tuned toward
-either system; it is not hand-picked like the frozen suites.
+`scripts/eval_parity.py` builds and runs a bounded sample (default 75) from
+tracked, documented declarations in the selected repository. It runs OneSearch
+and Semble on the same query set. The path-sorted declaration list is sampled at
+even intervals, so the selection is repeatable for a given checkout and limit.
 
 ```sh
 cargo build --release --example enclosing
-python3 scripts/build_docstring_eval.py $REPO --limit 300 -o /tmp/eval-a.json
-ONELOOP_SEARCH_CACHE_DIR=/tmp/bench-cache python3 scripts/eval_parity.py $REPO /tmp/eval-a.json \
-  --binary target/release/onesearch --depth 10 --semble-cache /tmp/semble-monorepo A.json
-python3 scripts/compare_reports.py before.json after.json   # what moved, and which way
+cargo build --release
+ONELOOP_SEARCH_CACHE_DIR=/tmp/onesearch-eval-cache \
+  python3 scripts/eval_parity.py $REPO --binary target/release/onesearch \
+  --limit 75 --semble-cache /tmp/onesearch-semble.json \
+  --report /tmp/onesearch-parity.json
 ```
 
-The first pass runs Semble once (~6.5 min) and caches its answers; later passes
-reuse that cache and take about twenty seconds.
-
-On monorepo A (a ~7.5k-file TypeScript monorepo, 169k chunks), 129 judgments
-that survived filtering for multi-line, non-test answers. **A hit must overlap
-the answer's documentation comment as well as its declaration**, because the
-query *is* that comment:
-
-| | retrieved@10 | top-1 | top-5 | MRR |
-|---|---:|---:|---:|---:|
-| OneSearch | 112/129 | 54 | 107 | 0.679 |
-| Semble | 116/129 | 56 | 98 | 0.655 |
-
-That is parity at top-1, with OneSearch ahead at top-5 and MRR and slightly
-behind on whether the answer appears at all within ten results. Of the 17
-queries where Semble ranks first and OneSearch does not, 12 are OneSearch
-rank 2 — margins, not mechanisms. Only 7 queries are retrieved by Semble and
-not at all by OneSearch, against 3 the other way.
-
-**This result corrects an earlier, wrong measurement.** A first version of the
-benchmark scored a hit only when the returned chunk contained the declaration
-itself, excluding the doc comment above it. Under that instrument OneSearch
-looked like it had a top-1 deficit (29 vs 34) — but it was being penalised for
-returning *the documented declaration including its documentation*, while
-Semble's chunk happened to start at the declaration line. Widening the span to
-include the comment moved both systems up (OneSearch 29→54, Semble 34→56) and
-reduced the gap to noise. The apparent parity gap was in the measuring stick.
-
-Two Semble mechanisms were ported and measured on this set, both disabled by
-default because they did not help (see `ONESEARCH_BM25_K1`,
-`ONESEARCH_QUERY_TF`, `ONESEARCH_ADDITIVE_STEM`): Semble's BM25 constants
-gained one top-1 but lost MRR, and its additive file-path boost was neutral to
-slightly negative on MRR. `scripts/run_monorepo A_matrix.sh` reproduces the
-comparison, reusing one cached Semble pass.
-
-Note the resource cost at this scale: indexing monorepo A takes ~6.5 minutes in
-a debug build, the on-disk cache is ~670 MB, and a process takes ~30 s to load
+The Semble cache is keyed by judgment identity (path, span, query). Use
+`--ours-only` for a faster OneSearch-only iteration, or `--strict` to require
+that results contain the declaration line rather than overlap the documented
+answer span. Compare a code change by running the same script before and after
+on the same checkout and reading the per-query report. The 75-query score is a
+development signal, not a universal parity claim.
 it. Semble is ~3 s per query because it starts a fresh process each time.
 
 ## Source files only for declaration boosts
@@ -536,9 +504,48 @@ licence headers and generated-file banners (they produced meaningless queries
 such as a copyright block above a script's first declaration), and it
 understands JavaScript and Swift as well as TypeScript, Rust and Python.
 
-## VS Code: the large TypeScript measurement
+## VS Code bounded parity comparison (current workflow)
 
-`microsoft/vscode` at `18ab3d9c`, 20,389 tracked files (14,387 TypeScript),
+After replacing the old multi-script evaluation path with a bounded deterministic
+sample, I ran the current script on a fresh shallow VS Code clone. The sample is
+up to 75 tracked documented declarations, selected evenly from the path-sorted
+candidate list. On this run it produced 75 judgments (3 whose doc query contains
+the answer name). Scoring uses span overlap, so returning the declaration with
+its attached doc comment counts.
+
+| system | retrieved@10 | top-1 | top-5 | MRR |
+|---|---:|---:|---:|---:|
+| OneSearch | 71/75 | 43/75 | 67/75 | 0.749 |
+| Semble | 58/75 | 32/75 | 52/75 | 0.708 |
+
+By subset: for the 3 name-bearing questions, OneSearch was 3/3 retrieved and
+1 top-1 (MRR 0.611); Semble 3/3 retrieved, 0 top-1 (MRR 0.417). For the 72
+without the answer name, OneSearch was 68/72 retrieved, 42 top-1, 64 top-5
+(MRR 0.756); Semble was 55/72, 32 top-1, 49 top-5 (MRR 0.724). The named
+subset is too small for a stable conclusion. Total wall time was 13.4 seconds
+for OneSearch and 1084.6 seconds for Semble's 75 one-shot CLI calls.
+
+Reproduction command (from the OneSearch repository; requires `semble` on PATH):
+
+```sh
+cargo build --release --example enclosing
+cargo build --release
+ONELOOP_SEARCH_CACHE_DIR=/tmp/onesearch-eval-cache \
+  python3 scripts/eval_parity.py ~/repos/vscode \
+    --binary target/release/onesearch --limit 75 \
+    --semble-cache /tmp/onesearch-vscode-75-cache.json \
+    --report /tmp/onesearch-vscode-75-report.json
+```
+
+This is better evidence than the earlier OneSearch-only run because both engines
+answered the same judgments, but it remains a small sample from one repository
+and one doc-comment query style. It supports “OneSearch did better on this
+sample,” not a general superiority claim. The checkout was a fresh shallow clone;
+it is not the historical `18ab3d9c` revision used in earlier measurements.
+
+
+
+Historical results on an older VS Code checkout
 351,150 chunks, 300 judgments from its own JSDoc. Indexing took 58 s in release
 and the snapshot is ~500 MB.
 
