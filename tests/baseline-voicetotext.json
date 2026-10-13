@@ -1,0 +1,198 @@
+[
+  {
+    "query": "TranscriptionBackendChoice",
+    "source": "code",
+    "expected_path": "linux/src/config.rs",
+    "line": 4,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "Config",
+    "source": "code",
+    "expected_path": "linux/src/config.rs",
+    "line": 13,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "DesktopCapabilities",
+    "source": "code",
+    "expected_path": "linux/src/desktop.rs",
+    "line": 4,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "AudioCapture",
+    "source": "code",
+    "expected_path": "linux/src/groq.rs",
+    "line": 8,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "GroqRequestOptions",
+    "source": "code",
+    "expected_path": "linux/src/groq.rs",
+    "line": 32,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "HttpRequest",
+    "source": "code",
+    "expected_path": "linux/src/groq.rs",
+    "line": 52,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "GroqRequestError",
+    "source": "code",
+    "expected_path": "linux/src/groq.rs",
+    "line": 68,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "TranscriptionEngine",
+    "source": "code",
+    "expected_path": "linux/src/engine.rs",
+    "line": 24,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "LocalTranscriber",
+    "source": "code",
+    "expected_path": "linux/src/engine.rs",
+    "line": 70,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "TransportError",
+    "source": "code",
+    "expected_path": "linux/src/transport.rs",
+    "line": 6,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "where is backend selected from config",
+    "source": "code",
+    "expected_path": "linux/src/config.rs",
+    "line": 26,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "linux/src/config.rs",
+        "line": 46,
+        "anchor": "let backend = match setting",
+        "reason": "Matches configured backend to Groq or Local"
+      },
+      {
+        "expected_path": "linux/src/main.rs",
+        "line": 45,
+        "anchor": "let engine = match config.backend",
+        "reason": "Selects active engine from resolved backend"
+      }
+    ]
+  },
+  {
+    "query": "how are transcripts appended to journal",
+    "source": "code",
+    "expected_path": "linux/src/journal.rs",
+    "line": 5,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "linux/src/platform.rs",
+        "line": 153,
+        "anchor": "pub fn append_transcript_to_journal",
+        "reason": "Creates journal and writes formatted transcription"
+      },
+      {
+        "expected_path": "linux/src/platform.rs",
+        "line": 169,
+        "anchor": "fs::write(&journal_path, rendered)",
+        "reason": "Writes journal entry to disk"
+      },
+      {
+        "expected_path": "VoiceToText/Managers/TranscriptionJournal.swift",
+        "line": 46,
+        "anchor": "func saveTranscription",
+        "reason": "macOS journal save entry point"
+      }
+    ]
+  },
+  {
+    "query": "how is transcription response parsed",
+    "source": "code",
+    "expected_path": "linux/src/groq.rs",
+    "line": 156,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "VoiceToText/Managers/GroqTranscriber.swift",
+        "line": 65,
+        "anchor": "JSONSerialization.jsonObject",
+        "reason": "macOS Groq response JSON decoding"
+      }
+    ]
+  },
+  {
+    "query": "how are groq HTTP requests executed",
+    "source": "code",
+    "expected_path": "linux/src/transport.rs",
+    "line": 24,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "linux/src/groq.rs",
+        "line": 101,
+        "anchor": "pub fn build_groq_transcription_request",
+        "reason": "Builds the Groq multipart HTTP request"
+      },
+      {
+        "expected_path": "VoiceToText/Managers/HTTPClient.swift",
+        "line": 12,
+        "anchor": "func post(",
+        "reason": "macOS HTTP client sends POST request"
+      },
+      {
+        "expected_path": "VoiceToText/Managers/GroqTranscriber.swift",
+        "line": 62,
+        "anchor": "httpClient.post",
+        "reason": "macOS Groq transcriber invokes HTTP client"
+      }
+    ]
+  },
+  {
+    "query": "where is the config file path resolved",
+    "source": "code",
+    "expected_path": "linux/src/config.rs",
+    "line": 78,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "linux/src/main.rs",
+        "line": 41,
+        "anchor": "resolve_config_path",
+        "reason": "Linux entry point calls path resolver"
+      },
+      {
+        "expected_path": "VoiceToText/Managers/GroqTranscriber.swift",
+        "line": 82,
+        "anchor": "configFileURL",
+        "reason": "macOS config path resolution"
+      }
+    ]
+  }
+]

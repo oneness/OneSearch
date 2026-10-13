@@ -1,0 +1,455 @@
+//! Relevance suites.
+//!
+//! Every judgment is a query plus one or more answer locations ("the loader"),
+//! located in a checkout pointed at by `TEST_REPO`. Each location is resolved
+//! to its **full answer span** — the enclosing definition together with the
+//! documentation comment attached to it — because a result that returns the
+//! documented declaration, documentation included, is a correct answer even
+//! when it does not touch the exact judged line. The same rule is used by the
+//! mechanically derived benchmark, so the numbers are comparable.
+
+use onesearch::search::{
+    answer,
+    types::{Chunk, SearchResult, SourceType},
+};
+use serde::Deserialize;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+#[derive(Deserialize, Clone)]
+struct Alternative {
+    expected_path: String,
+    line: u32,
+    anchor: String,
+    reason: String,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    query: String,
+    source: String,
+    expected_path: String,
+    line: u32,
+    #[serde(default)]
+    expected_content: Option<String>,
+    top_k: usize,
+    kind: String,
+    #[serde(default)]
+    role: Option<String>,
+    #[serde(default)]
+    alternatives: Vec<Alternative>,
+}
+
+fn cases() -> Vec<Case> {
+    let suite = std::env::var("TEST_SUITE").unwrap_or_else(|_| "oneloop".to_string());
+    let data = match suite.as_str() {
+        "oneloop" => include_str!("baseline.json"),
+        "oneswitch" => include_str!("baseline-oneswitch.json"),
+        "sessions" => include_str!("baseline-sessions.json"),
+        "voicetotext" => include_str!("baseline-voicetotext.json"),
+        _ => panic!("TEST_SUITE must be oneloop, oneswitch, sessions, or voicetotext"),
+    };
+    serde_json::from_str(data).unwrap()
+}
+
+fn validated_file(root: &Path, source: &str, path: &str) -> PathBuf {
+    if source == "session" {
+        root.join(".oneloop/sessions").join(path)
+    } else {
+        root.join(path)
+    }
+}
+
+/// One answer location, resolved to inclusive 1-based lines.
+#[derive(Clone, Debug)]
+struct Target {
+    file_path: String,
+    start: u32,
+    end: u32,
+    role: Option<String>,
+}
+
+fn resolve(root: &Path, source: &str, path: &str, line: u32, role: Option<&str>) -> Target {
+    let file = validated_file(root, source, path);
+    let (start, end) = answer::span_in_file(&file, line as usize, true)
+        .map(|(start, end)| (start as u32, end as u32))
+        .unwrap_or((line, line));
+    Target {
+        file_path: format!("{source}/{path}"),
+        start,
+        end,
+        role: role.map(str::to_owned),
+    }
+}
+
+fn hit(chunk: &Chunk, target: &Target) -> bool {
+    chunk.file_path == target.file_path
+        && chunk.start_line <= target.end
+        && chunk.end_line >= target.start
+        && target
+            .role
+            .as_deref()
+            .is_none_or(|role| chunk.content.starts_with(role))
+}
+
+fn rank_in(results: &[SearchResult], targets: &[Target]) -> Option<usize> {
+    results
+        .iter()
+        .position(|result| targets.iter().any(|target| hit(&result.chunk, target)))
+        .map(|position| position + 1)
+}
+
+struct Judgment {
+    case: Case,
+    primary: Vec<Target>,
+    acceptable: Vec<Target>,
+}
+
+impl Judgment {
+    fn primary_rank(&self, results: &[SearchResult]) -> Option<usize> {
+        rank_in(results, &self.primary)
+    }
+
+    /// Primary target or any reviewed alternative location.
+    fn acceptable_rank(&self, results: &[SearchResult]) -> Option<usize> {
+        rank_in(results, &self.acceptable)
+    }
+
+    fn contains(&self, chunk: &Chunk, primary_only: bool) -> bool {
+        let targets = if primary_only {
+            &self.primary
+        } else {
+            &self.acceptable
+        };
+        targets.iter().any(|target| hit(chunk, target))
+    }
+}
+
+fn judgments(root: &Path) -> Vec<Judgment> {
+    cases()
+        .into_iter()
+        .map(|case| {
+            let primary = resolve(
+                root,
+                &case.source,
+                &case.expected_path,
+                case.line,
+                case.role.as_deref(),
+            );
+            let mut acceptable = vec![primary.clone()];
+            if case.kind == "natural-language" {
+                acceptable.extend(
+                    case.alternatives
+                        .iter()
+                        .map(|alt| resolve(root, &case.source, &alt.expected_path, alt.line, None)),
+                );
+            }
+            Judgment {
+                case,
+                primary: vec![primary],
+                acceptable,
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn baseline_judgments_point_to_real_lines() {
+    let Ok(root) = std::env::var("TEST_REPO") else {
+        return;
+    };
+    let root = Path::new(&root);
+    for case in cases() {
+        let file = validated_file(root, &case.source, &case.expected_path);
+        let content =
+            std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        let line = content
+            .lines()
+            .nth(case.line.checked_sub(1).expect("line numbers start at 1") as usize)
+            .unwrap_or_else(|| panic!("{}:{} missing", file.display(), case.line));
+        if let Some(role) = &case.role {
+            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            let name = role.trim_end_matches(':');
+            let text = entry["message"][name]["content"]
+                .as_str()
+                .unwrap_or_else(|| {
+                    panic!("{}:{} is not a {name} message", file.display(), case.line)
+                });
+            if let Some(expected) = &case.expected_content {
+                assert!(
+                    text.contains(expected),
+                    "{}:{} no longer contains expected text",
+                    file.display(),
+                    case.line
+                );
+            }
+        } else if case.kind == "symbol" {
+            assert!(
+                line.contains(&case.query),
+                "{}:{} does not contain symbol {}",
+                file.display(),
+                case.line,
+                case.query
+            );
+        }
+        assert!(
+            case.kind == "natural-language" || case.alternatives.is_empty(),
+            "alternatives only for NL queries"
+        );
+        for alt in &case.alternatives {
+            assert!(
+                !alt.reason.trim().is_empty() && !alt.anchor.trim().is_empty(),
+                "missing rationale/anchor for {}",
+                case.query
+            );
+            let file = validated_file(root, &case.source, &alt.expected_path);
+            let content = std::fs::read_to_string(&file)
+                .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+            let line = content
+                .lines()
+                .nth(alt.line.checked_sub(1).expect("line numbers start at 1") as usize)
+                .unwrap_or_else(|| panic!("{}:{} missing", file.display(), alt.line));
+            assert!(
+                line.contains(&alt.anchor),
+                "{}:{} does not contain anchor {:?}",
+                file.display(),
+                alt.line,
+                alt.anchor
+            );
+        }
+    }
+
+    // The resolved answer span must contain its judged line, otherwise the
+    // judgment and the rule disagree about what the answer is.
+    for case in cases() {
+        let locations = std::iter::once((case.expected_path.clone(), case.line)).chain(
+            case.alternatives
+                .iter()
+                .map(|alternative| (alternative.expected_path.clone(), alternative.line)),
+        );
+        for (path, line) in locations {
+            let target = resolve(root, &case.source, &path, line, None);
+            assert!(
+                target.start <= line && line <= target.end,
+                "{}: span {}-{} excludes judged line {line}",
+                target.file_path,
+                target.start,
+                target.end
+            );
+        }
+    }
+}
+
+/// Reports baseline metrics; does not assert the threshold. Baselines should
+/// measure failures before we tune them away. TEST_REPO selects the checkout.
+#[test]
+fn report_baseline() {
+    let Ok(root) = std::env::var("TEST_REPO") else {
+        return;
+    };
+    let root = Path::new(&root);
+    let now = Instant::now();
+    let (index, stats) = onesearch::search::index::persist::refresh(root).unwrap();
+    eprintln!(
+        "cache: reused {} rebuilt {} deleted {}",
+        stats.reused, stats.rebuilt, stats.deleted
+    );
+    eprintln!(
+        "indexed {} chunks in {:.2?}",
+        index.chunks.len(),
+        now.elapsed()
+    );
+    let mut at1 = 0;
+    let mut at5 = 0;
+    let mut acceptable1 = 0;
+    let mut acceptable5 = 0;
+    let suite = judgments(root);
+    let mut by_kind = std::collections::BTreeMap::<String, (usize, usize, usize)>::new();
+    for judgment in &suite {
+        let case = &judgment.case;
+        let filter = match case.source.as_str() {
+            "code" => Some(SourceType::Code),
+            "session" => Some(SourceType::Session),
+            other => panic!("unknown source {other}"),
+        };
+        let results = index
+            .search(&case.query, case.top_k.max(5), filter)
+            .unwrap();
+        let rank = judgment.primary_rank(&results);
+        let any_rank = judgment.acceptable_rank(&results);
+        at1 += usize::from(rank == Some(1));
+        at5 += usize::from(rank.is_some_and(|r| r <= 5));
+        acceptable1 += usize::from(any_rank == Some(1));
+        acceptable5 += usize::from(any_rank.is_some_and(|r| r <= 5));
+        let metrics = by_kind.entry(case.kind.clone()).or_default();
+        metrics.0 += 1;
+        metrics.1 += usize::from(rank == Some(1));
+        metrics.2 += usize::from(rank.is_some_and(|r| r <= 5));
+        eprintln!(
+            "{:<42} {}:{} span {}-{} primary {:?} acceptable {:?}",
+            case.query,
+            case.expected_path,
+            case.line,
+            judgment.primary[0].start,
+            judgment.primary[0].end,
+            rank,
+            any_rank
+        );
+    }
+    let total: usize = by_kind.values().map(|v| v.0).sum();
+    eprintln!("PRIMARY TOTAL: {at1}/{total} at 1; {at5}/{total} at 5; {by_kind:?}");
+    eprintln!("ACCEPTABLE TOTAL: {acceptable1}/{total} at 1; {acceptable5}/{total} at 5");
+}
+
+/// Symbol declarations are the explicit regression gate; natural-language
+/// judgments remain reported, not forced to pass while retrieval is evolving.
+#[test]
+fn symbol_definitions_are_top_one() {
+    let Ok(root) = std::env::var("TEST_REPO") else {
+        return;
+    };
+    if std::env::var("TEST_SUITE").is_ok_and(|suite| suite == "sessions") {
+        return;
+    }
+    let root = Path::new(&root);
+    let (index, _) = onesearch::search::index::persist::refresh(root).unwrap();
+    for judgment in judgments(root)
+        .iter()
+        .filter(|judgment| judgment.case.kind == "symbol")
+    {
+        let case = &judgment.case;
+        let results = index
+            .search(&case.query, 1, Some(SourceType::Code))
+            .unwrap();
+        assert_eq!(
+            judgment.primary_rank(&results),
+            Some(1),
+            "{}:{} for query {}: top {:?}",
+            case.expected_path,
+            case.line,
+            case.query,
+            results.first().map(|h| &h.chunk.file_path)
+        );
+    }
+}
+
+/// Diagnose *why* a judged NL target loses: whether it is indexed at all, where
+/// it sits in the raw semantic and lexical lists, and where it finally lands.
+#[test]
+fn diagnose_natural_language() {
+    let Ok(root) = std::env::var("TEST_REPO") else {
+        return;
+    };
+    let root = Path::new(&root);
+    let (index, _) = onesearch::search::index::persist::refresh(root).unwrap();
+    let filter = Some(SourceType::Code);
+    for judgment in judgments(root)
+        .iter()
+        .filter(|judgment| judgment.case.kind == "natural-language")
+    {
+        let case = &judgment.case;
+        let ranks = index.candidate_ranks(&case.query, filter, 100).unwrap();
+        let locate = |primary_only: bool| {
+            let found: Vec<_> = ranks
+                .iter()
+                .filter(|r| judgment.contains(&index.chunks[r.id], primary_only))
+                .collect();
+            (
+                found.iter().filter_map(|r| r.semantic).min(),
+                found.iter().filter_map(|r| r.lexical).min(),
+            )
+        };
+        let primary = locate(true);
+        let acceptable = locate(false);
+        let results = index.search(&case.query, 100, filter).unwrap();
+        let primary_final = judgment.primary_rank(&results);
+        let acceptable_final = judgment.acceptable_rank(&results);
+        eprintln!(
+            "{:45} primary=(sem {:?}, lex {:?}, final {:?}) acceptable=(sem {:?}, lex {:?}, @25 {}, final {:?})",
+            case.query,
+            primary.0,
+            primary.1,
+            primary_final,
+            acceptable.0,
+            acceptable.1,
+            acceptable.0.is_some_and(|r| r <= 25) || acceptable.1.is_some_and(|r| r <= 25),
+            acceptable_final
+        );
+        assert!(
+            index
+                .chunks
+                .iter()
+                .any(|chunk| judgment.contains(chunk, true)),
+            "primary target not indexed: {}:{}",
+            case.expected_path,
+            case.line
+        );
+        for alternative in &case.alternatives {
+            let target = judgment
+                .acceptable
+                .iter()
+                .find(|target| target.file_path.ends_with(&alternative.expected_path))
+                .expect("alternative resolved");
+            assert!(
+                index.chunks.iter().any(|chunk| hit(chunk, target)),
+                "alternative target not indexed: {}:{}",
+                alternative.expected_path,
+                alternative.line
+            );
+        }
+    }
+}
+
+/// A hit is line-local, source-specific, and inclusive of the answer span.
+#[test]
+fn hits_are_line_local_and_source_specific() {
+    let target = Target {
+        file_path: "code/src/session.rs".into(),
+        start: 40,
+        end: 60,
+        role: None,
+    };
+    let result = |path: &str, start: u32, end: u32| SearchResult {
+        chunk: Chunk {
+            content: "caller".into(),
+            file_path: path.into(),
+            start_line: start,
+            end_line: end,
+            language: Some("rs".into()),
+        },
+        score: 0.1,
+        match_type: onesearch::search::types::MatchType::Lexical,
+    };
+    assert!(hit(&result("code/src/session.rs", 60, 70).chunk, &target));
+    assert!(hit(&result("code/src/session.rs", 10, 40).chunk, &target));
+    assert!(!hit(&result("code/src/session.rs", 61, 70).chunk, &target));
+    assert!(!hit(&result("code/src/session.rs", 10, 39).chunk, &target));
+    assert!(!hit(
+        &result("session/src/session.rs", 45, 50).chunk,
+        &target
+    ));
+    assert_eq!(
+        rank_in(
+            &[
+                result("code/src/session.rs", 61, 70),
+                result("code/src/session.rs", 45, 50)
+            ],
+            std::slice::from_ref(&target)
+        ),
+        Some(2)
+    );
+
+    // A session judgment additionally requires the right speaker.
+    let session = Target {
+        file_path: "session/day.jsonl".into(),
+        start: 7,
+        end: 7,
+        role: Some("User:".into()),
+    };
+    let mut assistant = result("session/day.jsonl", 7, 7);
+    assistant.chunk.content = "Assistant: hello".into();
+    assert!(!hit(&assistant.chunk, &session));
+    let mut user = result("session/day.jsonl", 7, 7);
+    user.chunk.content = "User: hello".into();
+    assert!(hit(&user.chunk, &session));
+}

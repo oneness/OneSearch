@@ -1,0 +1,113 @@
+//! Exact cosine search over chunk embeddings.
+//!
+//! Vectors live in one flat row-major buffer: a large repository then needs one
+//! allocation instead of one per chunk, the snapshot's own buffer can be adopted
+//! without copying, and the scan is cache-friendly.
+//!
+//! This is a linear scan, so cost grows with the corpus: 105 ms per query on
+//! 351k chunks (VS Code) against 18 ms on 1.1k (OneLoop). That was preferred to
+//! an approximate index, which was implemented (`arroy`, Annoy-style trees) and
+//! measured slower at the same quality — see `docs/measurement-log.md`.
+
+#[derive(Default)]
+pub struct VectorIndex {
+    dim: usize,
+    data: Vec<f32>,
+}
+
+impl VectorIndex {
+    pub fn new(dim: usize) -> Self {
+        Self {
+            dim,
+            data: Vec::new(),
+        }
+    }
+
+    pub fn push(&mut self, vector: &[f32]) {
+        assert_eq!(vector.len(), self.dim, "dimension mismatch");
+        self.data.extend_from_slice(vector);
+    }
+
+    /// Adopt an entire row-major buffer (the snapshot's own storage).
+    pub fn extend_flat(&mut self, flat: Vec<f32>) {
+        assert_eq!(
+            flat.len() % self.dim.max(1),
+            0,
+            "flat vector buffer is not a whole number of rows"
+        );
+        self.data.extend_from_slice(&flat);
+    }
+
+    fn len(&self) -> usize {
+        self.data.len() / self.dim.max(1)
+    }
+
+    pub fn get(&self, index: usize) -> &[f32] {
+        let start = index * self.dim;
+        &self.data[start..start + self.dim]
+    }
+
+    pub fn search(&self, query: &[f32], k: usize) -> Vec<(usize, f32)> {
+        if query.len() != self.dim || k == 0 {
+            return Vec::new();
+        }
+        let norm = |vector: &[f32]| vector.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let query_norm = norm(query);
+        if query_norm == 0.0 {
+            return Vec::new();
+        }
+        let mut results: Vec<(usize, f32)> = (0..self.len())
+            .filter_map(|id| {
+                let vector = self.get(id);
+                let vector_norm = norm(vector);
+                (vector_norm > 0.0).then(|| {
+                    let dot: f32 = vector.iter().zip(query).map(|(a, b)| a * b).sum();
+                    (id, dot / (query_norm * vector_norm))
+                })
+            })
+            .collect();
+        results.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        results.truncate(k);
+        results
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unit(dim: usize, axis: usize) -> Vec<f32> {
+        let mut vector = vec![0.0; dim];
+        vector[axis] = 1.0;
+        vector
+    }
+
+    #[test]
+    fn ranks_by_cosine_similarity() {
+        let mut index = VectorIndex::new(4);
+        index.push(&unit(4, 0));
+        index.push(&unit(4, 1));
+        index.push(&[0.5, 0.5, 0.0, 0.0]);
+        assert_eq!(index.len(), 3);
+        let hits = index.search(&unit(4, 0), 2);
+        assert_eq!(hits[0].0, 0);
+        assert_eq!(hits[1].0, 2, "the diagonal ranks above the orthogonal axis");
+    }
+
+    #[test]
+    fn flat_buffers_are_adopted_and_checked() {
+        let mut index = VectorIndex::new(4);
+        index.extend_flat(vec![1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(index.len(), 2);
+        assert_eq!(index.get(1), &[0.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn degenerate_queries_return_nothing() {
+        let mut index = VectorIndex::new(4);
+        index.push(&unit(4, 0));
+        assert!(index.search(&unit(4, 0), 0).is_empty());
+        assert!(index.search(&[0.0; 4], 5).is_empty());
+        assert!(index.search(&[1.0; 8], 5).is_empty(), "wrong dimension");
+    }
+}

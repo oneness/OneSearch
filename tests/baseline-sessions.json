@@ -1,0 +1,82 @@
+[
+  {
+    "query": "model trends",
+    "source": "session",
+    "expected_path": "2026-10-12.jsonl",
+    "line": 1,
+    "role": "User:",
+    "top_k": 5,
+    "kind": "session",
+    "expected_content": "model trends"
+  },
+  {
+    "query": "embeddinggemma-2 local model",
+    "source": "session",
+    "expected_path": "2026-10-06.jsonl",
+    "line": 1,
+    "role": "User:",
+    "top_k": 5,
+    "kind": "session",
+    "expected_content": "embeddinggemma-2"
+  },
+  {
+    "query": "recommend free models",
+    "source": "session",
+    "expected_path": "2026-10-06.jsonl",
+    "line": 139,
+    "role": "User:",
+    "top_k": 5,
+    "kind": "session",
+    "expected_content": "recommend free models"
+  },
+  {
+    "query": "qwen3 4B wencoder",
+    "source": "session",
+    "expected_path": "2026-10-07.jsonl",
+    "line": 1,
+    "role": "User:",
+    "top_k": 5,
+    "kind": "session",
+    "expected_content": "qwen3 4B"
+  },
+  {
+    "query": "skill model refresh",
+    "source": "session",
+    "expected_path": "2026-10-06.jsonl",
+    "line": 86,
+    "role": "User:",
+    "top_k": 5,
+    "kind": "session",
+    "expected_content": "model-refresh"
+  },
+  {
+    "query": "model trends skills follow instruction",
+    "source": "session",
+    "expected_path": "2026-10-07.jsonl",
+    "line": 79,
+    "role": "User:",
+    "top_k": 5,
+    "kind": "session",
+    "expected_content": "model trends skills"
+  },
+  {
+    "query": "add instruction model trends both tables",
+    "source": "session",
+    "expected_path": "2026-10-07.jsonl",
+    "line": 94,
+    "role": "User:",
+    "top_k": 5,
+    "kind": "session",
+    "expected_content": "both tables"
+  },
+  {
+    "query": "open weight model 100 token per sec coding",
+    "source": "session",
+    "expected_path": "2026-09-21.jsonl",
+    "line": 1,
+    "role": "User:",
+    "top_k": 5,
+    "kind": "session",
+    "expected_content": "100 token per sec"
+  }
+]

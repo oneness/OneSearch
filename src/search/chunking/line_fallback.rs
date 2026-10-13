@@ -1,0 +1,48 @@
+use super::lines;
+use crate::search::types::Chunk;
+
+// Byte-safe: split oversized lines on UTF-8 character boundaries.
+pub fn chunk(content: &str, path: &str, language: Option<&str>, max_chars: usize) -> Vec<Chunk> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start < content.len() {
+        let mut end = start;
+        while end < content.len() {
+            let next = content[end..]
+                .find('\n')
+                .map(|n| end + n + 1)
+                .unwrap_or(content.len());
+            if next - start > max_chars {
+                if end == start {
+                    end = content[start..]
+                        .char_indices()
+                        .map(|(i, _)| start + i)
+                        .take_while(|i| i - start <= max_chars)
+                        .last()
+                        .unwrap_or(start);
+                    if end == start {
+                        end = start + content[start..].chars().next().unwrap().len_utf8();
+                    }
+                }
+                break;
+            }
+            end = next;
+        }
+        if end == start {
+            break;
+        }
+        let text = &content[start..end];
+        if !text.trim().is_empty() {
+            let (start_line, end_line) = lines(content, start, end);
+            out.push(Chunk {
+                content: text.trim_end().to_owned(),
+                file_path: path.to_owned(),
+                start_line,
+                end_line,
+                language: language.map(str::to_owned),
+            });
+        }
+        start = end;
+    }
+    out
+}

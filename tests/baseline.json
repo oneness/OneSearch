@@ -1,0 +1,214 @@
+[
+  {
+    "query": "ToolRegistry",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 77,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "AgentContext",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 26,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "ToolResult",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 56,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "ToolDefinition",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 62,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "ModelRegistry",
+    "source": "code",
+    "expected_path": "src/models.rs",
+    "line": 59,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "ProviderRequest",
+    "source": "code",
+    "expected_path": "src/providers.rs",
+    "line": 113,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "Config",
+    "source": "code",
+    "expected_path": "src/config.rs",
+    "line": 7,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "with_builtin_tools",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 82,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "format_tool_call",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 51,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "key_argument",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 33,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "first_line",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 44,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "load_messages",
+    "source": "code",
+    "expected_path": "src/agent/session.rs",
+    "line": 215,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "find_latest_session",
+    "source": "code",
+    "expected_path": "src/agent/session.rs",
+    "line": 268,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "project_name",
+    "source": "code",
+    "expected_path": "src/agent/session.rs",
+    "line": 192,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "resolve_path",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 26,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "where are builtin tools registered",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 82,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "src/app.rs",
+        "line": 314,
+        "anchor": "ToolRegistry::with_builtin_tools",
+        "reason": "Alternative answer location: ToolRegistry::with_builtin_tools"
+      }
+    ]
+  },
+  {
+    "query": "where does the agent store tool registry",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 60,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "src/agent.rs",
+        "line": 67,
+        "anchor": "tool_registry: ToolRegistry",
+        "reason": "Alternative answer location: tool_registry: ToolRegistry"
+      }
+    ]
+  },
+  {
+    "query": "how are sessions loaded",
+    "source": "code",
+    "expected_path": "src/agent/session.rs",
+    "line": 215,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "src/agent/session.rs",
+        "line": 30,
+        "anchor": "open_or_create",
+        "reason": "Alternative answer location: open_or_create"
+      },
+      {
+        "expected_path": "src/agent/session.rs",
+        "line": 43,
+        "anchor": "load_messages",
+        "reason": "Alternative answer location: load_messages"
+      }
+    ]
+  },
+  {
+    "query": "how are sessions rotated",
+    "source": "code",
+    "expected_path": "src/agent/session.rs",
+    "line": 124,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "src/agent/session.rs",
+        "line": 141,
+        "anchor": "sessions_dir",
+        "reason": "Alternative answer location: sessions_dir"
+      },
+      {
+        "expected_path": "src/agent/session.rs",
+        "line": 268,
+        "anchor": "find_latest_session",
+        "reason": "Alternative answer location: find_latest_session"
+      }
+    ]
+  },
+  {
+    "query": "how is system prompt built",
+    "source": "code",
+    "expected_path": "src/config.rs",
+    "line": 53,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "src/app.rs",
+        "line": 315,
+        "anchor": "build_system_prompt",
+        "reason": "Alternative answer location: build_system_prompt"
+      }
+    ]
+  }
+]

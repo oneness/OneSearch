@@ -1,0 +1,61 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Chunk {
+    pub content: String,
+    pub file_path: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum MatchType {
+    Semantic,
+    Lexical,
+    Hybrid,
+    Definition,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchResult {
+    pub chunk: Chunk,
+    pub score: f32,
+    pub match_type: MatchType,
+}
+
+/// The RRF contributions and multipliers behind a search result's score.
+/// Ranks are 1-based; a missing rank contributes zero to RRF.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ScoreBreakdown {
+    pub semantic_rank: Option<usize>,
+    pub lexical_rank: Option<usize>,
+    pub semantic_rrf: f32,
+    pub lexical_rrf: f32,
+    /// Synthetic exact-definition candidate contribution, not a lexical rank.
+    pub exact_definition_rrf: f32,
+    pub definition_boost: f32,
+    pub noise_penalty: f32,
+    /// Candidate entered via exact declaration lookup rather than top-N retrieval.
+    pub exact_definition: bool,
+}
+
+impl ScoreBreakdown {
+    pub fn score(&self) -> f32 {
+        (self.semantic_rrf + self.lexical_rrf + self.exact_definition_rrf)
+            * self.definition_boost
+            * self.noise_penalty
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExplainedResult {
+    pub result: SearchResult,
+    pub breakdown: ScoreBreakdown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceType {
+    Code,
+    Session,
+}

@@ -1,0 +1,352 @@
+//! Compact on-disk snapshot format.
+//!
+//! The cache is a per-file snapshot of chunks and embeddings: large (hundreds
+//! of megabytes on a big repository) and read on every start, so it is stored
+//! as length-prefixed little-endian records instead of JSON. Nothing here is
+//! self-describing; `FORMAT_VERSION` and the trailing checksum guard against
+//! reading a snapshot written by a different build.
+//!
+//! Layout: magic, format version, configuration hash, root path, then one
+//! record per file (key, size, mtime, chunks, embeddings), then a body hash.
+//! `Chunk.file_path` is not stored: it always equals the file key.
+
+use anyhow::{bail, Context, Result};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+pub const MAGIC: &[u8; 8] = b"OSNAP001";
+/// Bump whenever the record layout or the meaning of a stored field changes.
+pub const FORMAT_VERSION: u32 = 1;
+pub const EMBEDDING_DIM: usize = 256;
+const CHECKSUM_BYTES: usize = 32;
+
+#[derive(Debug, Clone, Default)]
+pub struct FileEntry {
+    pub size: u64,
+    pub mtime_ns: u128,
+    pub chunks: Vec<StoredChunk>,
+    /// Flat `chunks.len() * EMBEDDING_DIM` row-major, which avoids one heap
+    /// allocation per chunk.
+    pub vectors: Vec<f32>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StoredChunk {
+    pub content: String,
+    pub start_line: u32,
+    pub end_line: u32,
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Default)]
+pub struct Snapshot {
+    pub config_hash: u64,
+    pub root: PathBuf,
+    pub files: BTreeMap<String, FileEntry>,
+}
+
+impl FileEntry {
+    pub fn vector_count(&self) -> usize {
+        if self.vectors.is_empty() {
+            0
+        } else {
+            self.vectors.len() / EMBEDDING_DIM
+        }
+    }
+
+    pub fn is_consistent(&self) -> bool {
+        self.chunks.len() == self.vector_count()
+    }
+
+    pub fn vector(&self, index: usize) -> &[f32] {
+        let start = index * EMBEDDING_DIM;
+        &self.vectors[start..start + EMBEDDING_DIM]
+    }
+}
+
+fn put_u32(out: &mut Vec<u8>, value: u32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_u64(out: &mut Vec<u8>, value: u64) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    put_u32(out, bytes.len() as u32);
+    out.extend_from_slice(bytes);
+}
+
+fn put_str(out: &mut Vec<u8>, value: &str) {
+    put_bytes(out, value.as_bytes());
+}
+
+fn put_option_str(out: &mut Vec<u8>, value: Option<&str>) {
+    match value {
+        Some(value) => {
+            out.push(1);
+            put_str(out, value);
+        }
+        None => out.push(0),
+    }
+}
+
+struct Cursor<'a> {
+    bytes: &'a [u8],
+    position: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, position: 0 }
+    }
+
+    fn take(&mut self, count: usize) -> Result<&'a [u8]> {
+        let end = self
+            .position
+            .checked_add(count)
+            .context("snapshot offset overflow")?;
+        if end > self.bytes.len() {
+            bail!("snapshot is truncated");
+        }
+        let slice = &self.bytes[self.position..end];
+        self.position = end;
+        Ok(slice)
+    }
+
+    fn u8(&mut self) -> Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+    }
+
+    fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+    }
+
+    fn u128(&mut self) -> Result<u128> {
+        Ok(u128::from_le_bytes(self.take(16)?.try_into().unwrap()))
+    }
+
+    fn string(&mut self) -> Result<String> {
+        let length = self.u32()? as usize;
+        let bytes = self.take(length)?;
+        String::from_utf8(bytes.to_vec()).context("snapshot string is not UTF-8")
+    }
+
+    fn option_string(&mut self) -> Result<Option<String>> {
+        Ok(if self.u8()? == 0 {
+            None
+        } else {
+            Some(self.string()?)
+        })
+    }
+}
+
+/// Serialize a snapshot into `out`, appending a checksum of everything before
+/// it. Takes the parts rather than an owned `Snapshot` so callers can write and
+/// then hand the entries to the in-memory index without copying.
+pub fn encode(
+    config_hash: u64,
+    root: &Path,
+    files: &BTreeMap<String, FileEntry>,
+    out: &mut Vec<u8>,
+) {
+    out.extend_from_slice(MAGIC);
+    put_u32(out, FORMAT_VERSION);
+    put_u64(out, config_hash);
+    put_str(out, &root.to_string_lossy());
+    put_u32(out, files.len() as u32);
+    for (key, entry) in files {
+        put_str(out, key);
+        put_u64(out, entry.size);
+        out.extend_from_slice(&entry.mtime_ns.to_le_bytes());
+        put_u32(out, entry.chunks.len() as u32);
+        for chunk in &entry.chunks {
+            put_u32(out, chunk.start_line);
+            put_u32(out, chunk.end_line);
+            put_option_str(out, chunk.language.as_deref());
+            put_str(out, &chunk.content);
+        }
+        put_u32(out, (entry.vectors.len() / EMBEDDING_DIM) as u32);
+        for value in &entry.vectors {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    let checksum = blake3::hash(out);
+    out.extend_from_slice(checksum.as_bytes());
+}
+
+pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
+    if bytes.len() < CHECKSUM_BYTES + MAGIC.len() {
+        bail!("snapshot is too small to be valid");
+    }
+    let (body, checksum) = bytes.split_at(bytes.len() - CHECKSUM_BYTES);
+    if blake3::hash(body).as_bytes() != checksum {
+        bail!("snapshot checksum mismatch");
+    }
+    let mut cursor = Cursor::new(body);
+    if cursor.take(MAGIC.len())? != MAGIC {
+        bail!("not an OneSearch snapshot");
+    }
+    let version = cursor.u32()?;
+    if version != FORMAT_VERSION {
+        bail!("snapshot format version {version} != {FORMAT_VERSION}");
+    }
+    let config_hash = cursor.u64()?;
+    let root = PathBuf::from(cursor.string()?);
+    let file_count = cursor.u32()?;
+    let mut files = BTreeMap::new();
+    for _ in 0..file_count {
+        let key = cursor.string()?;
+        let size = cursor.u64()?;
+        let mtime_ns = cursor.u128()?;
+        let chunk_count = cursor.u32()? as usize;
+        let mut chunks = Vec::with_capacity(chunk_count);
+        for _ in 0..chunk_count {
+            let start_line = cursor.u32()?;
+            let end_line = cursor.u32()?;
+            let language = cursor.option_string()?;
+            let content = cursor.string()?;
+            chunks.push(StoredChunk {
+                content,
+                start_line,
+                end_line,
+                language,
+            });
+        }
+        let vector_count = cursor.u32()? as usize;
+        let mut vectors = Vec::with_capacity(vector_count * EMBEDDING_DIM);
+        for _ in 0..vector_count * EMBEDDING_DIM {
+            vectors.push(f32::from_le_bytes(cursor.take(4)?.try_into().unwrap()));
+        }
+        files.insert(
+            key,
+            FileEntry {
+                size,
+                mtime_ns,
+                chunks,
+                vectors,
+            },
+        );
+    }
+    Ok(Snapshot {
+        config_hash,
+        root,
+        files,
+    })
+}
+
+/// Write a snapshot atomically: a unique temporary file, then a rename.
+pub fn write(
+    path: &Path,
+    config_hash: u64,
+    root: &Path,
+    files: &BTreeMap<String, FileEntry>,
+) -> Result<()> {
+    let mut bytes = Vec::with_capacity(1 << 20);
+    encode(config_hash, root, files, &mut bytes);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_nanos())
+        .unwrap_or_default();
+    let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), nonce));
+    let result = (|| -> Result<()> {
+        let mut file =
+            std::fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+pub fn read(path: &Path) -> Result<Snapshot> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .with_context(|| format!("opening {}", path.display()))?
+        .read_to_end(&mut bytes)?;
+    decode(&bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> (u64, PathBuf, BTreeMap<String, FileEntry>) {
+        let mut files = BTreeMap::new();
+        files.insert(
+            "code/src/lib.rs".to_string(),
+            FileEntry {
+                size: 42,
+                mtime_ns: 1_700_000_000_000_000_001,
+                chunks: vec![StoredChunk {
+                    content: "fn main() {}".into(),
+                    start_line: 1,
+                    end_line: 1,
+                    language: Some("rs".into()),
+                }],
+                vectors: vec![0.5; EMBEDDING_DIM],
+            },
+        );
+        files.insert(
+            "session/day.jsonl".to_string(),
+            FileEntry {
+                size: 7,
+                mtime_ns: 1,
+                chunks: vec![StoredChunk {
+                    content: "User: hi".into(),
+                    start_line: 3,
+                    end_line: 3,
+                    language: None,
+                }],
+                vectors: vec![0.25; EMBEDDING_DIM],
+            },
+        );
+        (99, PathBuf::from("/tmp/repo"), files)
+    }
+
+    #[test]
+    fn round_trips() {
+        let (config_hash, root, files) = sample();
+        let mut bytes = Vec::new();
+        encode(config_hash, &root, &files, &mut bytes);
+        let decoded = decode(&bytes).unwrap();
+        assert_eq!(decoded.config_hash, 99);
+        assert_eq!(decoded.root, PathBuf::from("/tmp/repo"));
+        let entry = &decoded.files["code/src/lib.rs"];
+        assert_eq!(entry.size, 42);
+        assert_eq!(entry.mtime_ns, 1_700_000_000_000_000_001);
+        assert_eq!(entry.chunks[0].content, "fn main() {}");
+        assert_eq!(entry.chunks[0].language.as_deref(), Some("rs"));
+        assert_eq!(entry.vector(0).len(), EMBEDDING_DIM);
+        assert!(entry.is_consistent());
+        let session = &decoded.files["session/day.jsonl"];
+        assert!(session.chunks[0].language.is_none());
+        assert_eq!(session.vector_count(), 1);
+        assert!(session.is_consistent());
+    }
+
+    #[test]
+    fn rejects_corruption_and_other_formats() {
+        let (config_hash, root, files) = sample();
+        let mut bytes = Vec::new();
+        encode(config_hash, &root, &files, &mut bytes);
+        let mut flipped = bytes.clone();
+        let last = flipped.len() - 1;
+        flipped[last] ^= 0xff;
+        assert!(decode(&flipped).is_err());
+        assert!(decode(b"{\"version\":\"x\"}").is_err());
+        assert!(decode(&bytes[..bytes.len() / 2]).is_err());
+    }
+}

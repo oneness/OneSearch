@@ -1,0 +1,270 @@
+[
+  {
+    "query": "SwitcherModel",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/SwitcherModel.swift",
+    "line": 4,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "WindowManager",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/WindowManager.swift",
+    "line": 33,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "WindowItem",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/WindowManager.swift",
+    "line": 7,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "AppCatalog",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/AppCatalog.swift",
+    "line": 13,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "InstalledApp",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/AppCatalog.swift",
+    "line": 4,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "ShellHistory",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/ShellHistory.swift",
+    "line": 4,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "FaviconCache",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/FaviconCache.swift",
+    "line": 9,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "ChromeScripting",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/ChromeScripting.swift",
+    "line": 12,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "HotKeyManager",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/HotKeyManager.swift",
+    "line": 8,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "StatusBarController",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/StatusBarController.swift",
+    "line": 27,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "listTabs",
+    "source": "code",
+    "expected_path": "gnome/oneswitch@birkey.co/lib/browser.js",
+    "line": 28,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "activateTab",
+    "source": "code",
+    "expected_path": "gnome/oneswitch@birkey.co/lib/browser.js",
+    "line": 51,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "parseQuery",
+    "source": "code",
+    "expected_path": "gnome/oneswitch@birkey.co/lib/query.js",
+    "line": 2,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "preselectIndex",
+    "source": "code",
+    "expected_path": "gnome/oneswitch@birkey.co/lib/recency.js",
+    "line": 4,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "listWindows",
+    "source": "code",
+    "expected_path": "gnome/oneswitch@birkey.co/lib/windows.js",
+    "line": 5,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "encodeMessage",
+    "source": "code",
+    "expected_path": "gnome/native-host/framing.js",
+    "line": 4,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "decodeMessages",
+    "source": "code",
+    "expected_path": "gnome/native-host/framing.js",
+    "line": 12,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "how are browser tabs discovered",
+    "source": "code",
+    "expected_path": "gnome/oneswitch@birkey.co/lib/browser.js",
+    "line": 28,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "gnome/oneswitch@birkey.co/lib/browser.js",
+        "line": 11,
+        "anchor": "function request(browser, reqObj)",
+        "reason": "The socket round-trip to each browser bridge"
+      },
+      {
+        "expected_path": "gnome/native-host/oneswitch-browser.js",
+        "line": 76,
+        "anchor": "req.cmd === 'list'",
+        "reason": "Host side that answers the list request"
+      }
+    ]
+  },
+  {
+    "query": "how are native host messages framed",
+    "source": "code",
+    "expected_path": "gnome/native-host/framing.js",
+    "line": 4,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "gnome/native-host/framing.js",
+        "line": 12,
+        "anchor": "export function decodeMessages",
+        "reason": "The decoder for the same frame"
+      },
+      {
+        "expected_path": "gnome/native-host/framing.js",
+        "line": 1,
+        "anchor": "uint32 LE length prefix",
+        "reason": "The frame layout comment"
+      }
+    ]
+  },
+  {
+    "query": "where are browser favicons cached",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/FaviconCache.swift",
+    "line": 33,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "Sources/OneSwitch/FaviconCache.swift",
+        "line": 25,
+        "anchor": "private func fileURL(for key",
+        "reason": "Where a cache entry lives on disk"
+      },
+      {
+        "expected_path": "gnome/oneswitch@birkey.co/lib/favicons.js",
+        "line": 16,
+        "anchor": "export function cachePathFor",
+        "reason": "GNOME side cache path"
+      },
+      {
+        "expected_path": "gnome/native-host/oneswitch-browser-node.js",
+        "line": 25,
+        "anchor": "function cacheFavicons",
+        "reason": "Host side that writes favicon files"
+      }
+    ]
+  },
+  {
+    "query": "how is shell history read",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/ShellHistory.swift",
+    "line": 5,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "Sources/OneSwitch/ShellHistory.swift",
+        "line": 44,
+        "anchor": "private static func parse",
+        "reason": "Parses the history file"
+      },
+      {
+        "expected_path": "Sources/OneSwitch/ShellHistory.swift",
+        "line": 53,
+        "anchor": "stripZshMetadata",
+        "reason": "Strips zsh timing metadata"
+      }
+    ]
+  },
+  {
+    "query": "how are installed apps enumerated",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/AppCatalog.swift",
+    "line": 23,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "Sources/OneSwitch/AppCatalog.swift",
+        "line": 44,
+        "anchor": "private static func scan",
+        "reason": "Walks the application directories"
+      },
+      {
+        "expected_path": "Sources/OneSwitch/AppCatalog.swift",
+        "line": 32,
+        "anchor": "private static func currentStamps",
+        "reason": "Detects when a rescan is needed"
+      }
+    ]
+  },
+  {
+    "query": "how does the switcher detect command mode",
+    "source": "code",
+    "expected_path": "gnome/oneswitch@birkey.co/lib/query.js",
+    "line": 2,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "gnome/oneswitch@birkey.co/lib/query.js",
+        "line": 1,
+        "anchor": "Detect command mode",
+        "reason": "The rule this function implements"
+      }
+    ]
+  }
+]

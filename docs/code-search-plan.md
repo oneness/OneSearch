@@ -1,6 +1,22 @@
 # Native Rust Code Search — Implementation Plan
 
-**Goal**: Build a Semble-equivalent code search engine natively in Rust, integrated as a OneLoop tool, with session markdown search. No Python, no MCP, no external processes.
+> **This is the original proposal, kept for its reasoning.** The implementation
+> diverged from it in several places, and where it did, `README.md` and
+> `docs/measurement-log.md` are authoritative:
+>
+> - **Persistence** uses a purpose-built binary snapshot (`src/search/index/codec.rs`),
+>   not rkyv.
+> - **The ANN index was built, measured and removed.** `arroy` is Annoy-style,
+>   not HNSW; it matched exact cosine on recall but was slower at every size
+>   tried, so exact cosine (a flat linear scan) is what ships.
+> - **The module layout is smaller** than sketched below: one `SearchIndex` serves
+>   code and sessions, and `chunking/`, `ranking/`, `index/` and `embed/` are the
+>   only search modules.
+> - **Four reranking boosts and an additive path boost were implemented,
+>   measured harmful, and removed** rather than kept.
+> - Session logs are `.oneloop/sessions/*.jsonl`, not markdown.
+
+**Goal**: Build a Semble-equivalent code search engine natively in Rust, integrated as a OneLoop tool, with session JSONL search. No Python, no MCP, no external processes.
 
 ---
 
@@ -10,7 +26,7 @@
 |--------|-----------|------------------|
 | **Semble (Python)** | Tree-sitter chunking, Model2Vec embeddings, HNSW (vicinity), BM25, RRF fusion, adaptive α, definition boosting, file coherence, noise penalties, incremental indexing, multi-repo merge | Python-only, MCP/server-based, no session search |
 | **Pensieve (Python)** | Session indexing, git blame/authorship, worktree awareness, territory analysis, cross-repo UMAP | Heavy, Python, over-engineered for code search |
-| **OneLoop (Rust)** | Native agent, session files at `.oneloop/session/*.md`, ToolRegistry | No code search, no semantic search |
+| **OneLoop (Rust)** | Native agent, session logs at `.oneloop/sessions/*.jsonl`, ToolRegistry | No code search, no semantic search |
 
 **Opportunity**: All core Semble components exist as production-ready Rust crates. Integration glue (~3k lines) gets you parity + session search in-process.
 
@@ -21,7 +37,7 @@
 ```toml
 # Core search
 model2vec-rs = { version = "0.3", features = ["hf-hub", "local-only"] }  # StaticModel, loads potion-code-16M-v2
-arroy = "0.8"                                                             # HNSW ANN, mmap, Cosine metric
+arroy = "0.8"                                                             # Annoy-style ANN, LMDB via heed, Cosine distance (not HNSW)
 bm25 = "2.3"                                                              # Incremental BM25 (add/remove/get_scores)
 tree-sitter = "0.27"                                                      # Parsing
 tree-sitter-rust = "0.24"                                                 # Language grammars (add per language)
@@ -51,7 +67,7 @@ src/search/
 ├── index/
 │   ├── mod.rs             # CodeIndex, SessionIndex, UnifiedIndex traits
 │   ├── code.rs            # Code-specific: tree-sitter chunking, BM25, ANN
-│   ├── session.rs         # Session markdown chunking (header/paragraph aware)
+│   ├── session.rs         # OneLoop JSONL session message chunking (user/assistant only)
 │   ├── merge.rs           # Multi-index merge (prefix paths, merge vectors/BM25)
 │   └── persist.rs         # rkyv serialization + manifest (mtime/size/chunk_range)
 ├── chunking/
@@ -114,7 +130,7 @@ pub type Manifest = HashMap<PathBuf, FileManifestEntry>;
   - Fallback to line-based chunking for unsupported languages
 - [ ] **Embeddings**: `model2vec-rs::StaticModel::from_pretrained("minishlab/potion-code-16M-v2")`
   - Batch encode `Vec<Chunk>` → `Vec<Vec<f32>>` (dim=256)
-- [ ] **ANN Index**: `arroy::AnnIndex::new(256, Metric::Cosine)` → `add_items()` + `save_mmap()/load_mmap()`
+- [ ] **ANN Index**: `arroy::Writer<Cosine>` / `Reader<Cosine>` backed by heed LMDB
 - [ ] **BM25**: `bm25::BM25::new()` → `add_document(chunk_id, tokens)` + `get_scores(query_tokens)`
   - **Critical**: Port Semble's `tokenize()` exactly — splits `camelCase`, `snake_case`, `CONSTANT_CASE`
 - [ ] **Hybrid Search**:
@@ -134,7 +150,7 @@ pub type Manifest = HashMap<PathBuf, FileManifestEntry>;
 - [ ] **Serialization**: `rkyv` for zero-copy load of:
   - `Vec<Chunk>`
   - BM25 postings (via `bm25` crate's internal structs)
-  - ANN vectors (`arroy` supports mmap directly)
+  - ANN vectors (arroy stores data in mmap-backed LMDB; not a save_mmap API)
   - Manifest
 - [ ] **Incremental reindex**:
   - Walk repo → compare mtime/size vs manifest
@@ -144,12 +160,12 @@ pub type Manifest = HashMap<PathBuf, FileManifestEntry>;
 
 ### Phase 3: Session Search (Week 3)
 - [ ] **SessionIndex**: Same pipeline, different chunking:
-  - Input: `.oneloop/session/*.md` (daily markdown)
-  - Chunking: Split on `## ` headers, then paragraphs (~500 chars)
+  - Input: `.oneloop/sessions/*.jsonl` (OneLoop message logs; user/assistant text only, skip tool calls/results)
+  - Chunking: Split each user/assistant message into ~500-char chunks; preserve JSONL line numbers and role
   - Same model (`potion-code-16M-v2`) → **mergeable with CodeIndex**
-  - Watch `.oneloop/session/` → incremental reindex (tiny, fast)
+  - Watch `.oneloop/sessions/` → incremental reindex (tiny, fast)
 - [ ] **UnifiedIndex**: `merge([("code", code_idx), ("session", session_idx)])`
-  - Prefix chunk paths: `code/src/main.rs`, `session/2025-01-15.md`
+  - Prefix chunk paths: `code/src/main.rs`, `session/2025-01-15.jsonl`
   - Single search call returns mixed results
   - Filter by `source_type` in results
 
@@ -178,7 +194,7 @@ pub type Manifest = HashMap<PathBuf, FileManifestEntry>;
 |----------------|---------------|--------|
 | Tree-sitter chunking (750 chars) | Direct port of `chunking/core.py` | Medium |
 | `potion-code-16M-v2` model | `model2vec-rs` loads natively | Zero |
-| HNSW ANN (vicinity) | `arroy` — same algorithm | Low |
+| ANN (vicinity) | `arroy` uses an Annoy-style tree, **not** HNSW; evaluate recall | Low |
 | BM25 (incremental) | `bm25` crate has `add/remove/set_doc_order` | Low |
 | RRF fusion + adaptive α | ~50 lines, port `resolve_alpha` | Low |
 | Definition boost | Port regexes from `boosting.py` | Medium |
@@ -187,7 +203,7 @@ pub type Manifest = HashMap<PathBuf, FileManifestEntry>;
 | Noise penalties | Path pattern matching | Low |
 | Incremental (mtime manifest) | `notify` + manifest diff | Medium |
 | Multi-repo merge | Prefix paths + merge vectors/BM25 | Medium |
-| Session markdown search | Same pipeline, markdown chunker | Low |
+| Session JSONL search | Same pipeline, JSONL message chunker | Low |
 
 ---
 
@@ -197,7 +213,7 @@ pub type Manifest = HashMap<PathBuf, FileManifestEntry>;
 |------|------------|
 | Tree-sitter grammar coverage | Start with 6 languages (Rust, Python, TS/JS, Go, Ruby, Elixir); line fallback for rest |
 | `model2vec-rs` model compatibility | Verify `potion-code-16M-v2` loads — standard Model2Vec format |
-| `arroy` removal (tombstones) | Periodic full rebuild on config change (Semble does same) |
+| `arroy` incremental removal / LMDB index lifecycle | Periodic full rebuild on config change (Semble does same) |
 | BM25 tokenization drift | **Port Semble's tokenizer exactly** — it's the quality secret |
 | Build time (grammars) | Pre-compile in `build.rs` or vendor; one-time cost |
 
@@ -234,5 +250,5 @@ pub type Manifest = HashMap<PathBuf, FileManifestEntry>;
 1. **Prototype** (2 days): `tree-sitter` + `model2vec-rs` + `arroy` pipeline on a real repo
 2. **Add BM25 + RRF** (2 days): Port tokenizer + ranking, benchmark vs Semble
 3. **Persistence** (2 days): `rkyv` serialization, manifest, incremental
-4. **Session index** (1 day): Markdown chunker, merge
+4. **Session index** (1 day): JSONL message chunker, merge
 5. **OneLoop tool** (1 day): Register `SearchTool`, wire into `ToolRegistry`
