@@ -20,8 +20,10 @@ pub fn chunk(content: &str, path: &str, language: Option<&str>, max_chars: usize
                         .take_while(|i| i - start <= max_chars)
                         .last()
                         .unwrap_or(start);
-                    if end == start {
-                        end = start + content[start..].chars().next().unwrap().len_utf8();
+                    if let Some(character) = content[start..].chars().next() {
+                        end = start + character.len_utf8();
+                    } else {
+                        break;
                     }
                 }
                 break;

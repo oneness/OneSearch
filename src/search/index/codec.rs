@@ -137,15 +137,27 @@ impl<'a> Cursor<'a> {
     }
 
     fn u32(&mut self) -> Result<u32> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+        let bytes: [u8; 4] = self
+            .take(4)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid snapshot u32"))?;
+        Ok(u32::from_le_bytes(bytes))
     }
 
     fn u64(&mut self) -> Result<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
+        let bytes: [u8; 8] = self
+            .take(8)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid snapshot u64"))?;
+        Ok(u64::from_le_bytes(bytes))
     }
 
     fn u128(&mut self) -> Result<u128> {
-        Ok(u128::from_le_bytes(self.take(16)?.try_into().unwrap()))
+        let bytes: [u8; 16] = self
+            .take(16)?
+            .try_into()
+            .map_err(|_| anyhow::anyhow!("invalid snapshot u128"))?;
+        Ok(u128::from_le_bytes(bytes))
     }
 
     fn string(&mut self) -> Result<String> {
@@ -253,7 +265,11 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
         }
         let mut vectors = Vec::with_capacity(vector_values);
         for _ in 0..vector_values {
-            vectors.push(f32::from_le_bytes(cursor.take(4)?.try_into().unwrap()));
+            let value: [u8; 4] = cursor
+                .take(4)?
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("invalid snapshot f32"))?;
+            vectors.push(f32::from_le_bytes(value));
         }
         files.insert(
             key,
@@ -348,7 +364,7 @@ mod tests {
         (99, PathBuf::from("/tmp/repo"), files)
     }
 
-    fn rewrite_checksum(bytes: &mut Vec<u8>) {
+    fn rewrite_checksum(bytes: &mut [u8]) {
         let body_len = bytes.len() - CHECKSUM_BYTES;
         let checksum = blake3::hash(&bytes[..body_len]);
         bytes[body_len..].copy_from_slice(checksum.as_bytes());

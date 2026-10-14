@@ -71,9 +71,7 @@ fn has_case_boundary(word: &str) -> bool {
             let current = bytes[index];
             let previous = bytes[index - 1];
             (current.is_ascii_uppercase() && previous.is_ascii_lowercase())
-                || (bytes
-                    .get(index + 1)
-                    .is_some_and(|next| next.is_ascii_lowercase())
+                || (bytes.get(index + 1).is_some_and(u8::is_ascii_lowercase)
                     && current.is_ascii_uppercase()
                     && previous.is_ascii_uppercase())
         });
@@ -141,7 +139,7 @@ fn split_camel_unicode(part: &str, lower: &mut String, emit: &mut impl FnMut(&st
         let previous = characters[index - 1];
         let next = characters.get(index + 1).copied();
         let boundary = (current.is_uppercase() && previous.is_lowercase())
-            || (next.is_some_and(|next| next.is_lowercase())
+            || (next.is_some_and(char::is_lowercase)
                 && current.is_uppercase()
                 && previous.is_uppercase());
         if boundary {

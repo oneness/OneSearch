@@ -11,7 +11,10 @@ pub fn model() -> Result<&'static StaticModel> {
     }
     let loaded = StaticModel::from_pretrained(MODEL_NAME, None, None, None)?;
     let _ = MODEL.set(loaded);
-    Ok(MODEL.get().expect("model initialized"))
+    let Some(model) = MODEL.get() else {
+        anyhow::bail!("embedding model initialization failed");
+    };
+    Ok(model)
 }
 
 pub fn encode(texts: &[String]) -> Result<Vec<Vec<f32>>> {

@@ -91,7 +91,10 @@ pub fn read_chunks(path: &Path, display_path: &str) -> Result<Vec<Chunk>> {
 
 pub fn index(root: &Path, output: &mut SearchIndex) -> Result<()> {
     for path in paths(root)? {
-        let display = path.file_name().unwrap().to_string_lossy().to_string();
+        let Some(display_name) = path.file_name() else {
+            anyhow::bail!("session path has no filename: {}", path.display());
+        };
+        let display = display_name.to_string_lossy().to_string();
         output.add(read_chunks(&path, &display)?)?;
     }
     Ok(())

@@ -44,7 +44,7 @@ pub fn is_symbol_query(query: &str) -> bool {
         || first.is_uppercase()
         // Contains an underscore or an uppercase letter after the first.
         || query.contains('_')
-        || query.chars().skip(1).any(|c| c.is_uppercase())
+        || query.chars().skip(1).any(char::is_uppercase)
 }
 
 pub fn alpha(query: &str) -> f32 {

@@ -38,6 +38,15 @@ pub(super) fn tracked_paths(root: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
+pub fn index(root: &Path, output: &mut SearchIndex) -> Result<()> {
+    for path in paths(root)? {
+        let content = std::fs::read_to_string(&path)?;
+        let relative = path.strip_prefix(root)?.to_string_lossy();
+        output.add(chunking::chunk(&content, &relative)?)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,13 +151,4 @@ mod tests {
             .unwrap();
         assert!(paths(root.path()).unwrap().contains(&cache));
     }
-}
-
-pub fn index(root: &Path, output: &mut SearchIndex) -> Result<()> {
-    for path in paths(root)? {
-        let content = std::fs::read_to_string(&path)?;
-        let relative = path.strip_prefix(root)?.to_string_lossy();
-        output.add(chunking::chunk(&content, &relative)?)?;
-    }
-    Ok(())
 }

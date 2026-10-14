@@ -1,0 +1,3 @@
+# Test helpers intentionally unwrap: unexpected setup or assertion errors
+# should fail loudly. Production code remains subject to clippy::unwrap_used.
+allow-unwrap-in-tests = true

@@ -49,7 +49,7 @@ fn cases() -> Vec<Case> {
         "voicetotext" => include_str!("baseline-voicetotext.json"),
         _ => panic!("TEST_SUITE must be oneloop, oneswitch, sessions, or voicetotext"),
     };
-    serde_json::from_str(data).unwrap()
+    serde_json::from_str(data).expect("checked-in relevance suite JSON must be valid")
 }
 
 fn validated_file(root: &Path, source: &str, path: &str) -> PathBuf {
@@ -78,7 +78,7 @@ fn resolve(root: &Path, source: &str, path: &str, line: u32, role: Option<&str>)
         .unwrap_or((line, line));
     Target {
         file_path: if source == "session" {
-            format!("session:{}", path)
+            format!("session:{path}")
         } else {
             path.to_owned()
         },
