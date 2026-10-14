@@ -52,6 +52,42 @@ history of how each number was reached is in the log below.
 - [ ] Keep one `SearchIndex` alive for the session and refresh it on change.
 - [ ] Config: cache directory (exists), max file size, per-language enable.
 
+## Future: source-grounded project memory (explore)
+
+Goal: evolve session/code search into durable, trustworthy project memory without
+silently treating model-generated summaries as facts. This is a design direction,
+not an implementation commitment; revisit after the search/tool integration work.
+
+- [ ] Start with manually saved, reviewed memories; keep drafts distinct from
+  approved memories. Possible kinds: decisions, preferences, procedures, and
+  unresolved questions.
+- [ ] Store each memory's scope (project/workspace), status, timestamps, and
+  explicit links to supporting source files or exact session turns.
+- [ ] Search reviewed memories alongside source passages using the existing
+  hybrid BM25 + semantic retrieval. Label result types and return citations;
+  preserve the distinction between a memory and its evidence.
+- [ ] Make memory inspection, correction, rejection, and deletion straightforward;
+  define privacy and deletion propagation for derived/indexed data.
+- [ ] Later, consider supersession/history, valid-time vs recorded-time, and
+  code-linked freshness. Begin with a stale/review-needed flag rather than
+  pretending to automatically establish whether a code change invalidates a claim.
+- [ ] If adding model-generated memory proposals, keep them as drafts requiring
+  review. Do not imply that a citation proves semantic entailment.
+
+**Suggested first milestone:** a small manual-memory workflow with source links,
+project scope, hybrid search, and citations back to the original source/session
+turn. Measure usefulness and trust before adding automated extraction or temporal
+reasoning.
+
+**Reference:** Graphicle-AI/graphicle, inspected from its GitHub repository in
+this conversation: `crates/graphicle/STRUCTURED_MEMORY.md`,
+`crates/graphicle/TEMPORAL_HISTORY.md`, `crates/graphicle-memory/README.md`, and
+`crates/graphicle-memory/src/{ingest,retrieval,recall,packing,lifecycle,temporal,cache}.rs`.
+Useful ideas to evaluate—not copy wholesale—include reviewed, source-backed notes,
+explicit time/revision semantics, eligibility checks before ranking, and code-linked
+freshness. Graphicle's docs also explicitly caveat that structured metadata is
+caller-supplied and citations do not constitute entailment verification.
+
 ## Current state
 
 - Suites: `oneloop`, `oneswitch` (Swift + GJS), `voicetotext`, `sessions`
