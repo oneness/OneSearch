@@ -119,6 +119,23 @@ impl<'a> Cursor<'a> {
         Ok(self.take(1)?[0])
     }
 
+    fn remaining(&self) -> usize {
+        self.bytes.len() - self.position
+    }
+
+    /// Reject a declared record count unless even its smallest possible
+    /// encoding fits in the unconsumed snapshot body. This check must happen
+    /// before using the count for allocation or iteration.
+    fn ensure_count_fits(&self, count: usize, minimum_record_bytes: usize) -> Result<()> {
+        let required = count
+            .checked_mul(minimum_record_bytes)
+            .context("snapshot record count overflow")?;
+        if required > self.remaining() {
+            bail!("snapshot record count exceeds remaining data");
+        }
+        Ok(())
+    }
+
     fn u32(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
     }
@@ -198,13 +215,19 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
     }
     let config_hash = cursor.u64()?;
     let root = PathBuf::from(cursor.string()?);
-    let file_count = cursor.u32()?;
+    let file_count = cursor.u32()? as usize;
+    // A file record needs at least a zero-length key, size, mtime, and chunk
+    // count (4 + 8 + 16 + 4 bytes). Bound before iterating the declared count.
+    cursor.ensure_count_fits(file_count, 32)?;
     let mut files = BTreeMap::new();
     for _ in 0..file_count {
         let key = cursor.string()?;
         let size = cursor.u64()?;
         let mtime_ns = cursor.u128()?;
         let chunk_count = cursor.u32()? as usize;
+        // Each chunk requires two line numbers, an option tag, and an empty
+        // content-length prefix at minimum. Avoid reserving from unchecked data.
+        cursor.ensure_count_fits(chunk_count, 13)?;
         let mut chunks = Vec::with_capacity(chunk_count);
         for _ in 0..chunk_count {
             let start_line = cursor.u32()?;
@@ -219,8 +242,17 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
             });
         }
         let vector_count = cursor.u32()? as usize;
-        let mut vectors = Vec::with_capacity(vector_count * EMBEDDING_DIM);
-        for _ in 0..vector_count * EMBEDDING_DIM {
+        let vector_values = vector_count
+            .checked_mul(EMBEDDING_DIM)
+            .context("snapshot vector count overflow")?;
+        let vector_bytes = vector_values
+            .checked_mul(std::mem::size_of::<f32>())
+            .context("snapshot vector byte count overflow")?;
+        if vector_bytes > cursor.remaining() {
+            bail!("snapshot vector count exceeds remaining data");
+        }
+        let mut vectors = Vec::with_capacity(vector_values);
+        for _ in 0..vector_values {
             vectors.push(f32::from_le_bytes(cursor.take(4)?.try_into().unwrap()));
         }
         files.insert(
@@ -314,6 +346,53 @@ mod tests {
             },
         );
         (99, PathBuf::from("/tmp/repo"), files)
+    }
+
+    fn rewrite_checksum(bytes: &mut Vec<u8>) {
+        let body_len = bytes.len() - CHECKSUM_BYTES;
+        let checksum = blake3::hash(&bytes[..body_len]);
+        bytes[body_len..].copy_from_slice(checksum.as_bytes());
+    }
+
+    fn write_u32_at(bytes: &mut [u8], offset: usize, value: u32) {
+        bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    #[test]
+    fn rejects_implausible_counts_before_allocating() {
+        // Keep the deliberately malformed count from being interpreted as a
+        // plausible empty-vector file record after consuming the next fields.
+        let (config_hash, root, mut files) = sample();
+        files.remove("session/day.jsonl");
+        let mut bytes = Vec::new();
+        encode(config_hash, &root, &files, &mut bytes);
+        let root_len = root.to_string_lossy().len();
+        let file_count_offset = 8 + 4 + 8 + 4 + root_len;
+        let mut bad_file_count = bytes.clone();
+        write_u32_at(&mut bad_file_count, file_count_offset, u32::MAX);
+        rewrite_checksum(&mut bad_file_count);
+        assert!(decode(&bad_file_count).is_err());
+
+        let key_len = "src/lib.rs".len();
+        let chunk_count_offset = file_count_offset + 4 + 4 + key_len + 8 + 16;
+        let mut bad_chunk_count = bytes.clone();
+        write_u32_at(&mut bad_chunk_count, chunk_count_offset, u32::MAX);
+        rewrite_checksum(&mut bad_chunk_count);
+        assert!(decode(&bad_chunk_count).is_err());
+
+        let chunk_content = "fn main() {}";
+        let vector_count_offset = chunk_count_offset
+            + 4
+            + 4 // start and end line
+            + 1
+            + 4
+            + 2 // Some("rs")
+            + 4
+            + chunk_content.len();
+        let mut bad_vector_count = bytes;
+        write_u32_at(&mut bad_vector_count, vector_count_offset, u32::MAX);
+        rewrite_checksum(&mut bad_vector_count);
+        assert!(decode(&bad_vector_count).is_err());
     }
 
     #[test]
