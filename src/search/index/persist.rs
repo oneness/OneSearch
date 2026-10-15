@@ -20,14 +20,18 @@ use crate::search::{
 use anyhow::{Context, Result};
 use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, time::UNIX_EPOCH};
 
-/// Everything that, if changed, invalidates stored vectors or chunk spans: the
-/// model, the two chunk sizes, and the chunking recipe itself. Bump the version
-/// below when chunk boundaries move, or a stale snapshot keeps the old ones.
+/// Digest of the chunker, session chunker, and embedder source, computed by
+/// `build.rs`. This replaces a hand-maintained version constant: editing any of
+/// those files changes the digest, so a snapshot cannot outlive a change to the
+/// code that produced it.
+const CODE_DIGEST: &str = env!("ONESEARCH_CHUNK_DIGEST");
+
+/// Everything that, if changed, invalidates stored vectors or chunk spans. The
+/// digest covers the embedding model name and the session chunk size (both live
+/// in hashed source); the code chunk size can additionally be overridden per
+/// process, so it is spelled out here too.
 fn config_string() -> String {
-    format!(
-        "onesearch-v5|model=minishlab/potion-code-16M-v2|chunk={}|session=500",
-        chunking::max_chars()
-    )
+    format!("code={CODE_DIGEST}|chunk={}", chunking::max_chars())
 }
 
 pub struct Stats {
