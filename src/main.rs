@@ -1,60 +1,99 @@
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use onesearch::search::{
     index,
+    index::SearchIndex,
     types::{ExplainedResult, SourceType},
 };
 use std::io::BufRead;
 use std::path::PathBuf;
 
 #[derive(Parser)]
+#[command(
+    name = "onesearch",
+    version,
+    about = "Search a repository's indexed code and OneLoop session logs.",
+    arg_required_else_help = true,
+    subcommand_precedence_over_arg = true
+)]
 struct Cli {
-    #[arg(long, default_value = ".")]
+    /// Repository root to index and search.
+    #[arg(long, global = true, default_value = ".")]
     root: PathBuf,
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
+    /// `search` is the default subcommand, so `onesearch "query"` works.
+    #[command(flatten)]
+    search: SearchArgs,
+}
+
+#[derive(Args)]
+struct SearchArgs {
+    /// Text to search for; a bare identifier is treated as a symbol lookup.
+    query: Option<String>,
+    /// Maximum number of results to print.
+    #[arg(long, default_value_t = 10)]
+    top_k: usize,
+    /// Which chunks to search.
+    #[arg(long, value_enum, default_value_t = Filter::All)]
+    filter: Filter,
+    /// Show semantic/lexical ranks and every score multiplier.
+    #[arg(long)]
+    explain: bool,
+    /// Emit one JSON object per query instead of text.
+    #[arg(long)]
+    json: bool,
+    /// Print elapsed milliseconds to stderr (timing only).
+    #[arg(long)]
+    timing: bool,
+}
+
+#[derive(Args)]
+struct BatchArgs {
+    /// Maximum number of results to print per query.
+    #[arg(long, default_value_t = 10)]
+    top_k: usize,
+    /// Which chunks to search.
+    #[arg(long, value_enum, default_value_t = Filter::All)]
+    filter: Filter,
+    /// Show semantic/lexical ranks and every score multiplier.
+    #[arg(long)]
+    explain: bool,
+    /// Print per-query elapsed milliseconds to stderr (timing only).
+    #[arg(long)]
+    timing: bool,
+    /// Emit one JSON object per query instead of text.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// Answer one query.
-    Search {
-        query: String,
-        #[arg(long, default_value_t = 10)]
-        top_k: usize,
-        #[arg(long, default_value = "all")]
-        filter: String,
-        /// Show semantic/lexical ranks and every score multiplier.
-        #[arg(long)]
-        explain: bool,
-        /// Emit one JSON object per query instead of text.
-        #[arg(long)]
-        json: bool,
-    },
+    /// Answer one query (the default when no subcommand is given).
+    Search(SearchArgs),
     /// Answer one query per stdin line, loading the model and index once.
     /// Queries are matched against a fresh index; this does not watch files.
-    Batch {
-        #[arg(long, default_value_t = 10)]
-        top_k: usize,
-        #[arg(long, default_value = "all")]
-        filter: String,
-        #[arg(long)]
-        explain: bool,
-        /// Print per-query elapsed milliseconds to stderr (timing only).
-        #[arg(long)]
-        timing: bool,
-        /// Emit one JSON object per query instead of text.
-        #[arg(long)]
-        json: bool,
-    },
+    Batch(BatchArgs),
+    /// Build or refresh the index and print its size and cache path.
     Index,
 }
 
-fn parse_filter(filter: &str) -> anyhow::Result<Option<SourceType>> {
-    match filter {
-        "code" => Ok(Some(SourceType::Code)),
-        "session" => Ok(Some(SourceType::Session)),
-        "all" => Ok(None),
-        _ => anyhow::bail!("filter must be code, session, or all"),
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+enum Filter {
+    /// Indexed repository files only.
+    Code,
+    /// OneLoop session logs only.
+    Session,
+    /// Code and session chunks together.
+    All,
+}
+
+impl Filter {
+    fn source_type(self) -> Option<SourceType> {
+        match self {
+            Filter::Code => Some(SourceType::Code),
+            Filter::Session => Some(SourceType::Session),
+            Filter::All => None,
+        }
     }
 }
 
@@ -86,12 +125,48 @@ fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
     }
 }
 
+fn run_search(index: &SearchIndex, args: SearchArgs) -> anyhow::Result<()> {
+    let Some(query) = args.query else {
+        anyhow::bail!("no query given; run `onesearch --help`");
+    };
+    let started = std::time::Instant::now();
+    let results = index.search_explained(&query, args.top_k, args.filter.source_type())?;
+    if args.timing {
+        eprintln!("{:.1}ms\t{query}", started.elapsed().as_secs_f64() * 1000.0);
+    }
+    print(&query, &results, args.explain, args.json);
+    Ok(())
+}
+
+fn run_batch(index: &SearchIndex, args: BatchArgs) -> anyhow::Result<()> {
+    let filter = args.filter.source_type();
+    // First query includes model warm-up; later queries are the in-process
+    // steady state used for timing.
+    for line in std::io::stdin().lock().lines() {
+        let query = line?;
+        if query.trim().is_empty() {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        let results = index.search_explained(&query, args.top_k, filter)?;
+        if args.timing {
+            eprintln!(
+                "{}ms\t{}",
+                started.elapsed().as_secs_f64() * 1000.0,
+                query.chars().take(60).collect::<String>()
+            );
+        }
+        print(&query, &results, args.explain, args.json);
+    }
+    Ok(())
+}
+
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let root = cli.root.canonicalize()?;
     let (index, stats) = index::persist::refresh(&root)?;
     match cli.command {
-        Command::Index => println!(
+        Some(Command::Index) => println!(
             "Indexed {} chunks (reused {} files, rebuilt {}, deleted {}); cache: {}",
             index.chunks.len(),
             stats.reused,
@@ -99,44 +174,9 @@ fn main() -> anyhow::Result<()> {
             stats.deleted,
             index::persist::cache_path(&root).display()
         ),
-        Command::Search {
-            query,
-            top_k,
-            filter,
-            explain,
-            json,
-        } => {
-            let filter = parse_filter(&filter)?;
-            let results = index.search_explained(&query, top_k, filter)?;
-            print(&query, &results, explain, json);
-        }
-        Command::Batch {
-            top_k,
-            filter,
-            explain,
-            timing,
-            json,
-        } => {
-            let filter = parse_filter(&filter)?;
-            // First query includes model warm-up; later queries are the
-            // in-process steady state used for timing.
-            for line in std::io::stdin().lock().lines() {
-                let query = line?;
-                if query.trim().is_empty() {
-                    continue;
-                }
-                let started = std::time::Instant::now();
-                let results = index.search_explained(&query, top_k, filter)?;
-                if timing {
-                    eprintln!(
-                        "{}ms\t{}",
-                        started.elapsed().as_secs_f64() * 1000.0,
-                        query.chars().take(60).collect::<String>()
-                    );
-                }
-                print(&query, &results, explain, json);
-            }
-        }
+        Some(Command::Search(args)) => run_search(&index, args)?,
+        Some(Command::Batch(args)) => run_batch(&index, args)?,
+        None => run_search(&index, cli.search)?,
     }
     Ok(())
 }
