@@ -75,4 +75,22 @@ mod tests {
         );
         assert!(chunks.iter().all(|c| c.content.len() <= MAX_CHARS));
     }
+    #[test]
+    fn oversized_ascii_line_fills_chunks() {
+        // A long single line must be cut into ~MAX_CHARS pieces, not one chunk
+        // per character. Regression: an `if let` rewrite dropped the
+        // `end == start` guard, so minified JSON became one chunk per char.
+        let source = "x".repeat(MAX_CHARS * 3 + 17);
+        let chunks = chunk(&source, "test.unknown").unwrap();
+        assert_eq!(
+            chunks
+                .iter()
+                .map(|c| c.content.as_str())
+                .collect::<String>(),
+            source
+        );
+        assert_eq!(chunks.len(), 4);
+        assert!(chunks[..3].iter().all(|c| c.content.len() == MAX_CHARS));
+        assert!(chunks.iter().all(|c| c.content.len() <= MAX_CHARS));
+    }
 }

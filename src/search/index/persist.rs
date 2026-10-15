@@ -25,7 +25,7 @@ use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, time::UNIX_EPOCH
 /// below when chunk boundaries move, or a stale snapshot keeps the old ones.
 fn config_string() -> String {
     format!(
-        "onesearch-v4|model=minishlab/potion-code-16M-v2|chunk={}|session=500",
+        "onesearch-v5|model=minishlab/potion-code-16M-v2|chunk={}|session=500",
         chunking::max_chars()
     )
 }

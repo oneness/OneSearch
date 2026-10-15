@@ -20,10 +20,16 @@ pub fn chunk(content: &str, path: &str, language: Option<&str>, max_chars: usize
                         .take_while(|i| i - start <= max_chars)
                         .last()
                         .unwrap_or(start);
-                    if let Some(character) = content[start..].chars().next() {
-                        end = start + character.len_utf8();
-                    } else {
-                        break;
+                    // Only fall back to a single character when the
+                    // max_chars-sized break landed back on `start` (e.g. a
+                    // zero limit). Otherwise the break computed above stands,
+                    // or every long line degenerates into one chunk per char.
+                    if end == start {
+                        if let Some(character) = content[start..].chars().next() {
+                            end = start + character.len_utf8();
+                        } else {
+                            break;
+                        }
                     }
                 }
                 break;
