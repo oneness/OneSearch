@@ -40,14 +40,36 @@ struct Case {
     alternatives: Vec<Alternative>,
 }
 
+/// The selected suite. `fixtures` is the default: it is self-contained, so the
+/// gate below runs unconditionally and cannot drift with someone else's repo.
+/// The other suites measure live checkouts and need `TEST_REPO`.
+fn suite() -> String {
+    std::env::var("TEST_SUITE").unwrap_or_else(|_| "fixtures".to_string())
+}
+
+/// The checked-in corpus that the hermetic suite resolves its judgments against.
+fn fixture_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repo")
+}
+
+/// Corpus root for the selected suite, or `None` when a live suite is selected
+/// but `TEST_REPO` is unset. Judged file paths resolve against this root.
+fn suite_root() -> Option<PathBuf> {
+    if suite() == "fixtures" {
+        Some(fixture_root())
+    } else {
+        std::env::var("TEST_REPO").ok().map(PathBuf::from)
+    }
+}
+
 fn cases() -> Vec<Case> {
-    let suite = std::env::var("TEST_SUITE").unwrap_or_else(|_| "oneloop".to_string());
-    let data = match suite.as_str() {
+    let data = match suite().as_str() {
+        "fixtures" => include_str!("baseline-fixtures.json"),
         "oneloop" => include_str!("baseline.json"),
         "oneswitch" => include_str!("baseline-oneswitch.json"),
         "sessions" => include_str!("baseline-sessions.json"),
         "voicetotext" => include_str!("baseline-voicetotext.json"),
-        _ => panic!("TEST_SUITE must be oneloop, oneswitch, sessions, or voicetotext"),
+        _ => panic!("TEST_SUITE must be fixtures, oneloop, oneswitch, sessions, or voicetotext"),
     };
     serde_json::from_str(data).expect("checked-in relevance suite JSON must be valid")
 }
@@ -171,10 +193,10 @@ fn judgments(root: &Path) -> Vec<Judgment> {
 
 #[test]
 fn baseline_judgments_point_to_real_lines() {
-    let Ok(root) = std::env::var("TEST_REPO") else {
+    let Some(root) = suite_root() else {
         return;
     };
-    let root = Path::new(&root);
+    let root = root.as_path();
     for case in cases() {
         let file = validated_file(root, &case.source, &case.expected_path);
         let content =
@@ -260,10 +282,10 @@ fn baseline_judgments_point_to_real_lines() {
 /// measure failures before we tune them away. TEST_REPO selects the checkout.
 #[test]
 fn report_baseline() {
-    let Ok(root) = std::env::var("TEST_REPO") else {
+    let Some(root) = suite_root() else {
         return;
     };
-    let root = Path::new(&root);
+    let root = root.as_path();
     let now = Instant::now();
     let (index, stats) = onesearch::search::index::persist::refresh(root).unwrap();
     eprintln!(
@@ -321,13 +343,13 @@ fn report_baseline() {
 /// judgments remain reported, not forced to pass while retrieval is evolving.
 #[test]
 fn symbol_definitions_are_top_one() {
-    let Ok(root) = std::env::var("TEST_REPO") else {
+    let Some(root) = suite_root() else {
         return;
     };
-    if std::env::var("TEST_SUITE").is_ok_and(|suite| suite == "sessions") {
+    if suite() == "sessions" {
         return;
     }
-    let root = Path::new(&root);
+    let root = root.as_path();
     let (index, _) = onesearch::search::index::persist::refresh(root).unwrap();
     for judgment in judgments(root)
         .iter()
@@ -353,10 +375,10 @@ fn symbol_definitions_are_top_one() {
 /// it sits in the raw semantic and lexical lists, and where it finally lands.
 #[test]
 fn diagnose_natural_language() {
-    let Ok(root) = std::env::var("TEST_REPO") else {
+    let Some(root) = suite_root() else {
         return;
     };
-    let root = Path::new(&root);
+    let root = root.as_path();
     let (index, _) = onesearch::search::index::persist::refresh(root).unwrap();
     let filter = Some(SourceType::Code);
     for judgment in judgments(root)

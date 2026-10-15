@@ -1,0 +1,130 @@
+[
+  {
+    "query": "Tool",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 11,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "ToolRegistry",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 17,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "with_builtin_tools",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 23,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "resolve_path",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 34,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "AgentContext",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 11,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "key_argument",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 16,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "first_line",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 21,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "run_batch",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 28,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "TranscriptionBackendChoice",
+    "source": "code",
+    "expected_path": "linux/src/config.rs",
+    "line": 10,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "Config",
+    "source": "code",
+    "expected_path": "linux/src/config.rs",
+    "line": 20,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "SwitcherModel",
+    "source": "code",
+    "expected_path": "Sources/OneSwitch/SwitcherModel.swift",
+    "line": 5,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "k/message",
+    "source": "code",
+    "expected_path": ".emacs.d/util.el",
+    "line": 3,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "k/read-lines",
+    "source": "code",
+    "expected_path": ".emacs.d/util.el",
+    "line": 15,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "where does the agent hold its working directory",
+    "source": "code",
+    "expected_path": "src/agent.rs",
+    "line": 11,
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "src/agent.rs",
+        "line": 12,
+        "anchor": "cwd: std::path::PathBuf",
+        "reason": "the field the context wraps"
+      }
+    ]
+  },
+  {
+    "query": "how are the builtin tools registered",
+    "source": "code",
+    "expected_path": "src/tools.rs",
+    "line": 23,
+    "top_k": 5,
+    "kind": "natural-language"
+  }
+]

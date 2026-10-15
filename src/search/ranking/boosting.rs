@@ -44,16 +44,19 @@ pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
     for line in chunk.content.lines() {
         let words: Vec<_> = line.split_whitespace().collect();
         for pair in words.windows(2) {
+            // Lisp-family declarations are parenthesised: `(defmacro name`.
             if !matches!(
-                pair[0],
+                pair[0].trim_start_matches('('),
                 "fn" | "def" | "class" | "struct" | "trait" | "interface" | "function" | "enum"
+                    // Elisp
+                    | "defmacro" | "defun" | "defvar" | "defcustom"
                     // Swift
                     | "func" | "protocol" | "extension" | "actor"
             ) {
                 continue;
             }
             let name = pair[1]
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '/' | '-'))
                 .next()
                 .unwrap_or("");
             if !name.is_empty() && name == target {
@@ -91,6 +94,7 @@ pub fn is_source_file(file_path: &str, source_type: crate::search::types::Source
             | "java"
             | "kt"
             | "swift"
+            | "el"
             | "c"
             | "h"
             | "cc"

@@ -26,6 +26,30 @@ fn declaration_is_not_confused_with_reference() {
         .all(|c| boosting::definition_multiplier("Agent", c) == 1.0));
 }
 
+// Emacs Lisp names are `k/kebab-case`, so a declaration boost must recognise
+// `(defmacro ...)`/`(defun ...)` (parenthesised) and treat both `/` and `-` as
+// identifier characters — otherwise `k/read-lines` truncates to `k` or `k/read`
+// and never equals the query.
+const ELISP: &str = "(defmacro k/message (format-str &optional no-echo-p &rest body)\n  \"doc\"\n  `(progn (message ,format-str ,@body)))\n\n(defun k/read-lines (file-path)\n  \"doc\"\n  (append (list file-path) nil))\n";
+const ELISP_CALLS: &str = "(defun k/other ()\n  (k/read-lines \"x\"))\n";
+
+#[test]
+fn elisp_declarations_are_boosted() {
+    let chunks = chunking::chunk(ELISP, ".emacs.d/util.el").unwrap();
+    assert!(chunks
+        .iter()
+        .any(|c| boosting::definition_multiplier("k/message", c) == 2.0));
+    assert!(chunks
+        .iter()
+        .any(|c| boosting::definition_multiplier("k/read-lines", c) == 2.0));
+
+    // A file that only *calls* the name is not a declaration of it.
+    let calls = chunking::chunk(ELISP_CALLS, ".emacs.d/other.el").unwrap();
+    assert!(calls
+        .iter()
+        .all(|c| boosting::definition_multiplier("k/read-lines", c) == 1.0));
+}
+
 // Hand-reviewed OneLoop queries; exact ranking is asserted only where the
 // target is unambiguous. NL queries allow a top-three match.
 const CASES: &[(&str, &str, usize)] = &[
