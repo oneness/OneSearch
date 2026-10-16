@@ -46,6 +46,17 @@ history of how each number was reached is in the log below.
 - [x] Unified index: `code/` and `session/` path prefixes, one search call,
   filter by source type.
 
+### find-related (Semble parity) — implemented
+- [x] `SearchIndex::find_related` + `resolve_chunk`: embed the seed chunk,
+  rank the other chunks by cosine, drop the seed, restrict to its language.
+  Mirrors Semble 0.6.1's `find_related`; no BM25, fusion or reranking.
+- [x] CLI `find-related <FILE_PATH> <LINE>` (`--top-k`, `--filter`, `--json`,
+  `--timing`).
+- [x] Hermetic fixture and judgments (`tests/fixtures/find-related`,
+  `tests/find-related-fixtures.json`) plus `scripts/compare_find_related.py`.
+  Coverage parity with Semble on the fixture (5/5 expectations met by both);
+  numbers and the one chunk-granularity difference are in the log.
+
 ### Phase 4: OneLoop tool integration — not started
 - [ ] `SearchTool` implementing OneLoop's `Tool` trait, registered in
   `ToolRegistry::with_builtin_tools()`.

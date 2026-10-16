@@ -626,3 +626,43 @@ Extending the natural-language metadata penalty to documentation extensions
 
 The same question, after the change, now returns `src/agent/session.rs:29-53`
 first — the implementation — exactly where Semble put it.
+
+## find-related parity with Semble
+
+`find-related` returns the chunks semantically similar to a seed location
+(`path:line`). It ports Semble 0.6.1's `find_related`: embed the seed chunk's
+text, cosine-compare it against the other chunks, drop the seed, and restrict to
+the seed's language. It deliberately does not use BM25, RRF fusion or the code
+rerankers — the caller already has a location and wants its neighbours, not a
+fresh hybrid ranking.
+
+The corpus is the checked-in fixture `tests/fixtures/find-related` (a tool trait
+with two implementations, and a session module split across two files), with
+judgments in `tests/find-related-fixtures.json`: each judgment is a seed plus the
+files a reader would call related. Both engines run on the same seeds:
+
+```sh
+cargo build
+python3 scripts/compare_find_related.py --semble-cache /tmp/find-related-semble.json
+```
+
+| seed | kind | OneSearch first-expected | Semble first-expected |
+|---|---|---:|---:|
+| `src/tools/mod.rs:9` | interface-implementations | 2 | 1 |
+| `src/tools/bash.rs:6` | sibling-implementations | 1 | 1 |
+| `src/tools/read_file.rs:6` | shared-behaviour | 1 | 1 |
+| `src/session/mod.rs:14` | caller-and-callee | 1 | 1 |
+| `src/session/io.rs:6` | caller-and-callee | 1 | 1 |
+
+Both engines return **every expected neighbour within the top five** (5/5), and
+the result-file sets are identical on 4/5 seeds (mean Jaccard 0.96). The one
+difference is the trait seed: OneSearch chunks `src/tools/mod.rs` into the trait
+and the registry separately, so it ranks the same-file registry chunk (a real
+neighbour) first and the first *other-file* implementation second, while Semble
+groups the file into a single chunk and cannot return the sibling at all. That is
+the chunker difference already documented above, not a ranking regression — the
+finer chunks are also why OneSearch leads on the doc-comment benchmark.
+
+Limits: five seeds, one language, a synthetic corpus. It shows the port behaves
+like the reference on a small fixture, not general parity.
+

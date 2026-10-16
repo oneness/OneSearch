@@ -171,6 +171,80 @@ impl SearchIndex {
             .collect())
     }
 
+    /// Resolve `file_path:line` to the chunk that contains the location.
+    ///
+    /// Mirrors Semble's `resolve_chunk`: a line strictly inside a chunk selects
+    /// it, while a line equal to a chunk's last line is kept only as a fallback,
+    /// because end-of-file declarations land on that boundary. Returns `None`
+    /// when no indexed chunk spans the location.
+    pub fn resolve_chunk(&self, file_path: &str, line: u32) -> Option<usize> {
+        let wanted = file_path.replace('\\', "/");
+        let mut fallback = None;
+        for (id, chunk) in self.chunks.iter().enumerate() {
+            if chunk.file_path.replace('\\', "/") != wanted
+                || line < chunk.start_line
+                || line > chunk.end_line
+            {
+                continue;
+            }
+            if line < chunk.end_line {
+                return Some(id);
+            }
+            if fallback.is_none() {
+                fallback = Some(id);
+            }
+        }
+        fallback
+    }
+
+    /// Chunks semantically similar to the seed chunk.
+    ///
+    /// This is the `find_related` operation: the seed's own text is embedded and
+    /// compared by cosine similarity against the other chunks. It deliberately
+    /// skips the lexical half, the fusion and the reranking that [`Self::search`]
+    /// uses — the caller already has a location and wants its neighbours, not a
+    /// fresh hybrid ranking. Results are restricted to the seed's language when
+    /// it has one, matching Semble.
+    pub fn find_related(
+        &self,
+        seed: usize,
+        top_k: usize,
+        filter: Option<SourceType>,
+    ) -> Result<Vec<SearchResult>> {
+        if top_k == 0 || self.chunks.is_empty() {
+            return Ok(Vec::new());
+        }
+        anyhow::ensure!(seed < self.chunks.len(), "seed chunk {seed} is not indexed");
+        let target = &self.chunks[seed];
+        let query = embed::encode(std::slice::from_ref(&target.content))?.remove(0);
+        let allowed = |id: usize| {
+            let same_source = match filter {
+                None => true,
+                Some(SourceType::Code) => self.chunks[id].source_type == SourceType::Code,
+                Some(SourceType::Session) => self.chunks[id].source_type == SourceType::Session,
+            };
+            let same_language = target
+                .language
+                .as_deref()
+                .is_none_or(|language| self.chunks[id].language.as_deref() == Some(language));
+            same_source && same_language
+        };
+        Ok(self
+            .vectors
+            .search(&query, self.chunks.len())
+            .into_iter()
+            // Drop the seed: it is its own nearest neighbour at cosine 1.0.
+            .filter(|(id, _)| *id != seed)
+            .filter(|(id, _)| allowed(*id))
+            .take(top_k)
+            .map(|(id, score)| SearchResult {
+                chunk: self.chunks[id].clone(),
+                score,
+                match_type: MatchType::Related,
+            })
+            .collect())
+    }
+
     pub fn search_explained(
         &self,
         query: &str,
@@ -295,6 +369,165 @@ impl SearchIndex {
         });
         results.truncate(top_k);
         Ok(results)
+    }
+}
+
+#[cfg(test)]
+mod related_tests {
+    use super::*;
+
+    /// A unit vector on one axis.
+    fn axis(index: usize) -> Vec<f32> {
+        let mut vector = vec![0.0f32; codec::EMBEDDING_DIM];
+        vector[index] = 1.0;
+        vector
+    }
+
+    /// A vector a hair off `axis(index)`, so its cosine with the seed is just
+    /// below 1.0 but still the nearest neighbour.
+    fn near(index: usize) -> Vec<f32> {
+        let mut vector = axis(index);
+        vector[(index + 1) % codec::EMBEDDING_DIM] = 0.02;
+        vector
+    }
+
+    fn spanning(path: &str, start: u32, end: u32) -> Chunk {
+        Chunk {
+            content: format!("{path}:{start}-{end}"),
+            file_path: path.into(),
+            source_type: SourceType::Code,
+            start_line: start,
+            end_line: end,
+            language: Some("rs".into()),
+        }
+    }
+
+    fn build(chunks: Vec<Chunk>, embeddings: Vec<Vec<f32>>) -> SearchIndex {
+        let mut index = SearchIndex::with_config(Config::default());
+        index.add_precomputed(chunks, embeddings).unwrap();
+        index
+    }
+
+    #[test]
+    fn resolve_chunk_prefers_an_interior_line_and_falls_back_at_the_edge() {
+        let index = build(
+            vec![spanning("a.rs", 1, 5), spanning("a.rs", 5, 10)],
+            vec![axis(0), axis(1)],
+        );
+        assert_eq!(
+            index.resolve_chunk("a.rs", 3),
+            Some(0),
+            "interior of the first"
+        );
+        assert_eq!(
+            index.resolve_chunk("a.rs", 5),
+            Some(1),
+            "shared boundary takes the later chunk"
+        );
+        assert_eq!(
+            index.resolve_chunk("a.rs", 10),
+            Some(1),
+            "line == end_line is a fallback"
+        );
+        assert_eq!(index.resolve_chunk("a.rs", 11), None, "past the last chunk");
+        assert_eq!(index.resolve_chunk("b.rs", 1), None, "unknown file");
+    }
+
+    #[test]
+    fn find_related_excludes_the_seed_and_respects_language() {
+        // `d.py` is exactly aligned with the seed but a different language, so
+        // it must not appear even though it is the closest vector.
+        let index = build(
+            vec![
+                Chunk {
+                    content: "trait Tool".into(),
+                    file_path: "a.rs".into(),
+                    source_type: SourceType::Code,
+                    start_line: 1,
+                    end_line: 1,
+                    language: Some("rs".into()),
+                },
+                Chunk {
+                    content: "impl Tool for Bash".into(),
+                    file_path: "b.rs".into(),
+                    source_type: SourceType::Code,
+                    start_line: 1,
+                    end_line: 1,
+                    language: Some("rs".into()),
+                },
+                Chunk {
+                    content: "fn unrelated".into(),
+                    file_path: "c.rs".into(),
+                    source_type: SourceType::Code,
+                    start_line: 1,
+                    end_line: 1,
+                    language: Some("rs".into()),
+                },
+                Chunk {
+                    content: "def tool".into(),
+                    file_path: "d.py".into(),
+                    source_type: SourceType::Code,
+                    start_line: 1,
+                    end_line: 1,
+                    language: Some("py".into()),
+                },
+            ],
+            vec![axis(0), near(0), axis(9), axis(0)],
+        );
+        let results = index.find_related(0, 10, Some(SourceType::Code)).unwrap();
+        let paths: Vec<&str> = results.iter().map(|r| r.chunk.file_path.as_str()).collect();
+        assert_eq!(paths, vec!["b.rs", "c.rs"]);
+        assert!(results.iter().all(|r| r.match_type == MatchType::Related));
+        assert!(
+            results.iter().all(|r| r.chunk.file_path != "a.rs"),
+            "seed dropped"
+        );
+        assert!(
+            results
+                .windows(2)
+                .all(|pair| pair[0].score >= pair[1].score),
+            "scores must be descending"
+        );
+    }
+
+    #[test]
+    fn find_related_respects_the_source_filter() {
+        // A session seed has no language, so the language selector is inert and
+        // only the source filter separates codefrom session neighbours.
+        let chunk = |path: &str, source: SourceType| Chunk {
+            content: path.into(),
+            file_path: path.into(),
+            source_type: source,
+            start_line: 1,
+            end_line: 1,
+            language: None,
+        };
+        let index = build(
+            vec![
+                chunk("day.jsonl", SourceType::Session),
+                chunk("a.rs", SourceType::Code),
+                chunk("other.jsonl", SourceType::Session),
+            ],
+            vec![axis(0), near(0), near(1)],
+        );
+        let sessions = index
+            .find_related(0, 10, Some(SourceType::Session))
+            .unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].chunk.file_path, "other.jsonl");
+        let code = index.find_related(0, 10, Some(SourceType::Code)).unwrap();
+        assert_eq!(code.len(), 1);
+        assert_eq!(code[0].chunk.file_path, "a.rs");
+    }
+
+    #[test]
+    fn find_related_handles_empty_and_out_of_range_seeds() {
+        let index = build(vec![spanning("a.rs", 1, 1)], vec![axis(0)]);
+        assert!(
+            index.find_related(0, 0, None).unwrap().is_empty(),
+            "top_k 0"
+        );
+        assert!(index.find_related(7, 5, None).is_err(), "seed out of range");
     }
 }
 

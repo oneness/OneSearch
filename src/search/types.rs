@@ -16,6 +16,8 @@ pub enum MatchType {
     Lexical,
     Hybrid,
     Definition,
+    /// A chunk returned by `find_related`: a semantic neighbour of a seed chunk.
+    Related,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

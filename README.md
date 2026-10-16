@@ -51,6 +51,27 @@ invocation — against roughly **13 s per query** for Semble 5.5.4's CLI on the
 same repository, which reloads its index every time. That gap is the argument
 for the in-process shape rather than for our ranking.
 
+### Finding code similar to a location
+
+`find-related` takes a file path and a line — the pair a `search` result prints
+— and returns chunks semantically similar to the chunk at that location. It is
+Semble's `find_related` operation, and it answers a different question from
+`search`: not "what matches this text", but "what else looks like this place".
+A typical use is discovering every implementation of an interface, or every
+caller of a function, once `search` has found one of them.
+
+```sh
+cargo run --release -- --root ~/repos/OneLoop find-related src/agent/session.rs 29 --top-k 5
+```
+
+It embeds the seed chunk's own text and compares it by cosine similarity against
+the other chunks, restricted to the seed's language; it deliberately skips the
+BM25 half, the fusion and the reranking that `search` uses. The default
+`--filter` is `code` (Semble's default content type). `--json` and `--timing`
+behave as for `search`. The behaviour is compared against Semble on a checked-in
+fixture by `scripts/compare_find_related.py`; see the evidence in
+[`docs/measurement-log.md`](docs/measurement-log.md).
+
 ## Layout
 
 ```
