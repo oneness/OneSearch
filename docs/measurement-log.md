@@ -72,16 +72,40 @@ identifiers use a shallower pool (25) than natural language (50); a deeper pool
 promotes unrelated declarations over the target. `ONESEARCH_MIN_CANDIDATES`
 overrides the NL value.
 
-On this machine, the 10-run debug CLI benchmark (milliseconds; disposable
-isolated cache) measured:
+On this machine, a 10-run **release** CLI benchmark (milliseconds; disposable
+isolated cache; `scripts/benchmark.py`) measured:
 
-| Repository | cold index | warm index median/p95 | warm search median/p95 |
-|---|---:|---:|---:|
-| OneLoop | 1993 | 159 / 182 | 761 / 776 |
-| app repo | 1404 | 84 / 93 | 691 / 729 |
+| Repository | files / chunks | cold index | warm index median/p95 | warm search median/p95 |
+|---|---:|---:|---:|---:|
+| OneLoop | 200 / 10,193 | 806 | 94.5 / 124.0 | 167.1 / 174.4 |
+| pydantic | 793 / 16,571 | 2240 | 203.3 / 207.6 | 295.3 / 304.9 |
 
 Times include process startup; warm search reloads the model per process.
+"warm index" is the per-run staleness check — the walk plus one `stat` per
+tracked path — which is the floor every invocation pays before any query work.
 These are local, non-isolated measurements, not steady-state in-process latency.
+
+> **Superseded: the first version of this table was a debug build**, reporting
+> OneLoop at 1993 ms cold, 159 ms warm index and 761 ms warm search. A
+> `target/debug` binary is ~4.6x slower here, because the embedding arithmetic
+> and the snapshot codec are unoptimised in a debug profile, and it returns
+> byte-identical results — which is what let the mistake survive in a document
+> about measurement. Both benchmark scripts now default to `target/release` and
+> refuse a debug path unless `--allow-debug` is passed. The `app repo` row was
+> measured the same debug way and needs re-running before it is quoted.
+
+Steady-state in-process latency (`scripts/benchmark_batch.py`, 200 queries
+through one `batch` process, k=5; the first query pays model load):
+
+| Repository | natural language median/p95 | identifier median/p95 | first query |
+|---|---:|---:|---:|
+| OneLoop | 5.10 / 5.21 | 5.95 / 6.01 | 68 |
+| pydantic | 7.53 / 8.05 | 27.05 / 28.13 | 71–93 |
+
+The two query classes are close on a small corpus and diverge by 3.6x on a
+larger one: the identifier path costs 6.0 ms at 10.2k chunks and 27.1 ms at
+16.5k. That is not proportional to chunk count, so the exact-symbol scan — not
+the vector scan — is the first place to look when query latency is attacked.
 
 ## BM25 tuning
 
@@ -667,3 +691,37 @@ finer chunks are also why OneSearch leads on the doc-comment benchmark.
 Limits: five seeds, one language, a synthetic corpus. It shows the port behaves
 like the reference on a small fixture, not general parity.
 
+
+## Cold and warm latency against installed Semble (pydantic)
+
+The latency comparison above used Semble 0.5.4 on a VS Code checkout. This one
+re-measures against **Semble 0.6.1** on a public repository both tools can index,
+clearing the cache on both sides before every cold run. pydantic @ `e3b6f55`,
+851 tracked paths, 24 cores, load average 0.7–0.8, runs executed one at a time
+(an earlier attempt ran two benchmarks concurrently and inflated the in-process
+median by 8x — measurements here are serial).
+
+| | OneSearch (release) | Semble `--content code` | Semble `--content all` |
+|---|---:|---:|---:|
+| cold index only | 2.23 / 2.40 s | — | — |
+| cold, first search (index + query) | **2.27 / 2.48 s** | 4.12 / 4.17 s | 5.08 / 4.95 s |
+| warm one-shot CLI, median of 5 | **0.269 / 0.273 s** | 0.797 / 0.777 s | 0.843 / 0.857 s |
+| in-process, warm | 7.5 ms NL · 27.1 ms identifier | no CLI analogue | no CLI analogue |
+| on disk | 27 MB snapshot | 35 MB index + 46 MB grammars | — |
+
+Two runs each; cold is n=2 and should be read as ±10%, warm is n=5 and tight.
+OneSearch indexed 16,571 chunks over 793 files; Semble's file count on this
+checkout could not be captured, because its progress bar does not render through
+`script`. Its default corpus is code-only, so **`--content all` is the closer
+comparison** and the one to quote: OneSearch is ~2.1x faster cold and ~3.1x
+faster warm there, while indexing markdown and config Semble's default skips.
+
+Quality parity on the query both were given
+(`"Where is snake_case converted to camelCase?"`): all three configurations
+return `pydantic/alias_generators.py:25`, the `to_camel` definition. This section
+is a latency result only; no ranking claim is made from it.
+
+Two things to keep attached to these numbers. The installed Semble is 0.6.1
+while 0.7.0 is published, so pin the version with any figure quoted from here.
+And OneSearch's in-process identifier cost (27.1 ms) is the slowest number in
+this document that is not an index build — see the query-class table above.

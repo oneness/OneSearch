@@ -4,6 +4,10 @@
 Outputs JSON aggregates only. Warm process times include CLI startup, index
 load/reconstruction and the first query embedding. Code/search commands will
 read the target repo; they do not modify it.
+
+Benchmarks the release build by default. A debug binary is ~10x slower and
+produces numbers that describe the compiler, not the tool, so a debug path is
+rejected unless `--allow-debug` is passed explicitly.
 """
 import argparse
 import json
@@ -16,7 +20,11 @@ import time
 
 p = argparse.ArgumentParser()
 p.add_argument('repo', type=Path)
-p.add_argument('--binary', type=Path, default=Path('target/debug/onesearch'))
+p.add_argument('--binary', type=Path, default=Path('target/release/onesearch'),
+               help='default is the release build; a debug binary is ~10x slower '
+                    'and reports latency that belongs to the compiler')
+p.add_argument('--allow-debug', action='store_true',
+               help='benchmark a debug binary anyway, knowing the numbers are inflated')
 p.add_argument('--runs', type=int, default=10)
 p.add_argument('--query', default='ToolRegistry')
 a = p.parse_args()
@@ -25,6 +33,10 @@ if a.runs < 2:
 repo, binary = a.repo.expanduser().resolve(), a.binary.expanduser().resolve()
 if not binary.is_file():
     p.error(f'{binary} missing; run cargo build first')
+if 'debug' in binary.parts and not a.allow_debug:
+    p.error(f'{binary} is a debug build, which is ~10x slower than release and '
+            'would report inflated latency; run `cargo build --release`, or pass '
+            '--allow-debug to measure it deliberately')
 
 def command(env, *args):
     start = time.perf_counter()

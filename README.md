@@ -44,16 +44,25 @@ printf 'ToolRegistry\nhow are sessions loaded\n' | \
   cargo run --release -- --repo-dir ~/repos/OneLoop batch --filter code --top-k 5
 ```
 
-Measured on one checkout: first query ~610 ms (model load), then **median
-18 ms, p95 19 ms** warm, against ~790 ms per one-shot invocation. `--timing`
-prints per-query milliseconds to stderr.
+Measured on one checkout in release: first query ~68 ms (model load), then
+**median 5.1 ms, p95 5.2 ms** warm for natural-language queries, against
+~154–162 ms per one-shot invocation (both query classes cost about the same at
+this size). `--timing` prints per-query milliseconds to stderr. Identifier
+queries cost more as a corpus grows — 27 ms at 16.5k chunks against 7.5 ms for
+natural language — and the per-class table is in
+[`docs/measurement-log.md`](docs/measurement-log.md).
+
+Quote these from the release build only: a `target/debug` binary is ~4.6x
+slower and returns identical results, so its timings describe the compiler.
 
 On VS Code (351k chunks, a ~500 MB snapshot) the same three numbers scale as
 you would expect: **~5.5 s** process startup (snapshot read plus index build),
 **105 ms median / 115 ms p95** per warm query, and ~5.3 s for a one-shot
-invocation — against roughly **13 s per query** for Semble 5.5.4's CLI on the
+invocation — against roughly **13 s per query** for Semble 0.5.4's CLI on the
 same repository, which reloads its index every time. That gap is the argument
-for the in-process shape rather than for our ranking.
+for the in-process shape rather than for our ranking. That comparison predates
+Semble 0.6's speed work; the re-measured version against 0.6.1, on a public
+checkout, is in [`docs/measurement-log.md`](docs/measurement-log.md).
 
 ### Finding code related to a location
 

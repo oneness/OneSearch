@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-binary="~/repos/OneSearch/target/debug/onesearch"
+binary="~/repos/OneSearch/target/release/onesearch"
 exec "$binary" "$@";

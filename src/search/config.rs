@@ -16,6 +16,7 @@
 //! | `ONESEARCH_METADATA_PENALTY` | on | damp launch/config metadata in NL search |
 //! | `ONESEARCH_ALPHA` | auto | semantic/lexical blend (0.3 symbols, 0.5 NL) |
 //! | `ONESEARCH_TIMING` | off | print cache load/save phase timings |
+//! | `ONESEARCH_PROGRESS` | on | draw an indexing progress line on stderr |
 //!
 //! Re-measured under the current BM25 defaults, `ONESEARCH_QUERY_TF` and
 //! `ONESEARCH_METADATA_PENALTY` both help and are on; `ONESEARCH_ADDITIVE_STEM`
@@ -36,6 +37,8 @@ pub struct Config {
     pub path_terms: bool,
     pub metadata_penalty: bool,
     pub timing: bool,
+    /// Draw an indexing progress line on stderr.
+    pub progress: bool,
     /// Candidate depth for natural-language queries.
     pub min_candidates: usize,
     /// Candidate depth for exact identifier queries.
@@ -53,6 +56,7 @@ impl Default for Config {
             // and config metadata now helps rather than being neutral.
             metadata_penalty: true,
             timing: false,
+            progress: true,
             min_candidates: 50,
             symbol_candidates: 25,
             bm25: Bm25Params::default(),
@@ -85,6 +89,7 @@ impl Config {
             path_terms: flag("ONESEARCH_PATH_TERMS", default.path_terms),
             metadata_penalty: flag("ONESEARCH_METADATA_PENALTY", default.metadata_penalty),
             timing: flag("ONESEARCH_TIMING", default.timing),
+            progress: flag("ONESEARCH_PROGRESS", default.progress),
             min_candidates: number("ONESEARCH_MIN_CANDIDATES", default.min_candidates),
             symbol_candidates: number("ONESEARCH_SYMBOL_CANDIDATES", default.symbol_candidates),
             bm25: Bm25Params {
@@ -112,6 +117,7 @@ mod tests {
         let config = Config::default();
         assert!(config.path_terms);
         assert!(config.metadata_penalty && config.bm25.query_tf);
+        assert!(config.progress);
         assert_eq!(config.min_candidates, 50);
         assert_eq!(config.symbol_candidates, 25);
         assert_eq!(config.bm25.k1, 1.2);

@@ -16,6 +16,7 @@
 //! session logs never shares a snapshot.
 
 use super::{code, codec, session, SearchIndex};
+use crate::progress::Progress;
 use crate::search::config::Config;
 use crate::search::{
     chunking, embed,
@@ -293,7 +294,12 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
     };
 
     if let Some(code_root) = &corpus.code {
-        for file in code::tracked_paths(code_root)? {
+        let tracked = code::tracked_paths(code_root)?;
+        let mut progress = Progress::new("Indexing", tracked.len(), config.progress);
+        for file in tracked {
+            // Counts files visited: a reused file is one the bar advances past
+            // without re-chunking, which is what makes a warm run visibly short.
+            progress.inc(1);
             let Ok(metadata) = fs::metadata(&file) else {
                 continue;
             };
@@ -315,10 +321,14 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
             files.insert(key, fresh_entry(stamp.0, stamp.1, chunks)?);
             stats.rebuilt += 1;
         }
+        progress.finish();
     }
 
     for dir in &corpus.sessions {
-        for file in session::paths(dir)? {
+        let paths = session::paths(dir)?;
+        let mut progress = Progress::new("Sessions", paths.len(), config.progress);
+        for file in paths {
+            progress.inc(1);
             let Some(name) = file.file_name() else {
                 continue;
             };
@@ -334,6 +344,7 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
             files.insert(key, fresh_entry(stamp.0, stamp.1, chunks)?);
             stats.rebuilt += 1;
         }
+        progress.finish();
     }
     stats.deleted = old.len();
 
