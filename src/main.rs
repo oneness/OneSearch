@@ -67,11 +67,10 @@ struct BatchArgs {
 }
 
 #[derive(Args)]
-struct FindRelatedArgs {
-    /// File path as printed by `search` (repository-relative).
-    file_path: String,
-    /// Line number inside that file (1-indexed).
-    line: u32,
+struct RelatedArgs {
+    /// Location to start from, exactly as `search` prints it: `FILE:LINE`,
+    /// or the span form `FILE:START-END`.
+    target: String,
     /// Maximum number of related chunks to print.
     #[arg(long, short = 'k', default_value_t = 5)]
     top_k: usize,
@@ -93,8 +92,12 @@ enum Command {
     /// Answer one query per stdin line, loading the model and index once.
     /// Queries are matched against a fresh index; this does not watch files.
     Batch(BatchArgs),
-    /// Find chunks semantically similar to a known `FILE_PATH` `LINE`.
-    FindRelated(FindRelatedArgs),
+    /// Show chunks related to a known location, given as `FILE:LINE`.
+    ///
+    /// Accepts the `FILE:START-END` span that `search` prints. `rel` and the
+    /// older `find-related` are accepted as aliases.
+    #[command(visible_alias = "rel", alias = "find-related")]
+    Related(RelatedArgs),
     /// Build or refresh the index and print its size and cache path.
     Index,
 }
@@ -206,25 +209,42 @@ fn print_related(file_path: &str, line: u32, results: &[SearchResult], json: boo
     }
 }
 
-fn run_find_related(index: &SearchIndex, args: FindRelatedArgs) -> anyhow::Result<()> {
-    let Some(seed) = index.resolve_chunk(&args.file_path, args.line) else {
+/// Split `FILE:LINE` (or the `FILE:START-END` span `search` prints) into the
+/// path and the line to resolve. The last colon separates the two, so paths
+/// that contain a colon still work.
+fn parse_target(target: &str) -> anyhow::Result<(String, u32)> {
+    let (path, tail) = target.rsplit_once(':').ok_or_else(|| {
+        anyhow::anyhow!("expected FILE:LINE, for example src/tools.rs:42; got {target:?}")
+    })?;
+    if path.is_empty() {
+        anyhow::bail!("expected a file path before ':' in {target:?}");
+    }
+    let line = tail.split('-').next().unwrap_or(tail);
+    let line: u32 = line.parse().map_err(|_| {
+        anyhow::anyhow!("expected a line number after the last ':' in {target:?}, got {tail:?}")
+    })?;
+    if line == 0 {
+        anyhow::bail!("line numbers start at 1, so {target:?} names no line");
+    }
+    Ok((path.to_owned(), line))
+}
+
+fn run_related(index: &SearchIndex, args: RelatedArgs) -> anyhow::Result<()> {
+    let (file_path, line) = parse_target(&args.target)?;
+    let Some(seed) = index.resolve_chunk(&file_path, line) else {
         anyhow::bail!(
-            "no indexed chunk contains {}:{}; use a path and line from a search result",
-            args.file_path,
-            args.line
+            "no indexed chunk contains {file_path}:{line}; use a path and line from a search result"
         );
     };
     let started = std::time::Instant::now();
     let results = index.find_related(seed, args.top_k, args.filter.source_type())?;
     if args.timing {
         eprintln!(
-            "{:.1}ms\trelated to {}:{}",
-            started.elapsed().as_secs_f64() * 1000.0,
-            args.file_path,
-            args.line
+            "{:.1}ms\trelated to {file_path}:{line}",
+            started.elapsed().as_secs_f64() * 1000.0
         );
     }
-    print_related(&args.file_path, args.line, &results, args.json);
+    print_related(&file_path, line, &results, args.json);
     Ok(())
 }
 
@@ -244,8 +264,65 @@ fn main() -> anyhow::Result<()> {
         ),
         Some(Command::Search(args)) => run_search(&index, args)?,
         Some(Command::Batch(args)) => run_batch(&index, args)?,
-        Some(Command::FindRelated(args)) => run_find_related(&index, args)?,
+        Some(Command::Related(args)) => run_related(&index, args)?,
         None => run_search(&index, cli.search)?,
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_target;
+
+    #[test]
+    fn parses_a_path_and_line() {
+        assert_eq!(
+            parse_target("src/agent/session.rs:29").unwrap(),
+            ("src/agent/session.rs".to_owned(), 29)
+        );
+    }
+
+    /// `search` prints `file:start-end`, so that form has to work too.
+    #[test]
+    fn accepts_the_span_search_prints() {
+        assert_eq!(
+            parse_target("src/tools.rs:21-36").unwrap(),
+            ("src/tools.rs".to_owned(), 21)
+        );
+    }
+
+    /// A path may contain colons; the last one is the separator.
+    #[test]
+    fn splits_on_the_last_colon() {
+        assert_eq!(
+            parse_target("odd:dir/a.rs:7").unwrap(),
+            ("odd:dir/a.rs".to_owned(), 7)
+        );
+    }
+
+    #[test]
+    fn cli_dispatches_related_and_its_aliases() {
+        use super::{Cli, Command};
+        use clap::Parser;
+
+        for name in ["related", "rel", "find-related"] {
+            let cli =
+                Cli::try_parse_from(["onesearch", name, "src/tools.rs:42", "-k", "3"]).unwrap();
+            match cli.command {
+                Some(Command::Related(args)) => {
+                    assert_eq!(args.target, "src/tools.rs:42");
+                    assert_eq!(args.top_k, 3);
+                }
+                _ => panic!("{name} did not dispatch to `related`"),
+            }
+        }
+    }
+
+    #[test]
+    fn rejects_a_target_without_a_line() {
+        assert!(parse_target("src/tools.rs").is_err());
+        assert!(parse_target(":12").is_err());
+        assert!(parse_target("src/tools.rs:0").is_err());
+        assert!(parse_target("src/tools.rs:abc").is_err());
+    }
 }

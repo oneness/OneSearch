@@ -93,7 +93,7 @@ Everything in section 5 is one of these six rows. Everything already in
 - Hybrid BM25 + 256-dim cosine over code and sessions, one index, one process.
 - `--explain` prints every multiplier behind a score — a **debuggable** memory,
   which is rare and is the thing that keeps this honest.
-- `find-related` — genuine near-duplicate detection: embed a record, get its
+- `related` — genuine near-duplicate detection: embed a record, get its
   neighbours. This is the dedup primitive.
 - The snapshot's per-file **size + mtime manifest** (`index/persist.rs`) — the
   hook for "the file this memory cites has changed".
@@ -159,7 +159,7 @@ The dev shell comes from flake.nix; `nix develop` is the supported entry point.
 **One claim per record.** This is not a stylistic preference: an atomic record
 is the unit that can be superseded, cited, and rejected. Long prose cannot.
 
-What comes free: BM25 finds it, vectors find it, `find-related` dedups it, the
+What comes free: BM25 finds it, vectors find it, `related` dedups it, the
 snapshot persists it, `--explain` explains it.
 
 ### 5.2 Addressing and binding — no graph
@@ -219,8 +219,8 @@ can always call `search`), and only ever surfaces `approved` + in-scope records.
 Memory's output is not a ranked list, it is a block under a hard token budget.
 Rules: approved over draft; **prefer stable short kinds (decision, preference)
 over verbose ones (episode_summary)**; dedupe near-identical records via
-`find-related`; keep a short citation on every line so the model can *expand*
-through `search`/`find-related`; order pinned → task-relevant → recent. This is
+`related`; keep a short citation on every line so the model can *expand*
+through `search`/`related`; order pinned → task-relevant → recent. This is
 the "context engine" layer: retrieval produces candidates, the packer produces
 context.
 
@@ -273,7 +273,7 @@ Whatever fires, the output is the same five steps the manual path skips:
    diff, and the outcome.
 2. **Extract** candidate claims — the one place a model call belongs, and it is
    offline.
-3. **Dedupe / reconcile**: `search` + `find-related` against existing memory;
+3. **Dedupe / reconcile**: `search` + `related` against existing memory;
    same `key` → propose a *supersession*; near-duplicate → propose an *update*,
    not a new record.
 4. **Classify** kind and scope; attach `evidence` pointers back to exact turns
