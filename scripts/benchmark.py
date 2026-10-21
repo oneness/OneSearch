@@ -28,7 +28,7 @@ if not binary.is_file():
 
 def command(env, *args):
     start = time.perf_counter()
-    proc = subprocess.run([str(binary), '--root', str(repo), *args],
+    proc = subprocess.run([str(binary), '--repo-dir', str(repo), *args],
                           env=env, capture_output=True, text=True)
     if proc.returncode:
         raise RuntimeError(proc.stderr)

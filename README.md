@@ -15,18 +15,22 @@ asserted to be comparable. The evidence trail is in
 cd ~/repos/OneSearch
 nix develop                     # or use your own Rust toolchain
 cargo test
-cargo run --release -- --root ~/repos/OneLoop index
-cargo run --release -- --root ~/repos/OneLoop search 'where are builtin tools registered' --top-k 5
-cargo run --release -- --root ~/repos/OneLoop search 'ToolRegistry' --filter code --top-k 5 --explain
+cargo run --release -- --repo-dir ~/repos/OneLoop index
+cargo run --release -- --repo-dir ~/repos/OneLoop search 'where are builtin tools registered' --top-k 5
+cargo run --release -- --repo-dir ~/repos/OneLoop search 'ToolRegistry' --filter code --top-k 5 --explain
 ```
 
-`--root` goes **before** the subcommand. Filters are `code`, `session` or `all`.
-`--explain` prints the 1-based semantic and lexical ranks, the fusion
-contributions and every multiplier behind a score — the score is a ranking
-value, not a probability. `--json` emits one object per query instead.
+`--repo-dir` is the code root and must be a Git checkout; it defaults to `.`.
+`--session-dir` is the directory of session logs and defaults to
+`<repo-dir>/.oneloop/sessions`; a relative override is taken from the repo dir.
+Both are global, so they may come before or after the subcommand. Filters are
+`code`, `session` or `all`. `--explain` prints the 1-based semantic and lexical
+ranks, the fusion contributions and every multiplier behind a score — the score
+is a ranking value, not a probability. `--json` emits one object per query
+instead.
 
-Sessions are read from `.oneloop/sessions/*.jsonl`: user and assistant text
-only, tool calls and results skipped, original line numbers preserved.
+Sessions are read from `*.jsonl` in the session directory: user and assistant
+text only, tool calls and results skipped, original line numbers preserved.
 **Session results can contain private conversation text** — review before
 sharing.
 
@@ -37,7 +41,7 @@ line and loads once, which is what a tool integration would do in-process:
 
 ```sh
 printf 'ToolRegistry\nhow are sessions loaded\n' | \
-  cargo run --release -- --root ~/repos/OneLoop batch --filter code --top-k 5
+  cargo run --release -- --repo-dir ~/repos/OneLoop batch --filter code --top-k 5
 ```
 
 Measured on one checkout: first query ~610 ms (model load), then **median
@@ -62,7 +66,7 @@ A typical use is discovering every implementation of an interface, or every
 caller of a function, once `search` has found one of them.
 
 ```sh
-cargo run --release -- --root ~/repos/OneLoop related src/agent/session.rs:29 --top-k 5
+cargo run --release -- --repo-dir ~/repos/OneLoop related src/agent/session.rs:29 --top-k 5
 ```
 
 `rel` is a shorter alias, and `find-related` still works for older habits.

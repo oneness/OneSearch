@@ -151,7 +151,7 @@ doc comments, built the same mechanical way).
 ```sh
 cargo build --release --example enclosing
 python3 scripts/build_docstring_eval.py $REPO_B --limit 300 -o /tmp/eval-b.json
-ONELOOP_SEARCH_CACHE_DIR=/tmp/bench-cache-b ./target/release/onesearch --root $REPO_B index
+ONELOOP_SEARCH_CACHE_DIR=/tmp/bench-cache-b ./target/release/onesearch --repo-dir $REPO_B index
 EVAL=/tmp/eval-b.json REPO=$REPO_B \
   scripts/sweep_bm25.sh "pre|<pre-tuning flags>" "current|"   # --ours-only via eval_parity
 ```

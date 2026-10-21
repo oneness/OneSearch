@@ -16,9 +16,13 @@ use std::path::PathBuf;
     subcommand_precedence_over_arg = true
 )]
 struct Cli {
-    /// Repository root to index and search.
-    #[arg(long, global = true, default_value = ".")]
-    root: PathBuf,
+    /// Repository to index as code; must be a Git checkout.
+    #[arg(long, global = true, default_value = ".", value_name = "DIR")]
+    repo_dir: PathBuf,
+    /// Directory of `.jsonl` session logs [default: <REPO-DIR>/.oneloop/sessions].
+    /// A relative path is taken from `--repo-dir`.
+    #[arg(long, global = true, value_name = "DIR")]
+    session_dir: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
     /// `search` is the default subcommand, so `onesearch "query"` works.
@@ -250,8 +254,8 @@ fn run_related(index: &SearchIndex, args: RelatedArgs) -> anyhow::Result<()> {
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
-    let root = cli.root.canonicalize()?;
-    let corpus = index::persist::Corpus::checkout(&root);
+    let repo_dir = cli.repo_dir.canonicalize()?;
+    let corpus = index::persist::Corpus::checkout_with(&repo_dir, cli.session_dir);
     let (index, stats) = index::persist::refresh(&corpus)?;
     match cli.command {
         Some(Command::Index) => println!(
@@ -298,6 +302,33 @@ mod tests {
             parse_target("odd:dir/a.rs:7").unwrap(),
             ("odd:dir/a.rs".to_owned(), 7)
         );
+    }
+
+    #[test]
+    fn repo_and_session_dirs_default_and_override() {
+        use super::Cli;
+        use clap::Parser;
+        use std::path::PathBuf;
+
+        let cli = Cli::try_parse_from(["onesearch", "query"]).unwrap();
+        assert_eq!(cli.repo_dir, PathBuf::from("."));
+        assert_eq!(cli.session_dir, None);
+
+        let cli = Cli::try_parse_from(["onesearch", "--repo-dir", "/repo", "query"]).unwrap();
+        assert_eq!(cli.repo_dir, PathBuf::from("/repo"));
+        assert_eq!(cli.session_dir, None);
+
+        let cli = Cli::try_parse_from([
+            "onesearch",
+            "--repo-dir",
+            "/repo",
+            "--session-dir",
+            "logs",
+            "query",
+        ])
+        .unwrap();
+        assert_eq!(cli.repo_dir, PathBuf::from("/repo"));
+        assert_eq!(cli.session_dir, Some(PathBuf::from("logs")));
     }
 
     #[test]

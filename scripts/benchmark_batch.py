@@ -29,10 +29,10 @@ payload = '\n'.join(queries * a.repeats) + '\n'
 with tempfile.TemporaryDirectory(prefix='onesearch-batch-') as cache:
     env = os.environ.copy()
     env['ONELOOP_SEARCH_CACHE_DIR'] = cache
-    index = subprocess.run([str(binary), '--root', str(repo), 'index'], env=env,
+    index = subprocess.run([str(binary), '--repo-dir', str(repo), 'index'], env=env,
                            capture_output=True, text=True, check=True)
     started = time.perf_counter()
-    proc = subprocess.run([str(binary), '--root', str(repo), 'batch', '--filter', 'code',
+    proc = subprocess.run([str(binary), '--repo-dir', str(repo), 'batch', '--filter', 'code',
                            '--top-k', str(a.top_k), '--timing'], input=payload, env=env,
                           capture_output=True, text=True, check=True)
     wall = (time.perf_counter() - started) * 1000

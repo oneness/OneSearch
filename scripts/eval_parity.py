@@ -155,7 +155,7 @@ if not env.get('ONELOOP_SEARCH_CACHE_DIR'):
     env.pop('ONELOOP_SEARCH_CACHE_DIR', None)
 payload = ''.join(e['query'] + '\n' for e in entries)
 start = time.perf_counter()
-ours = subprocess.run([str(args.binary), '--root', str(repo), 'batch', '--filter', 'code',
+ours = subprocess.run([str(args.binary), '--repo-dir', str(repo), 'batch', '--filter', 'code',
                        '--top-k', str(args.depth), '--json'], input=payload, text=True,
                       capture_output=True, check=True, env=env)
 ours_time = time.perf_counter() - start

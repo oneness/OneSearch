@@ -27,8 +27,8 @@ def seed_identity(judgment):
 
 def run_onesearch(binary, repo, judgment, top_k):
     proc = subprocess.run(
-        [str(binary), '--root', str(repo), 'find-related', judgment['file_path'],
-         str(judgment['line']), '--top-k', str(top_k), '--filter', 'code', '--json'],
+        [str(binary), '--repo-dir', str(repo), 'related', seed_identity(judgment),
+         '--top-k', str(top_k), '--filter', 'code', '--json'],
         capture_output=True, text=True, check=True)
     return [row['chunk']['file_path'] for row in json.loads(proc.stdout)['results']]
 

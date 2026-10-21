@@ -114,8 +114,24 @@ impl Corpus {
     /// A checkout: its tracked files plus the logs in its data directory,
     /// `.oneloop/sessions`.
     pub fn checkout(root: impl Into<PathBuf>) -> Self {
+        Self::checkout_with(root, None)
+    }
+
+    /// A checkout with an explicit session-log directory. `None` uses the
+    /// default `<root>/.oneloop/sessions`; a relative override is taken from
+    /// `root`, so `--session-dir logs` means `<root>/logs`.
+    pub fn checkout_with(root: impl Into<PathBuf>, sessions: Option<PathBuf>) -> Self {
         let root = root.into();
-        let sessions = root.join(code::DATA_DIR).join("sessions");
+        let sessions = sessions.map_or_else(
+            || root.join(code::DATA_DIR).join("sessions"),
+            |dir| {
+                if dir.is_absolute() {
+                    dir
+                } else {
+                    root.join(dir)
+                }
+            },
+        );
         Self {
             sessions: vec![sessions],
             code: Some(root),
@@ -401,6 +417,22 @@ mod tests {
             .iter()
             .all(|chunk| chunk.source_type != SourceType::Session));
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn session_dir_override_resolves_against_the_repo() {
+        let repo = Path::new("/repo");
+        let default = repo.join(".oneloop/sessions");
+        assert_eq!(Corpus::checkout(repo).sessions, vec![default.clone()]);
+        assert_eq!(Corpus::checkout_with(repo, None).sessions, vec![default]);
+        assert_eq!(
+            Corpus::checkout_with(repo, Some(PathBuf::from("logs"))).sessions,
+            vec![repo.join("logs")]
+        );
+        assert_eq!(
+            Corpus::checkout_with(repo, Some(PathBuf::from("/elsewhere/logs"))).sessions,
+            vec![PathBuf::from("/elsewhere/logs")]
+        );
     }
 
     #[test]
