@@ -10,6 +10,10 @@
 //! Configuration is captured by `CONFIG`, which is hashed into the snapshot
 //! header: changing the model, chunk sizes or tokenization invalidates every
 //! stored embedding, so the snapshot is discarded and rebuilt.
+//!
+//! The [`Corpus`] a snapshot describes — its code root and its session logs —
+//! is part of the cache key, so the same checkout measured with different
+//! session logs never shares a snapshot.
 
 use super::{code, codec, session, SearchIndex};
 use crate::search::config::Config;
@@ -88,29 +92,112 @@ fn cache_dir() -> PathBuf {
         })
 }
 
-pub fn cache_path(root: &Path) -> PathBuf {
-    let hash = blake3::hash(root.to_string_lossy().as_bytes())
+/// Key prefix for session chunks; everything else is a code path.
+const SESSION_PREFIX: &str = "session/";
+
+/// What an index is built from.
+///
+/// The corpus — not just the code root — is part of the snapshot's identity: the
+/// same checkout pointed at different session logs gets a different cache file
+/// rather than a snapshot that silently mixes the two.
+#[derive(Debug, Clone, Default)]
+pub struct Corpus {
+    /// Git-tracked files under this directory are indexed as code.
+    pub code: Option<PathBuf>,
+    /// `.jsonl` session logs directly inside each directory are indexed as
+    /// [`SourceType::Session`], keyed by file name. Names must be unique across
+    /// the corpus.
+    pub sessions: Vec<PathBuf>,
+}
+
+impl Corpus {
+    /// A checkout: its tracked files plus the logs in its data directory,
+    /// `.oneloop/sessions`.
+    pub fn checkout(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        let sessions = root.join(code::DATA_DIR).join("sessions");
+        Self {
+            sessions: vec![sessions],
+            code: Some(root),
+        }
+    }
+
+    /// Code only: tracked files under `root`, no session logs.
+    pub fn code_only(root: impl Into<PathBuf>) -> Self {
+        Self {
+            code: Some(root.into()),
+            sessions: Vec::new(),
+        }
+    }
+
+    /// Session logs only, for a corpus that carries no code.
+    pub fn sessions_only(dir: impl Into<PathBuf>) -> Self {
+        Self {
+            code: None,
+            sessions: vec![dir.into()],
+        }
+    }
+
+    /// The same corpus with every path absolute, existing or not.
+    fn absolute(&self) -> Self {
+        Self {
+            code: self.code.as_deref().map(absolute),
+            sessions: self.sessions.iter().map(|dir| absolute(dir)).collect(),
+        }
+    }
+
+    /// Stable description of the corpus, used as the cache key.
+    fn identity(&self) -> String {
+        let mut sessions: Vec<String> = self
+            .sessions
+            .iter()
+            .map(|dir| dir.to_string_lossy().into_owned())
+            .collect();
+        sessions.sort();
+        format!(
+            "code={}|sessions={}",
+            self.code
+                .as_deref()
+                .map(|root| root.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            sessions.join(",")
+        )
+    }
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            std::env::current_dir().unwrap_or_default().join(path)
+        }
+    })
+}
+
+pub fn cache_path(corpus: &Corpus) -> PathBuf {
+    let hash = blake3::hash(corpus.identity().as_bytes())
         .to_hex()
         .to_string();
     cache_dir().join(format!("{hash}.osb"))
 }
 
 fn fingerprint(path: &Path) -> Result<(u64, u128)> {
-    let metadata = fs::metadata(path)?;
+    stamp(&fs::metadata(path)?)
+}
+
+/// Size and modification time: the two things that decide whether a file's
+/// chunks and embeddings can be reused.
+fn stamp(metadata: &fs::Metadata) -> Result<(u64, u128)> {
     let modified = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
     Ok((metadata.len(), modified))
 }
 
 fn to_chunk(key: &str, stored: codec::StoredChunk) -> Chunk {
-    let source_type = if key.starts_with("session/") || key.starts_with("fixture-session/") {
-        SourceType::Session
-    } else {
-        SourceType::Code
+    let (source_type, file_path) = match key.strip_prefix(SESSION_PREFIX) {
+        Some(name) => (SourceType::Session, name),
+        None => (SourceType::Code, key),
     };
-    let file_path = key
-        .strip_prefix("session/")
-        .or_else(|| key.strip_prefix("fixture-session/"))
-        .unwrap_or(key);
     Chunk {
         file_path: file_path.to_owned(),
         source_type,
@@ -121,11 +208,59 @@ fn to_chunk(key: &str, stored: codec::StoredChunk) -> Chunk {
     }
 }
 
-pub fn refresh(root: &Path) -> Result<(SearchIndex, Stats)> {
+fn embed_chunks(chunks: &[Chunk]) -> Result<Vec<f32>> {
+    if chunks.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(
+        embed::encode(&chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>())?
+            .into_iter()
+            .flatten()
+            .collect(),
+    )
+}
+
+fn stored(chunk: Chunk) -> codec::StoredChunk {
+    codec::StoredChunk {
+        content: chunk.content,
+        start_line: chunk.start_line,
+        end_line: chunk.end_line,
+        language: chunk.language,
+    }
+}
+
+/// Snapshot entry for a file that has just been read.
+fn fresh_entry(size: u64, mtime_ns: u128, chunks: Vec<Chunk>) -> Result<codec::FileEntry> {
+    Ok(codec::FileEntry {
+        size,
+        mtime_ns,
+        vectors: embed_chunks(&chunks)?,
+        chunks: chunks.into_iter().map(stored).collect(),
+    })
+}
+
+/// The previous snapshot's entry for `key`, when the file is unchanged.
+fn reusable(
+    old: &mut BTreeMap<String, codec::FileEntry>,
+    key: &str,
+    (size, mtime_ns): (u64, u128),
+) -> Option<codec::FileEntry> {
+    let entry = old.remove(key)?;
+    (entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent()).then_some(entry)
+}
+
+pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
     let config = Config::from_env();
-    let root = root.canonicalize()?;
+    let corpus = corpus.absolute();
     let fingerprint_hash = config_hash();
-    let path = cache_path(&root);
+    let path = cache_path(&corpus);
+    // The snapshot records the corpus it describes, so a cache file that is
+    // somehow shared between corpora is discarded rather than trusted.
+    let root = corpus
+        .code
+        .clone()
+        .or_else(|| corpus.sessions.first().cloned())
+        .unwrap_or_default();
 
     let previous = {
         let _timer = Timer::new("read cache", config.timing);
@@ -141,149 +276,48 @@ pub fn refresh(root: &Path) -> Result<(SearchIndex, Stats)> {
         deleted: 0,
     };
 
-    for path in code::tracked_paths(&root)? {
-        let metadata = match fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() && metadata.len() <= 1024 * 1024 => metadata,
-            _ => continue,
-        };
-        let relative = path.strip_prefix(&root)?;
-        let key = relative.to_string_lossy().into_owned();
-        let (size, mtime_ns) = (
-            metadata.len(),
-            metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos(),
-        );
-        if let Some(entry) = old.remove(&key) {
-            if entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent() {
+    if let Some(code_root) = &corpus.code {
+        for file in code::tracked_paths(code_root)? {
+            let Ok(metadata) = fs::metadata(&file) else {
+                continue;
+            };
+            if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+                continue;
+            }
+            let key = file.strip_prefix(code_root)?.to_string_lossy().into_owned();
+            let stamp = stamp(&metadata)?;
+            if let Some(entry) = reusable(&mut old, &key, stamp) {
                 files.insert(key, entry);
                 stats.reused += 1;
                 continue;
             }
-        }
-        let Ok(content) = fs::read_to_string(&path) else {
-            stats.deleted += usize::from(old.remove(&key).is_some());
-            continue;
-        };
-        let chunks = chunking::chunk(&content, &key)?;
-        let vectors = if chunks.is_empty() {
-            Vec::new()
-        } else {
-            embed::encode(&chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>())?
-                .into_iter()
-                .flatten()
-                .collect()
-        };
-        files.insert(
-            key,
-            codec::FileEntry {
-                size,
-                mtime_ns,
-                chunks: chunks
-                    .into_iter()
-                    .map(|chunk| codec::StoredChunk {
-                        content: chunk.content,
-                        start_line: chunk.start_line,
-                        end_line: chunk.end_line,
-                        language: chunk.language,
-                    })
-                    .collect(),
-                vectors,
-            },
-        );
-        stats.rebuilt += 1;
-    }
-
-    let fixture_sessions = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/sessions");
-    if std::env::var("TEST_SUITE").is_ok_and(|suite| suite == "sessions")
-        && fixture_sessions.is_dir()
-    {
-        for file in session::paths(&fixture_sessions)? {
-            let relative = file.strip_prefix(&fixture_sessions)?;
-            let display = relative.to_string_lossy().into_owned();
-            let key = format!("fixture-session/{display}");
-            let (size, mtime_ns) = fingerprint(&file)?;
-            if let Some(entry) = old.remove(&key) {
-                if entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent() {
-                    files.insert(key, entry);
-                    stats.reused += 1;
-                    continue;
-                }
-            }
-            let chunks = session::read_chunks(&file, &display)?;
-            let vectors = if chunks.is_empty() {
-                Vec::new()
-            } else {
-                embed::encode(&chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>())?
-                    .into_iter()
-                    .flatten()
-                    .collect()
+            let Ok(content) = fs::read_to_string(&file) else {
+                stats.deleted += usize::from(old.remove(&key).is_some());
+                continue;
             };
-            files.insert(
-                key,
-                codec::FileEntry {
-                    size,
-                    mtime_ns,
-                    chunks: chunks
-                        .into_iter()
-                        .map(|chunk| codec::StoredChunk {
-                            content: chunk.content,
-                            start_line: chunk.start_line,
-                            end_line: chunk.end_line,
-                            language: chunk.language,
-                        })
-                        .collect(),
-                    vectors,
-                },
-            );
+            let chunks = chunking::chunk(&content, &key)?;
+            files.insert(key, fresh_entry(stamp.0, stamp.1, chunks)?);
             stats.rebuilt += 1;
         }
     }
 
-    for (file, kind) in session::paths(&root.join(".oneloop/sessions"))?
-        .into_iter()
-        .map(|path| (path, "session"))
-    {
-        let relative = file.strip_prefix(root.join(".oneloop/sessions"))?;
-        let display_path = relative.to_string_lossy().into_owned();
-        let key = format!("session/{display_path}");
-        let (size, mtime_ns) = fingerprint(&file)?;
-        if let Some(entry) = old.remove(&key) {
-            if entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent() {
+    for dir in &corpus.sessions {
+        for file in session::paths(dir)? {
+            let Some(name) = file.file_name() else {
+                continue;
+            };
+            let display = name.to_string_lossy().into_owned();
+            let key = format!("{SESSION_PREFIX}{display}");
+            let stamp = fingerprint(&file)?;
+            if let Some(entry) = reusable(&mut old, &key, stamp) {
                 files.insert(key, entry);
                 stats.reused += 1;
                 continue;
             }
+            let chunks = session::read_chunks(&file, &display)?;
+            files.insert(key, fresh_entry(stamp.0, stamp.1, chunks)?);
+            stats.rebuilt += 1;
         }
-        let chunks = if kind == "code" {
-            chunking::chunk(&fs::read_to_string(&file)?, &key)?
-        } else {
-            session::read_chunks(&file, &key)?
-        };
-        let vectors = if chunks.is_empty() {
-            Vec::new()
-        } else {
-            embed::encode(&chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>())?
-                .into_iter()
-                .flatten()
-                .collect()
-        };
-        files.insert(
-            key,
-            codec::FileEntry {
-                size,
-                mtime_ns,
-                chunks: chunks
-                    .into_iter()
-                    .map(|chunk| codec::StoredChunk {
-                        content: chunk.content,
-                        start_line: chunk.start_line,
-                        end_line: chunk.end_line,
-                        language: chunk.language,
-                    })
-                    .collect(),
-                vectors,
-            },
-        );
-        stats.rebuilt += 1;
     }
     stats.deleted = old.len();
 
@@ -343,20 +377,20 @@ mod tests {
         )
         .unwrap();
         // Temporary repository root has a unique cache key; remove its snapshot.
-        let path = cache_path(&root.path().canonicalize().unwrap());
-        let (first, stats) = refresh(root.path()).unwrap();
+        let path = cache_path(&Corpus::checkout(root.path()));
+        let (first, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
         assert_eq!((stats.reused, stats.rebuilt, stats.deleted), (0, 2, 0));
         assert!(first
             .chunks
             .iter()
             .any(|chunk| chunk.content.contains("UniqueExample")));
         assert!(path.is_file());
-        let (second, stats) = refresh(root.path()).unwrap();
+        let (second, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
         assert_eq!((stats.reused, stats.rebuilt, stats.deleted), (2, 0, 0));
         assert_eq!(first.chunks, second.chunks);
         fs::write(&code, "pub struct ChangedExample;\n").unwrap();
         fs::remove_file(log).unwrap();
-        let (third, stats) = refresh(root.path()).unwrap();
+        let (third, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
         assert_eq!((stats.reused, stats.rebuilt, stats.deleted), (0, 1, 1));
         assert!(third
             .chunks
@@ -386,13 +420,79 @@ mod tests {
             .args(["add", "demo.rs"])
             .status()
             .unwrap();
-        let path = cache_path(&root.path().canonicalize().unwrap());
-        refresh(root.path()).unwrap();
+        let path = cache_path(&Corpus::checkout(root.path()));
+        refresh(&Corpus::checkout(root.path())).unwrap();
         let mut written = codec::read(&path).unwrap();
         written.config_hash = config_hash().wrapping_add(1);
         codec::write(&path, written.config_hash, &written.root, &written.files).unwrap();
-        let (_, stats) = refresh(root.path()).unwrap();
+        let (_, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
         assert_eq!((stats.reused, stats.rebuilt), (0, 1));
         let _ = fs::remove_file(path);
+    }
+
+    /// The same checkout must not share a snapshot with a corpus that adds
+    /// session logs, and a session-only corpus must not need a Git checkout.
+    #[test]
+    fn snapshot_is_scoped_to_the_corpus() {
+        let root = tempdir().unwrap();
+        fs::write(root.path().join("demo.rs"), "pub struct CorpusExample;\n").unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["add", "demo.rs"])
+            .status()
+            .unwrap();
+        let sessions = root.path().join("logs");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join("day.jsonl"),
+            "{\"message\":{\"User\":{\"content\":\"corpus scoped\"}}}\n",
+        )
+        .unwrap();
+
+        let code_only = Corpus {
+            code: Some(root.path().to_path_buf()),
+            sessions: Vec::new(),
+        };
+        let with_sessions = Corpus {
+            code: Some(root.path().to_path_buf()),
+            sessions: vec![sessions.clone()],
+        };
+        assert_ne!(cache_path(&code_only), cache_path(&with_sessions));
+
+        let (_, stats) = refresh(&code_only).unwrap();
+        assert_eq!((stats.reused, stats.rebuilt), (0, 1));
+        // Not read back from the code-only snapshot above.
+        let (index, stats) = refresh(&with_sessions).unwrap();
+        assert_eq!((stats.reused, stats.rebuilt), (0, 2));
+        assert_eq!(
+            index
+                .chunks
+                .iter()
+                .filter(|chunk| chunk.source_type == SourceType::Session)
+                .count(),
+            1
+        );
+
+        // Session-only corpora carry no code, so no Git checkout is required.
+        let (index, stats) = refresh(&Corpus::sessions_only(&sessions)).unwrap();
+        assert_eq!((stats.reused, stats.rebuilt), (0, 1));
+        assert_eq!(index.chunks.len(), 1);
+        assert_eq!(index.chunks[0].file_path, "day.jsonl");
+        assert_eq!(index.chunks[0].source_type, SourceType::Session);
+
+        for corpus in [
+            &code_only,
+            &with_sessions,
+            &Corpus::sessions_only(&sessions),
+        ] {
+            let _ = fs::remove_file(cache_path(corpus));
+        }
     }
 }

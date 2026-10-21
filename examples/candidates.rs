@@ -16,7 +16,7 @@ fn main() -> Result<()> {
         .nth(2)
         .and_then(|value| value.parse().ok())
         .unwrap_or(200);
-    let (index, _) = persist::refresh(std::path::Path::new(&root))?;
+    let (index, _) = persist::refresh(&persist::Corpus::checkout(root.as_str()))?;
     for line in io::stdin().lock().lines() {
         let entry: serde_json::Value = serde_json::from_str(&line?)?;
         let path = entry["path"].as_str().unwrap_or_default().to_string();

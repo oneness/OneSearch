@@ -116,10 +116,10 @@ rather than kept behind switches; the numbers are in the log.
 
 Two kinds of judgment are used, and both are needed:
 
-- **Hand-built suites** (`tests/baseline*.json` for OneLoop, OneSwitch and
-  VoiceToText, plus OneLoop's checked-in session fixtures) — a few dozen
-  queries per repository, including natural-language questions with explicitly
-  reviewed *alternative* answer locations. They are the evidence on
+- **Hand-built suites** (`tests/baseline-*.json` + `tests/fixtures/`) — a few
+  dozen queries per corpus, including natural-language questions with explicitly
+  reviewed *alternative* answer locations. Every corpus is checked in, so the
+  numbers cannot drift with someone else's checkout. They are the evidence on
   paraphrase-style questions, and the axis I trust least.
 - **A mechanically derived comparison** — one script selects up to 75
   documented declarations from a checkout and runs the same queries through
@@ -127,11 +127,10 @@ Two kinds of judgment are used, and both are needed:
   the hand-built suites or a universal parity claim.
 
 ```sh
-# hand-built suites: TEST_REPO points at the checkout the judgments refer to
-TEST_REPO=~/repos/OneLoop TEST_SUITE=oneloop   cargo test --test baseline -- --nocapture
-TEST_REPO=~/repos/OneSwitch TEST_SUITE=oneswitch cargo test --test baseline -- --nocapture
-TEST_REPO=~/repos/VoiceToText TEST_SUITE=voicetotext cargo test --test baseline -- --nocapture
-TEST_REPO=~/repos/OneLoop TEST_SUITE=sessions  cargo test --test baseline -- --nocapture
+# the suites: `code`, `sessions`, `all` — the module name is the test filter
+cargo test --test baseline -- --nocapture          # all three, with per-case metrics
+cargo test --test baseline code                    # the four code corpora
+cargo test --test baseline sessions                # the session logs
 
 # mechanically sampled same-repository comparison (default <=75 judgments)
 cargo build --release --example enclosing
@@ -191,15 +190,18 @@ was re-checked against a pre-tuning configuration on B so it was not fitted to A
 alone. Against the installed **ripgrep**: not a competitor on natural-language
 questions (the question's text does not appear in the repository), and for
 symbols an exact declaration pattern finds the declaration immediately, which
-our symbol path also does (42/42 symbol cases first across the hand-built
+our symbol path also does (55/55 symbol cases first across the hand-built
 suites).
 
 ## Performance and the index cache
 
-`index` and `search` refresh a per-repository snapshot. Unchanged files keep
-their chunks and embeddings — matched on size and nanosecond mtime — and changed
-or deleted files are re-chunked, re-embedded and reconciled; deleted files are
-dropped. `index` prints reused/rebuilt/deleted counts.
+`index` and `search` refresh a snapshot of a **corpus** — a code root plus the
+session-log directories it is pointed at. Unchanged files keep their chunks and
+embeddings — matched on size and nanosecond mtime — and changed or deleted files
+are re-chunked, re-embedded and reconciled; deleted files are dropped. `index`
+prints reused/rebuilt/deleted counts. The snapshot is keyed by the corpus *and*
+the configuration, so the same checkout measured with different session logs
+never reads the other's snapshot.
 
 The snapshot is a compact **binary** format (`codec`, magic `OSNAP001`, trailing
 BLAKE3 checksum), replaced atomically, with embeddings stored row-major in one

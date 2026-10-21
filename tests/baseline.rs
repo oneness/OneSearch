@@ -1,15 +1,65 @@
 //! Relevance suites.
 //!
-//! Every judgment is a query plus one or more answer locations ("the loader"),
-//! located in a checkout pointed at by `TEST_REPO`. Each location is resolved
-//! to its **full answer span** — the enclosing definition together with the
-//! documentation comment attached to it — because a result that returns the
-//! documented declaration, documentation included, is a correct answer even
-//! when it does not touch the exact judged line. The same rule is used by the
-//! mechanically derived benchmark, so the numbers are comparable.
+//! Every judgment is a query plus one or more answer locations ("the loader")
+//! in a corpus that is checked into this repository. There is deliberately no
+//! way to point the suites at a live checkout and no environment variable to
+//! select one: a suite that measures someone else's working tree stops being a
+//! test and becomes a measurement of whatever that tree happens to be today.
+//!
+//! Each location is resolved to its **full answer span** — the enclosing
+//! definition together with the documentation comment attached to it — because
+//! a result that returns the documented declaration, documentation included, is
+//! a correct answer even when it does not touch the exact judged line. The same
+//! rule is used by the mechanically derived benchmark, so the numbers are
+//! comparable.
+//!
+//! Three modules, selected by the `cargo test` filter:
+//!
+//! | module     | runs                                              |
+//! |------------|---------------------------------------------------|
+//! | `code`     | every code corpus                                 |
+//! | `sessions` | the session-log corpus                            |
+//! | `all`      | every corpus                                      |
+//!
+//! ```text
+//! cargo test --test baseline            # all three modules
+//! cargo test --test baseline code       # one module
+//! cargo test --test baseline -- --nocapture   # with per-case metrics
+//! ```
+//!
+//! The corpora those modules run:
+//!
+//! | corpus           | fixtures               | judgments                      |
+//! |------------------|------------------------|--------------------------------|
+//! | `hermetic`       | `code/hermetic/`       | `baseline-hermetic.json`       |
+//! | `rust`           | `code/rust/`           | `baseline-rust.json`           |
+//! | `swift-js`       | `code/swift-js/`       | `baseline-swift-js.json`       |
+//! | `cross-platform` | `code/cross-platform/` | `baseline-cross-platform.json` |
+//! | `sessions`       | `sessions/`            | `baseline-sessions.json`       |
+//!
+//! Each corpus is indexed on its own, never merged with another. Judgments in
+//! different corpora legitimately name the same query with different answers
+//! (`Config` is a different declaration in `rust` and `cross-platform`), so one
+//! shared index would make the suites contradict each other.
+//!
+//! Where the frozen corpora came from — they are copies of the files the
+//! judgments name, taken from a working tree and committed here, so a suite
+//! keeps measuring the revision it was judged on:
+//!
+//! | corpus           | source                     | frozen at |
+//! |------------------|----------------------------|-----------|
+//! | `hermetic`       | written for these suites   | —         |
+//! | `rust`           | OneLoop                    | `d266763` |
+//! | `swift-js`       | OneSwitch                  | `fb00db9` |
+//! | `cross-platform` | OneScribe                  | `80e3953` |
+//! | `sessions`       | written for these suites   | —         |
+//!
+//! Adding a corpus means adding a directory under `tests/fixtures/code`, a
+//! `baseline-*.json` beside this file, and one `static Corpus` below.
 
 use onesearch::search::{
     answer,
+    index::{persist, SearchIndex},
     types::{Chunk, SearchResult, SourceType},
 };
 use serde::Deserialize;
@@ -40,48 +90,98 @@ struct Case {
     alternatives: Vec<Alternative>,
 }
 
-/// The selected suite. `fixtures` is the default: it is self-contained, so the
-/// gate below runs unconditionally and cannot drift with someone else's repo.
-/// The other suites measure live checkouts and need `TEST_REPO`.
-fn suite() -> String {
-    std::env::var("TEST_SUITE").unwrap_or_else(|_| "fixtures".to_string())
+/// Whether a corpus is indexed as code or as session logs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Code,
+    Sessions,
 }
 
-/// The checked-in corpus that the hermetic suite resolves its judgments against.
-fn fixture_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/repo")
+struct Corpus {
+    name: &'static str,
+    /// Directory under `tests/fixtures`.
+    root: &'static str,
+    judgments: &'static str,
+    kind: Kind,
 }
 
-/// Corpus root for the selected suite, or `None` when a live suite is selected
-/// but `TEST_REPO` is unset. Judged file paths resolve against this root.
-fn suite_root() -> Option<PathBuf> {
-    if suite() == "fixtures" {
-        Some(fixture_root())
-    } else {
-        std::env::var("TEST_REPO").ok().map(PathBuf::from)
+static HERMETIC: Corpus = Corpus {
+    name: "hermetic",
+    root: "code/hermetic",
+    judgments: include_str!("baseline-hermetic.json"),
+    kind: Kind::Code,
+};
+
+static RUST: Corpus = Corpus {
+    name: "rust",
+    root: "code/rust",
+    judgments: include_str!("baseline-rust.json"),
+    kind: Kind::Code,
+};
+
+static SWIFT_JS: Corpus = Corpus {
+    name: "swift-js",
+    root: "code/swift-js",
+    judgments: include_str!("baseline-swift-js.json"),
+    kind: Kind::Code,
+};
+
+static CROSS_PLATFORM: Corpus = Corpus {
+    name: "cross-platform",
+    root: "code/cross-platform",
+    judgments: include_str!("baseline-cross-platform.json"),
+    kind: Kind::Code,
+};
+
+static SESSIONS: Corpus = Corpus {
+    name: "sessions",
+    root: "sessions",
+    judgments: include_str!("baseline-sessions.json"),
+    kind: Kind::Sessions,
+};
+
+static CODE_CORPORA: &[&Corpus] = &[&HERMETIC, &RUST, &SWIFT_JS, &CROSS_PLATFORM];
+static SESSION_CORPORA: &[&Corpus] = &[&SESSIONS];
+static ALL_CORPORA: &[&Corpus] = &[&HERMETIC, &RUST, &SWIFT_JS, &CROSS_PLATFORM, &SESSIONS];
+
+fn fixtures_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
+}
+
+impl Corpus {
+    fn root(&self) -> PathBuf {
+        fixtures_root().join(self.root)
+    }
+
+    /// The corpus to index. A code corpus is tracked files only; a session
+    /// corpus is a directory of `.jsonl` logs, and needs no Git checkout.
+    fn sources(&self) -> persist::Corpus {
+        let root = self.root();
+        match self.kind {
+            Kind::Code => persist::Corpus::code_only(root),
+            Kind::Sessions => persist::Corpus::sessions_only(root),
+        }
+    }
+
+    fn cases(&self) -> Vec<Case> {
+        serde_json::from_str(self.judgments).expect("checked-in relevance suite JSON must be valid")
     }
 }
 
-fn cases() -> Vec<Case> {
-    let data = match suite().as_str() {
-        "fixtures" => include_str!("baseline-fixtures.json"),
-        "oneloop" => include_str!("baseline.json"),
-        "oneswitch" => include_str!("baseline-oneswitch.json"),
-        "sessions" => include_str!("baseline-sessions.json"),
-        "voicetotext" => include_str!("baseline-voicetotext.json"),
-        _ => panic!("TEST_SUITE must be fixtures, oneloop, oneswitch, sessions, or voicetotext"),
-    };
-    serde_json::from_str(data).expect("checked-in relevance suite JSON must be valid")
-}
-
-fn validated_file(root: &Path, source: &str, path: &str) -> PathBuf {
-    if source == "session" {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/sessions")
-            .join(path)
-    } else {
-        root.join(path)
-    }
+/// Build (or reuse) the index of one corpus.
+fn build(corpus: &Corpus) -> (SearchIndex, persist::Stats) {
+    let started = Instant::now();
+    let (index, stats) = persist::refresh(&corpus.sources()).expect("corpus index builds");
+    eprintln!(
+        "corpus {}: {} chunks in {:.2?} (reused {} rebuilt {} deleted {})",
+        corpus.name,
+        index.chunks.len(),
+        started.elapsed(),
+        stats.reused,
+        stats.rebuilt,
+        stats.deleted
+    );
+    (index, stats)
 }
 
 /// One answer location, resolved to inclusive 1-based lines.
@@ -94,7 +194,7 @@ struct Target {
 }
 
 fn resolve(root: &Path, source: &str, path: &str, line: u32, role: Option<&str>) -> Target {
-    let file = validated_file(root, source, path);
+    let file = root.join(path);
     let (start, end) = answer::span_in_file(&file, line as usize, true)
         .map(|(start, end)| (start as u32, end as u32))
         .unwrap_or((line, line));
@@ -163,8 +263,9 @@ impl Judgment {
     }
 }
 
-fn judgments(root: &Path) -> Vec<Judgment> {
-    cases()
+fn judgments(corpus: &Corpus, root: &Path) -> Vec<Judgment> {
+    corpus
+        .cases()
         .into_iter()
         .map(|case| {
             let primary = resolve(
@@ -191,14 +292,14 @@ fn judgments(root: &Path) -> Vec<Judgment> {
         .collect()
 }
 
-#[test]
-fn baseline_judgments_point_to_real_lines() {
-    let Some(root) = suite_root() else {
-        return;
-    };
+/// Every judged file and line must still exist and still hold the text the
+/// judgment is about, or the suite is measuring something else.
+fn check_judgments(corpus: &Corpus) {
+    let root = corpus.root();
     let root = root.as_path();
-    for case in cases() {
-        let file = validated_file(root, &case.source, &case.expected_path);
+    let cases = corpus.cases();
+    for case in &cases {
+        let file = root.join(&case.expected_path);
         let content =
             std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
         let line = content
@@ -206,7 +307,8 @@ fn baseline_judgments_point_to_real_lines() {
             .nth(case.line.checked_sub(1).expect("line numbers start at 1") as usize)
             .unwrap_or_else(|| panic!("{}:{} missing", file.display(), case.line));
         if let Some(role) = &case.role {
-            let entry: serde_json::Value = serde_json::from_str(line).unwrap();
+            let entry: serde_json::Value =
+                serde_json::from_str(line).expect("judged line is a JSONL record");
             let name = role.trim_end_matches(':');
             let text = entry["message"][name]["content"]
                 .as_str()
@@ -240,7 +342,7 @@ fn baseline_judgments_point_to_real_lines() {
                 "missing rationale/anchor for {}",
                 case.query
             );
-            let file = validated_file(root, &case.source, &alt.expected_path);
+            let file = root.join(&alt.expected_path);
             let content = std::fs::read_to_string(&file)
                 .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
             let line = content
@@ -259,7 +361,7 @@ fn baseline_judgments_point_to_real_lines() {
 
     // The resolved answer span must contain its judged line, otherwise the
     // judgment and the rule disagree about what the answer is.
-    for case in cases() {
+    for case in &cases {
         let locations = std::iter::once((case.expected_path.clone(), case.line)).chain(
             case.alternatives
                 .iter()
@@ -278,32 +380,16 @@ fn baseline_judgments_point_to_real_lines() {
     }
 }
 
-/// Reports baseline metrics; does not assert the threshold. Baselines should
-/// measure failures before we tune them away. TEST_REPO selects the checkout.
-#[test]
-fn report_baseline() {
-    let Some(root) = suite_root() else {
-        return;
-    };
-    let root = root.as_path();
-    let now = Instant::now();
-    let (index, stats) = onesearch::search::index::persist::refresh(root).unwrap();
-    eprintln!(
-        "cache: reused {} rebuilt {} deleted {}",
-        stats.reused, stats.rebuilt, stats.deleted
-    );
-    eprintln!(
-        "indexed {} chunks in {:.2?}",
-        index.chunks.len(),
-        now.elapsed()
-    );
+/// Reports metrics; does not assert a threshold. A baseline records failures
+/// before we tune them away.
+fn report_metrics(corpus: &Corpus, index: &SearchIndex, root: &Path) {
     let mut at1 = 0;
     let mut at5 = 0;
     let mut acceptable1 = 0;
     let mut acceptable5 = 0;
-    let suite = judgments(root);
+    let judgments = judgments(corpus, root);
     let mut by_kind = std::collections::BTreeMap::<String, (usize, usize, usize)>::new();
-    for judgment in &suite {
+    for judgment in &judgments {
         let case = &judgment.case;
         let filter = match case.source.as_str() {
             "code" => Some(SourceType::Code),
@@ -312,7 +398,7 @@ fn report_baseline() {
         };
         let results = index
             .search(&case.query, case.top_k.max(5), filter)
-            .unwrap();
+            .expect("search succeeds");
         let rank = judgment.primary_rank(&results);
         let any_rank = judgment.acceptable_rank(&results);
         at1 += usize::from(rank == Some(1));
@@ -324,7 +410,8 @@ fn report_baseline() {
         metrics.1 += usize::from(rank == Some(1));
         metrics.2 += usize::from(rank.is_some_and(|r| r <= 5));
         eprintln!(
-            "{:<42} {}:{} span {}-{} primary {:?} acceptable {:?}",
+            "corpus {:<15} {:<42} {}:{} span {}-{} primary {:?} acceptable {:?}",
+            corpus.name,
             case.query,
             case.expected_path,
             case.line,
@@ -335,34 +422,32 @@ fn report_baseline() {
         );
     }
     let total: usize = by_kind.values().map(|v| v.0).sum();
-    eprintln!("PRIMARY TOTAL: {at1}/{total} at 1; {at5}/{total} at 5; {by_kind:?}");
-    eprintln!("ACCEPTABLE TOTAL: {acceptable1}/{total} at 1; {acceptable5}/{total} at 5");
+    eprintln!(
+        "corpus {}: PRIMARY {at1}/{total} at 1; {at5}/{total} at 5; {by_kind:?}",
+        corpus.name
+    );
+    eprintln!(
+        "corpus {}: ACCEPTABLE {acceptable1}/{total} at 1; {acceptable5}/{total} at 5",
+        corpus.name
+    );
 }
 
 /// Symbol declarations are the explicit regression gate; natural-language
 /// judgments remain reported, not forced to pass while retrieval is evolving.
-#[test]
-fn symbol_definitions_are_top_one() {
-    let Some(root) = suite_root() else {
-        return;
-    };
-    if suite() == "sessions" {
-        return;
-    }
-    let root = root.as_path();
-    let (index, _) = onesearch::search::index::persist::refresh(root).unwrap();
-    for judgment in judgments(root)
+fn check_symbols(corpus: &Corpus, index: &SearchIndex, root: &Path) {
+    for judgment in judgments(corpus, root)
         .iter()
         .filter(|judgment| judgment.case.kind == "symbol")
     {
         let case = &judgment.case;
         let results = index
             .search(&case.query, 1, Some(SourceType::Code))
-            .unwrap();
+            .expect("search succeeds");
         assert_eq!(
             judgment.primary_rank(&results),
             Some(1),
-            "{}:{} for query {}: top {:?}",
+            "{} {}:{} for query {}: top {:?}",
+            corpus.name,
             case.expected_path,
             case.line,
             case.query,
@@ -373,20 +458,16 @@ fn symbol_definitions_are_top_one() {
 
 /// Diagnose *why* a judged NL target loses: whether it is indexed at all, where
 /// it sits in the raw semantic and lexical lists, and where it finally lands.
-#[test]
-fn diagnose_natural_language() {
-    let Some(root) = suite_root() else {
-        return;
-    };
-    let root = root.as_path();
-    let (index, _) = onesearch::search::index::persist::refresh(root).unwrap();
+fn diagnose(corpus: &Corpus, index: &SearchIndex, root: &Path) {
     let filter = Some(SourceType::Code);
-    for judgment in judgments(root)
+    for judgment in judgments(corpus, root)
         .iter()
         .filter(|judgment| judgment.case.kind == "natural-language")
     {
         let case = &judgment.case;
-        let ranks = index.candidate_ranks(&case.query, filter, 100).unwrap();
+        let ranks = index
+            .candidate_ranks(&case.query, filter, 100)
+            .expect("candidate ranks compute");
         let locate = |primary_only: bool| {
             let found: Vec<_> = ranks
                 .iter()
@@ -399,11 +480,14 @@ fn diagnose_natural_language() {
         };
         let primary = locate(true);
         let acceptable = locate(false);
-        let results = index.search(&case.query, 100, filter).unwrap();
+        let results = index
+            .search(&case.query, 100, filter)
+            .expect("search succeeds");
         let primary_final = judgment.primary_rank(&results);
         let acceptable_final = judgment.acceptable_rank(&results);
         eprintln!(
-            "{:45} primary=(sem {:?}, lex {:?}, final {:?}) acceptable=(sem {:?}, lex {:?}, @25 {}, final {:?})",
+            "corpus {:<15} {:45} primary=(sem {:?}, lex {:?}, final {:?}) acceptable=(sem {:?}, lex {:?}, @25 {}, final {:?})",
+            corpus.name,
             case.query,
             primary.0,
             primary.1,
@@ -418,7 +502,8 @@ fn diagnose_natural_language() {
                 .chunks
                 .iter()
                 .any(|chunk| judgment.contains(chunk, true)),
-            "primary target not indexed: {}:{}",
+            "{} primary target not indexed: {}:{}",
+            corpus.name,
             case.expected_path,
             case.line
         );
@@ -430,7 +515,8 @@ fn diagnose_natural_language() {
                 .expect("alternative resolved");
             assert!(
                 index.chunks.iter().any(|chunk| hit(chunk, target)),
-                "alternative target not indexed: {}:{}",
+                "{} alternative target not indexed: {}:{}",
+                corpus.name,
                 alternative.expected_path,
                 alternative.line
             );
@@ -475,10 +561,6 @@ fn hits_are_line_local_and_source_specific() {
         &result("src/session.rs", SourceType::Code, 10, 39).chunk,
         &target
     ));
-    assert!(!hit(
-        &result("src/session.rs", SourceType::Code, 10, 39).chunk,
-        &target
-    ));
     assert_eq!(
         rank_in(
             &[
@@ -504,3 +586,47 @@ fn hits_are_line_local_and_source_specific() {
     user.chunk.content = "User: hello".into();
     assert!(hit(&user.chunk, &session));
 }
+
+/// One module per corpus selection; the module name is the `cargo test` filter.
+macro_rules! checks {
+    ($module:ident, $corpora:ident) => {
+        mod $module {
+            use super::*;
+
+            #[test]
+            fn judgments_point_to_real_lines() {
+                for corpus in $corpora {
+                    check_judgments(corpus);
+                }
+            }
+
+            #[test]
+            fn symbol_definitions_are_top_one() {
+                for corpus in $corpora.iter().filter(|corpus| corpus.kind == Kind::Code) {
+                    let (index, _) = build(corpus);
+                    check_symbols(corpus, &index, corpus.root().as_path());
+                }
+            }
+
+            #[test]
+            fn report() {
+                for corpus in $corpora {
+                    let (index, _) = build(corpus);
+                    report_metrics(corpus, &index, corpus.root().as_path());
+                }
+            }
+
+            #[test]
+            fn diagnose_natural_language() {
+                for corpus in $corpora.iter().filter(|corpus| corpus.kind == Kind::Code) {
+                    let (index, _) = build(corpus);
+                    diagnose(corpus, &index, corpus.root().as_path());
+                }
+            }
+        }
+    };
+}
+
+checks!(code, CODE_CORPORA);
+checks!(sessions, SESSION_CORPORA);
+checks!(all, ALL_CORPORA);

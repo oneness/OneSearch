@@ -1,7 +1,7 @@
 //! Tool registry: a checked-in corpus for the hermetic relevance suite.
 //!
 //! Nothing here is copied from a live checkout on purpose. A judgment in
-//! `tests/baseline-fixtures.json` points at a line in one of these files, and
+//! `tests/baseline-hermetic.json` points at a line in one of these files, and
 //! that line can only move when this file changes — not when some other
 //! repository does.
 

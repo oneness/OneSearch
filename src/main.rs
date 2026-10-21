@@ -231,7 +231,8 @@ fn run_find_related(index: &SearchIndex, args: FindRelatedArgs) -> anyhow::Resul
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     let root = cli.root.canonicalize()?;
-    let (index, stats) = index::persist::refresh(&root)?;
+    let corpus = index::persist::Corpus::checkout(&root);
+    let (index, stats) = index::persist::refresh(&corpus)?;
     match cli.command {
         Some(Command::Index) => println!(
             "Indexed {} chunks (reused {} files, rebuilt {}, deleted {}); cache: {}",
@@ -239,7 +240,7 @@ fn main() -> anyhow::Result<()> {
             stats.reused,
             stats.rebuilt,
             stats.deleted,
-            index::persist::cache_path(&root).display()
+            index::persist::cache_path(&corpus).display()
         ),
         Some(Command::Search(args)) => run_search(&index, args)?,
         Some(Command::Batch(args)) => run_batch(&index, args)?,

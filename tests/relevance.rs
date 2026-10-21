@@ -1,8 +1,8 @@
-use onesearch::search::{chunking, index::SearchIndex, ranking::boosting, types::SourceType};
-use std::path::Path;
+use onesearch::search::{chunking, ranking::boosting};
 
-// Representative OneLoop declarations and references. This fixture tests
-// ranking logic without fetching the embedding model or requiring OneLoop.
+// Representative declarations and references for a synthetic Rust project.
+// This fixture tests ranking logic without fetching the embedding model or
+// requiring a checkout on disk.
 const TOOLS: &str = "pub trait Tool: Send + Sync {\n    fn name(&self) -> &'static str;\n}\n\n#[derive(Clone)]\npub struct ToolRegistry {\n    tools: Vec<Arc<dyn Tool>>,\n}\n\nimpl ToolRegistry {\n    pub fn with_builtin_tools(cwd: &Path) -> Result<Self> {\n        Ok(Self { tools: vec![] })\n    }\n}\n";
 const AGENT: &str = "pub struct Agent {\n    tool_registry: ToolRegistry,\n}\n\nimpl Agent {\n    pub fn new(tool_registry: ToolRegistry) -> Self {\n        Self { tool_registry }\n    }\n}\n";
 
@@ -48,48 +48,4 @@ fn elisp_declarations_are_boosted() {
     assert!(calls
         .iter()
         .all(|c| boosting::definition_multiplier("k/read-lines", c) == 1.0));
-}
-
-// Hand-reviewed OneLoop queries; exact ranking is asserted only where the
-// target is unambiguous. NL queries allow a top-three match.
-const CASES: &[(&str, &str, usize)] = &[
-    ("ToolRegistry", "src/tools.rs", 1),
-    ("Agent", "src/agent.rs", 1),
-    ("where are builtin tools registered", "src/tools.rs", 3),
-    (
-        "where does the agent store tool registry",
-        "src/agent.rs",
-        3,
-    ),
-    ("how are sessions loaded", "src/agent/session.rs", 3),
-];
-
-// End-to-end checks against the real checkout are opt-in because they require
-// a downloaded Model2Vec model and the neighbouring repository.
-#[test]
-fn live_repo_relevance() {
-    let Ok(root) = std::env::var("TEST_REPO") else {
-        return;
-    };
-    let root = Path::new(&root);
-    let mut index = SearchIndex::new();
-    onesearch::search::index::code::index(root, &mut index).unwrap();
-    onesearch::search::index::session::index(&root.join(".oneloop/sessions"), &mut index).unwrap();
-    for &(query, expected_path, within) in CASES {
-        let hits = index.search(query, 5, Some(SourceType::Code)).unwrap();
-        assert!(
-            hits.iter()
-                .take(within)
-                .any(|h| h.chunk.file_path == expected_path),
-            "query {query}: expected {expected_path} in top {within}, got {:?}",
-            hits.iter().map(|h| &h.chunk.file_path).collect::<Vec<_>>()
-        );
-    }
-    let session_hits = index
-        .search("ToolRegistry", 5, Some(SourceType::Session))
-        .unwrap();
-    assert!(!session_hits.is_empty());
-    assert!(session_hits
-        .iter()
-        .all(|h| h.chunk.source_type == SourceType::Session));
 }

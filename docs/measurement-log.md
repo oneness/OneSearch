@@ -8,24 +8,27 @@ tried, what it measured, and what was reverted. The current conclusions live in
 
 ## Baseline and Semble comparison
 
-`tests/baseline.json` contains 20 manually located **code** targets (15 symbols,
+`tests/baseline-rust.json` contains 20 manually located **code** targets (15 symbols,
 5 natural-language questions). A hit counts only when the returned chunk
 contains the target line, not merely when its file name matches. Run both
 systems on the **same** OneLoop checkout:
 
 ```sh
-TEST_REPO=~/repos/OneLoop cargo test --test baseline -- --nocapture
+cargo test --test baseline code -- --nocapture
 ```
 
 At the initial baseline, OneSearch scored 16/20 top-1 and 17/20 top-5;
 Semble scored 16/20 top-1 and 17/20 top-5 on this set. Symbol queries were
-15/15 top-1 in both systems. This is a small, OneLoop-specific baseline, **not**
+15/15 top-1 in both systems. This is a small, single-checkout baseline, **not**
 a general parity claim. Semble is compared on code only (no JSONL sessions).
 
 ## Broader evaluation (frozen judgments)
 
-The baseline harness accepts three suites. `baseline-oneswitch.json` contains the app-repo code targets; `baseline-sessions.json` contains eight specific OneLoop
-**user-message** records in synthetic checked-in fixtures (no private conversation text or external logs are required).
+The baseline harness accepts several suites, named after the corpus they judge
+rather than the checkout they were authored on. `baseline-swift-js.json` holds
+the Swift + JavaScript code targets; `baseline-sessions.json` holds eight
+specific **user-message** records in synthetic checked-in fixtures (no private
+conversation text or external logs are required).
 Targets are exact file + original line, and session judgments also check role.
 The validation test checks each fixture line contains its identifying fragment.
 
@@ -34,9 +37,8 @@ The bounded parity workflow used for development is documented in the section
 near the end of this log. Earlier exploratory 300-query runs and parameter sweeps below are historical measurements; they used an older standalone builder and larger samples. Do not use those workflows as the current routine command.
 
 ```sh
-TEST_REPO=~/repos/OneLoop TEST_SUITE=oneloop cargo test --test baseline -- --nocapture
-TEST_REPO=$REPO TEST_SUITE=oneswitch cargo test --test baseline -- --nocapture
-TEST_REPO=~/repos/OneLoop TEST_SUITE=sessions cargo test --test baseline -- --nocapture
+cargo test --test baseline code -- --nocapture
+cargo test --test baseline sessions -- --nocapture
 cargo build
 python3 scripts/benchmark.py ~/repos/OneLoop --runs 10
 python3 scripts/benchmark.py $REPO --runs 10
@@ -55,7 +57,7 @@ Both the Rust suites and the bounded parity script use answer-span matching: a r
 |---|---:|---:|---:|---:|
 | OneLoop (20) | 16/20 · 18/20 | 19/20 · 20/20 | 16/20 · 17/20 | 18/20 · 20/20 |
 | app repo (20) | 16/20 · 18/20 | 17/20 · 19/20 | 13/20 · 14/20 | 14/20 · 16/20 |
-| VoiceToText (15) | 11/15 · 13/15 | 12/15 · 15/15 | 10/15 · 10/15 | 11/15 · 14/15 |
+| OneScribe (15) | 11/15 · 13/15 | 12/15 · 15/15 | 10/15 · 10/15 | 11/15 · 14/15 |
 
 Symbol declarations rank first in every symbol case in all three suites (40/40).
 OneLoop sessions: 7/8 top-1, 8/8 top-5 (not comparable with Semble). "Acceptable"
@@ -126,13 +128,13 @@ suites; 0.3 retrieves the most but loses too much top-1.
 The symbol-query test was also wrong: it marked any query containing an
 acronym as an identifier lookup, so "how are groq HTTP requests executed" was
 blended as one. It is now anchored — the *whole* query must be an identifier —
-which restored a VoiceToText answer.
+which restored a OneScribe answer.
 
 Semble on the same judgments: 116 retrieved / 56 top-1 / 98 top-5 / 0.655, so
 coverage is level and the ranked results lead.
 
 The honest caveats: on the 55 hand-built judgments the emphasis and `b` change
-costs two acceptable top-1 answers (the app repo and VoiceToText, one each), and
+costs two acceptable top-1 answers (the app repo and OneScribe, one each), and
 differences of one or two queries are noise at this size. The direction is at
 least interpretable — code search rewards whole-identifier matches — but treat
 these as tuned constants on a small corpus, not as a validated optimum. The
@@ -280,8 +282,7 @@ The opt-in diagnostic distinguishes an *indexed* judgment from whether it was
 in semantic or lexical top-25/top-100 before fusion. Run:
 
 ```sh
-TEST_REPO=~/repos/OneLoop TEST_SUITE=oneloop cargo test --test baseline diagnose_natural_language -- --nocapture
-TEST_REPO=$REPO TEST_SUITE=oneswitch cargo test --test baseline diagnose_natural_language -- --nocapture
+cargo test --test baseline code::diagnose_natural_language -- --nocapture
 ```
 
 All ten judged code targets were indexed and reached the union of the top-100
@@ -347,12 +348,12 @@ results did not change. The remaining app-repo count answer is still outside
 top-5; we did **not** add a query-specific ranking rule.
 
 Before changing more ranking weights, I also measured a third, previously
-unused checkout, VoiceToText `80e3953`, using
-`tests/baseline-voicetotext.json` (10 symbol definitions, five NL primary
+unused checkout, OneScribe `80e3953`, using
+`tests/baseline-cross-platform.json` (10 symbol definitions, five NL primary
 locations):
 
 ```sh
-TEST_REPO=~/repos/VoiceToText TEST_SUITE=voicetotext cargo test --test baseline -- --nocapture
+cargo test --test baseline code -- --nocapture
 The VS Code measurement section records the Semble comparison command and query set.
 ```
 
@@ -361,9 +362,9 @@ on the original primary targets. Alternative code locations for all five NL
 questions were subsequently reviewed; see the section below. Those primary
 numbers alone are not comparable to the multi-answer figures above.
 
-## VoiceToText alternatives and noise-prior ablation
+## OneScribe alternatives and noise-prior ablation
 
-The third-suite VoiceToText judgments now include reviewed, anchored
+The third-suite OneScribe judgments now include reviewed, anchored
 alternative code locations for all five NL questions: Linux and macOS
 implementations and, where relevant, the call site versus implementation.
 They are checked against the local checkout before scores are reported.
@@ -375,7 +376,7 @@ resolve the weak NL top-1 results: it makes their interpretation fairer.
 I separately ablated two generic NL noise penalties. A 0.5× penalty for
 launcher/config metadata (`ONESEARCH_METADATA_PENALTY=1`) made **no**
 judgment-level improvement across the three code suites. A 0.5× penalty for
-chunks containing inline Rust tests improved VoiceToText acceptable top-1 by
+chunks containing inline Rust tests improved OneScribe acceptable top-1 by
 one but **lost** the app repo's only primary NL top-5 hit. Neither is enabled by
 default; avoid baking either in based on these small suites. Existing path-based
 noise penalties still apply. Query-agnostic changes should be checked against
@@ -387,7 +388,7 @@ A small, generic NL boost (maximum 1.15×) now rewards query words found in
 function/type declaration names, rather than incidental matches in the body.
 It skips `#[test]`/`#[cfg(test)]` chunks and does not affect single-word symbol
 queries or session messages. Disable it with `ONESEARCH_SIGNATURE_BOOST=0`.
-Across the three code suites, it improved VoiceToText's primary top-1 from
+Across the three code suites, it improved OneScribe's primary top-1 from
 10/15 to **11/15** and acceptable top-1 from 10/15 to **12/15**, without
 changing the OneLoop or app-repo totals. A larger boost (1.5×) helped a few
 more individual queries but regressed app-repo acceptable top-5, so it was
@@ -406,7 +407,7 @@ app-repo target fifth and the other outside its top twenty — so those misses
 were not evidence of a missing chunk or a broken embedding.
 
 I prototyped Semble's recursive AST grouping on isolated cold indexes across
-all four suites and reverted it: VoiceToText acceptable top-5 improved
+all four suites and reverted it: OneScribe acceptable top-5 improved
 14/15→15/15, but OneLoop acceptable top-1 fell 19/20→17/20 and the app repo
 acceptable top-5 fell 19/20→18/20. The existing chunker remains the measured
 default.
@@ -446,7 +447,7 @@ Nix wrapper and fails explicitly if its format changes.
 
 After confirming the model vectors nearly match Semble, I tested 25, 50 and
 100 minimum candidates per retrieval list on the same frozen judgments.
-Raising the **natural-language** minimum from 25 to 50 improved VoiceToText
+Raising the **natural-language** minimum from 25 to 50 improved OneScribe
 primary top-5 from 11/15→12/15 and acceptable top-5 from 14/15→15/15;
 OneLoop, the app repo and sessions did not change. At 100 candidates an unrelated
 app-repo symbol result outranked its definition, so exact-identifier queries
@@ -622,7 +623,7 @@ Extending the natural-language metadata penalty to documentation extensions
 | OneLoop suite, acceptable top-1 | 17/20 | **18/20** |
 | OneSwitch suite, acceptable top-1 | 18/23 | **20/23** |
 | OneSwitch primary top-1 | 18/23 | **19/23** |
-| VoiceToText primary top-5 | 11/15 | **12/15** |
+| OneScribe primary top-5 | 11/15 | **12/15** |
 
 The same question, after the change, now returns `src/agent/session.rs:29-53`
 first — the implementation — exactly where Semble put it.

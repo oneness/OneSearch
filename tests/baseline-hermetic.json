@@ -66,7 +66,7 @@
   {
     "query": "TranscriptionBackendChoice",
     "source": "code",
-    "expected_path": "linux/src/config.rs",
+    "expected_path": "src/config.rs",
     "line": 10,
     "top_k": 1,
     "kind": "symbol"
@@ -74,7 +74,7 @@
   {
     "query": "Config",
     "source": "code",
-    "expected_path": "linux/src/config.rs",
+    "expected_path": "src/config.rs",
     "line": 20,
     "top_k": 1,
     "kind": "symbol"
@@ -82,7 +82,7 @@
   {
     "query": "SwitcherModel",
     "source": "code",
-    "expected_path": "Sources/OneSwitch/SwitcherModel.swift",
+    "expected_path": "src/SwitcherModel.swift",
     "line": 5,
     "top_k": 1,
     "kind": "symbol"
@@ -90,7 +90,7 @@
   {
     "query": "k/message",
     "source": "code",
-    "expected_path": ".emacs.d/util.el",
+    "expected_path": "src/util.el",
     "line": 3,
     "top_k": 1,
     "kind": "symbol"
@@ -98,7 +98,7 @@
   {
     "query": "k/read-lines",
     "source": "code",
-    "expected_path": ".emacs.d/util.el",
+    "expected_path": "src/util.el",
     "line": 15,
     "top_k": 1,
     "kind": "symbol"

@@ -3,6 +3,19 @@ use crate::search::chunking;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
+/// The tool's own data directory. It holds session logs (indexed as sessions)
+/// and caches, never source, so the code walk skips it: otherwise a tracked
+/// session log would be indexed twice — once as code, once as session text —
+/// and cache files would surface as code results.
+pub(super) const DATA_DIR: &str = ".oneloop";
+
+fn is_data_path(relative: &[u8]) -> bool {
+    let prefix = DATA_DIR.as_bytes();
+    relative == prefix
+        || (relative.starts_with(prefix)
+            && matches!(relative.get(prefix.len()), Some(b'/') | Some(b'\\')))
+}
+
 pub fn paths(root: &Path) -> Result<Vec<PathBuf>> {
     let mut paths = tracked_paths(root)?
         .into_iter()
@@ -34,6 +47,7 @@ pub(super) fn tracked_paths(root: &Path) -> Result<Vec<PathBuf>> {
         .stdout
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
+        .filter(|path| !is_data_path(path))
         .map(|path| root.join(String::from_utf8_lossy(path).as_ref()))
         .collect())
 }
@@ -131,12 +145,20 @@ mod tests {
         assert!(error.contains("git ls-files failed"));
     }
 
+    /// `.oneloop` belongs to the tool, not to the code being searched, even
+    /// when its contents are tracked: indexing it would double-index session
+    /// logs and surface caches as source.
     #[test]
-    fn skips_repository_cache() {
+    fn skips_the_tools_own_data_directory() {
         let root = tempfile::tempdir().unwrap();
         let cache = root.path().join(".oneloop/cache.txt");
         std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
         std::fs::write(&cache, "not source").unwrap();
+        let log = root.path().join(".oneloop/sessions/day.jsonl");
+        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+        std::fs::write(&log, "{\"message\":{\"User\":{\"content\":\"hi\"}}}\n").unwrap();
+        let source = root.path().join("src.rs");
+        std::fs::write(&source, "pub fn kept() {}\n").unwrap();
         std::process::Command::new("git")
             .arg("-C")
             .arg(root.path())
@@ -146,9 +168,18 @@ mod tests {
         std::process::Command::new("git")
             .arg("-C")
             .arg(root.path())
-            .args(["add", "-f", ".oneloop/cache.txt"])
+            .args([
+                "add",
+                "-f",
+                ".oneloop/cache.txt",
+                ".oneloop/sessions/day.jsonl",
+                "src.rs",
+            ])
             .status()
             .unwrap();
-        assert!(paths(root.path()).unwrap().contains(&cache));
+        let indexed = paths(root.path()).unwrap();
+        assert!(!indexed.contains(&cache));
+        assert!(!indexed.contains(&log));
+        assert!(indexed.contains(&source));
     }
 }

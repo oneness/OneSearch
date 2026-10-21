@@ -16,7 +16,7 @@ fn main() -> Result<()> {
         .nth(3)
         .and_then(|v| v.parse().ok())
         .unwrap_or(40);
-    let (index, _) = persist::refresh(std::path::Path::new(&root))?;
+    let (index, _) = persist::refresh(&persist::Corpus::checkout(root.as_str()))?;
     for (file, spans) in grouped(&index, &needle) {
         println!("{file}  ({} chunks)", spans.len());
         for (start, end, size) in spans.iter().take(limit) {

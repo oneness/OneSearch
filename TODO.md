@@ -90,10 +90,14 @@ proves semantic entailment.
 
 ## Current state
 
-- Suites: `oneloop`, `oneswitch` (Swift + GJS), `voicetotext`, `sessions`
-  (hand-built), plus a mechanically derived benchmark buildable for any
-  checkout. Nothing here refers to a private repository.
-- Symbol declarations rank first across all suites (42/42).
+- Suites: three modules (`code`, `sessions`, `all`) over five checked-in
+  corpora (`hermetic`, `rust`, `swift-js`, `cross-platform`, `sessions`), plus a
+  mechanically derived benchmark buildable for any checkout. The module name is
+  the `cargo test` filter; no suite is measured against a live checkout and no
+  environment variable selects one. Suites are named after the corpus they
+  judge, not the checkout they were authored on, and the corpora are committed
+  copies, so the suites need nothing outside this repository.
+- Symbol declarations rank first across all suites (55/55).
 - Public head-to-heads: `microsoft/vscode` at `18ab3d9c` (300 judgments, 288
   TypeScript): lenient 289 retrieved / 179 top-1 / MRR 0.747, strict 235 / 125 /
   0.686; on a 75-judgment subsample against Semble, 73/43/0.720 vs 60/26/0.602
@@ -120,4 +124,4 @@ proves semantic entailment.
    index refresh interacts with the agent loop. File watching would follow.
 4. Language coverage: the chunker supports Rust, Python, TypeScript/JavaScript
    and Go, but only TypeScript has been measured. Swift is not supported, which
-   is why the OneSwitch suite is limited to its JavaScript and shell scripts.
+   is why the `swift-js` suite is limited to its JavaScript and shell scripts.

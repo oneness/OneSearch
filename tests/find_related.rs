@@ -74,7 +74,7 @@ fn find_related_judgments_are_truthful() {
 
 #[test]
 fn find_related_resolves_bad_locations_to_nothing() {
-    let (index, _) = persist::refresh(&fixture_root()).unwrap();
+    let (index, _) = persist::refresh(&persist::Corpus::code_only(fixture_root())).unwrap();
     assert!(
         index.resolve_chunk("src/tools/mod.rs", 0).is_none(),
         "line 0"
@@ -91,7 +91,7 @@ fn find_related_resolves_bad_locations_to_nothing() {
 
 #[test]
 fn find_related_returns_the_expected_neighbours() {
-    let (index, _) = persist::refresh(&fixture_root()).unwrap();
+    let (index, _) = persist::refresh(&persist::Corpus::code_only(fixture_root())).unwrap();
     for judgment in judgments() {
         let seed = index
             .resolve_chunk(&judgment.file_path, judgment.line)
@@ -151,7 +151,7 @@ fn find_related_returns_the_expected_neighbours() {
 /// is the one whose span contains the line.
 #[test]
 fn resolved_seed_contains_the_judged_line() {
-    let (index, _) = persist::refresh(&fixture_root()).unwrap();
+    let (index, _) = persist::refresh(&persist::Corpus::code_only(fixture_root())).unwrap();
     for judgment in judgments() {
         let id = index
             .resolve_chunk(&judgment.file_path, judgment.line)

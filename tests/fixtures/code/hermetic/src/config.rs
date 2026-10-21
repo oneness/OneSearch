@@ -1,5 +1,5 @@
-//! Configuration for the Linux front end: a checked-in corpus for the hermetic
-//! relevance suite.
+//! Configuration for the transcription front end: a checked-in corpus for the
+//! hermetic relevance suite.
 
 /// Which transcription backend to use.
 ///

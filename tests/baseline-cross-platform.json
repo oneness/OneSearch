@@ -122,7 +122,7 @@
         "reason": "Writes journal entry to disk"
       },
       {
-        "expected_path": "VoiceToText/Managers/TranscriptionJournal.swift",
+        "expected_path": "OneScribe/Managers/TranscriptionJournal.swift",
         "line": 46,
         "anchor": "func saveTranscription",
         "reason": "macOS journal save entry point"
@@ -138,7 +138,7 @@
     "kind": "natural-language",
     "alternatives": [
       {
-        "expected_path": "VoiceToText/Managers/GroqTranscriber.swift",
+        "expected_path": "OneScribe/Managers/GroqTranscriber.swift",
         "line": 65,
         "anchor": "JSONSerialization.jsonObject",
         "reason": "macOS Groq response JSON decoding"
@@ -160,13 +160,13 @@
         "reason": "Builds the Groq multipart HTTP request"
       },
       {
-        "expected_path": "VoiceToText/Managers/HTTPClient.swift",
+        "expected_path": "OneScribe/Managers/HTTPClient.swift",
         "line": 12,
         "anchor": "func post(",
         "reason": "macOS HTTP client sends POST request"
       },
       {
-        "expected_path": "VoiceToText/Managers/GroqTranscriber.swift",
+        "expected_path": "OneScribe/Managers/GroqTranscriber.swift",
         "line": 62,
         "anchor": "httpClient.post",
         "reason": "macOS Groq transcriber invokes HTTP client"
@@ -188,7 +188,7 @@
         "reason": "Linux entry point calls path resolver"
       },
       {
-        "expected_path": "VoiceToText/Managers/GroqTranscriber.swift",
+        "expected_path": "OneScribe/Managers/GroqTranscriber.swift",
         "line": 82,
         "anchor": "configFileURL",
         "reason": "macOS config path resolution"
