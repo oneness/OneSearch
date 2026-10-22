@@ -1,0 +1,126 @@
+{
+  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
+  "depth": 10,
+  "cases": [
+    {
+      "query": "ToolRegistry",
+      "primary": "src/tools.rs:76-79",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "AgentContext",
+      "primary": "src/agent.rs:25-28",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "ToolResult",
+      "primary": "src/tools.rs:55-59",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "ToolDefinition",
+      "primary": "src/tools.rs:61-66",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "ModelRegistry",
+      "primary": "src/models.rs:59-64",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "ProviderRequest",
+      "primary": "src/providers.rs:112-119",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "Config",
+      "primary": "src/config.rs:6-13",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "with_builtin_tools",
+      "primary": "src/tools.rs:82-94",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "format_tool_call",
+      "primary": "src/agent.rs:51-56",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "key_argument",
+      "primary": "src/agent.rs:30-40",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "first_line",
+      "primary": "src/agent.rs:42-49",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "load_messages",
+      "primary": "src/agent/session.rs:215-236",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "find_latest_session",
+      "primary": "src/agent/session.rs:267-273",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "project_name",
+      "primary": "src/agent/session.rs:189-213",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "resolve_path",
+      "primary": "src/tools.rs:18-28",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "where are builtin tools registered",
+      "primary": "src/tools.rs:82-94",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "where does the agent store tool registry",
+      "primary": "src/agent.rs:60-60",
+      "primary_rank": 2,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how are sessions loaded",
+      "primary": "src/agent/session.rs:215-236",
+      "primary_rank": null,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how are sessions rotated",
+      "primary": "src/agent/session.rs:122-150",
+      "primary_rank": 3,
+      "acceptable_rank": 2
+    },
+    {
+      "query": "how is system prompt built",
+      "primary": "src/config.rs:53-63",
+      "primary_rank": null,
+      "acceptable_rank": 2
+    }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
+  "depth": 10,
+  "cases": [
+    {
+      "query": "Tool",
+      "primary": "src/tools.rs:10-13",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "ToolRegistry",
+      "primary": "src/tools.rs:15-19",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "with_builtin_tools",
+      "primary": "src/tools.rs:22-25",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "resolve_path",
+      "primary": "src/tools.rs:33-36",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "AgentContext",
+      "primary": "src/agent.rs:9-13",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "key_argument",
+      "primary": "src/agent.rs:15-18",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "first_line",
+      "primary": "src/agent.rs:20-25",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "run_batch",
+      "primary": "src/agent.rs:27-31",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "TranscriptionBackendChoice",
+      "primary": "src/config.rs:1-13",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "Config",
+      "primary": "src/config.rs:15-24",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "SwitcherModel",
+      "primary": "src/SwitcherModel.swift:3-11",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "k/message",
+      "primary": "src/util.el:3-3",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "k/read-lines",
+      "primary": "src/util.el:15-15",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "where does the agent hold its working directory",
+      "primary": "src/agent.rs:9-13",
+      "primary_rank": 3,
+      "acceptable_rank": 3
+    },
+    {
+      "query": "how are the builtin tools registered",
+      "primary": "src/tools.rs:22-25",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    }
+  ]
+}

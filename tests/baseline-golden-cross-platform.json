@@ -1,0 +1,96 @@
+{
+  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
+  "depth": 10,
+  "cases": [
+    {
+      "query": "TranscriptionBackendChoice",
+      "primary": "linux/src/config.rs:3-7",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "Config",
+      "primary": "linux/src/config.rs:9-24",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "DesktopCapabilities",
+      "primary": "linux/src/desktop.rs:3-6",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "AudioCapture",
+      "primary": "linux/src/groq.rs:7-13",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "GroqRequestOptions",
+      "primary": "linux/src/groq.rs:31-35",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "HttpRequest",
+      "primary": "linux/src/groq.rs:51-56",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "GroqRequestError",
+      "primary": "linux/src/groq.rs:67-78",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "TranscriptionEngine",
+      "primary": "linux/src/engine.rs:21-27",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "LocalTranscriber",
+      "primary": "linux/src/engine.rs:67-73",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "TransportError",
+      "primary": "linux/src/transport.rs:5-9",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "where is backend selected from config",
+      "primary": "linux/src/config.rs:26-76",
+      "primary_rank": 5,
+      "acceptable_rank": 2
+    },
+    {
+      "query": "how are transcripts appended to journal",
+      "primary": "linux/src/journal.rs:5-28",
+      "primary_rank": null,
+      "acceptable_rank": 4
+    },
+    {
+      "query": "how is transcription response parsed",
+      "primary": "linux/src/groq.rs:156-171",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how are groq HTTP requests executed",
+      "primary": "linux/src/transport.rs:24-48",
+      "primary_rank": null,
+      "acceptable_rank": 2
+    },
+    {
+      "query": "where is the config file path resolved",
+      "primary": "linux/src/config.rs:78-91",
+      "primary_rank": null,
+      "acceptable_rank": 1
+    }
+  ]
+}

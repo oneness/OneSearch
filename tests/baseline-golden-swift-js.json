@@ -1,0 +1,144 @@
+{
+  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
+  "depth": 10,
+  "cases": [
+    {
+      "query": "SwitcherModel",
+      "primary": "Sources/OneSwitch/SwitcherModel.swift:3-168",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "WindowManager",
+      "primary": "Sources/OneSwitch/WindowManager.swift:33-295",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "WindowItem",
+      "primary": "Sources/OneSwitch/WindowManager.swift:6-31",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "AppCatalog",
+      "primary": "Sources/OneSwitch/AppCatalog.swift:10-71",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "InstalledApp",
+      "primary": "Sources/OneSwitch/AppCatalog.swift:3-8",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "ShellHistory",
+      "primary": "Sources/OneSwitch/ShellHistory.swift:3-66",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "FaviconCache",
+      "primary": "Sources/OneSwitch/FaviconCache.swift:5-82",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "ChromeScripting",
+      "primary": "Sources/OneSwitch/ChromeScripting.swift:3-141",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "HotKeyManager",
+      "primary": "Sources/OneSwitch/HotKeyManager.swift:4-89",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "StatusBarController",
+      "primary": "Sources/OneSwitch/StatusBarController.swift:25-127",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "listTabs",
+      "primary": "gnome/oneswitch@birkey.co/lib/browser.js:27-49",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "activateTab",
+      "primary": "gnome/oneswitch@birkey.co/lib/browser.js:51-53",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "parseQuery",
+      "primary": "gnome/oneswitch@birkey.co/lib/query.js:1-7",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "preselectIndex",
+      "primary": "gnome/oneswitch@birkey.co/lib/recency.js:1-11",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "listWindows",
+      "primary": "gnome/oneswitch@birkey.co/lib/windows.js:5-24",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "encodeMessage",
+      "primary": "gnome/native-host/framing.js:1-10",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "decodeMessages",
+      "primary": "gnome/native-host/framing.js:12-23",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how are browser tabs discovered",
+      "primary": "gnome/oneswitch@birkey.co/lib/browser.js:27-49",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how are native host messages framed",
+      "primary": "gnome/native-host/framing.js:1-10",
+      "primary_rank": 3,
+      "acceptable_rank": 3
+    },
+    {
+      "query": "where are browser favicons cached",
+      "primary": "Sources/OneSwitch/FaviconCache.swift:30-58",
+      "primary_rank": null,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how is shell history read",
+      "primary": "Sources/OneSwitch/ShellHistory.swift:5-42",
+      "primary_rank": 2,
+      "acceptable_rank": 2
+    },
+    {
+      "query": "how are installed apps enumerated",
+      "primary": "Sources/OneSwitch/AppCatalog.swift:23-30",
+      "primary_rank": 3,
+      "acceptable_rank": 2
+    },
+    {
+      "query": "how does the switcher detect command mode",
+      "primary": "gnome/oneswitch@birkey.co/lib/query.js:1-7",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    }
+  ]
+}

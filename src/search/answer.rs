@@ -101,15 +101,18 @@ fn comment_line(line: &str) -> bool {
 /// Byte offset of the first line of the comment/attribute block immediately
 /// above `byte_start`, or `byte_start` when there is none.
 ///
-/// The chunker uses this so a declaration's documentation travels with it
-/// instead of being stranded at the end of the previous chunk. That matters
-/// for retrieval: a chunk whose text is mostly unrelated code with a doc
-/// sentence appended at the end matches that sentence poorly.
+/// A judged line resolves to the documented declaration, and the query is often
+/// a paraphrase of that documentation, so the answer span has to include it.
 pub fn include_leading_header(source: &str, byte_start: usize) -> usize {
-    // Line starts strictly above `byte_start`, nearest first.
-    let starts: Vec<usize> = source[..byte_start]
-        .match_indices('\n')
-        .map(|(offset, _)| offset + 1)
+    // Line starts strictly above `byte_start`, nearest first. Offset 0 is a
+    // line start too: a declaration at the top of a file can be preceded by a
+    // comment block that begins on line 1, which has no newline before it.
+    let starts: Vec<usize> = std::iter::once(0)
+        .chain(
+            source[..byte_start]
+                .match_indices('\n')
+                .map(|(offset, _)| offset + 1),
+        )
         .filter(|offset| *offset < byte_start)
         .collect();
     let mut start = byte_start;
@@ -194,5 +197,27 @@ mod tests {
     #[test]
     fn unknown_language_falls_back_to_the_line() {
         assert_eq!(span("a\nb\nc\n", "notes.txt", 2, true), Some((2, 2)));
+    }
+}
+
+#[cfg(test)]
+mod grammar_tests {
+    use super::*;
+
+    const PYTHON: &str = "# Load every message from the log.\n# Kept separate so tests can call it.\ndef load_messages(path):\n    return 0\n\ndef other():\n    pass\n";
+
+    const TYPESCRIPT: &str = "/** Load every message from the log. */\nexport function loadMessages(path: string): number {\n  return 0;\n}\n\nfunction other() {}\n";
+
+    #[test]
+    fn python_definitions_include_their_comment_block() {
+        // Line 3 is `def load_messages`; the answer starts at the comment above.
+        assert_eq!(span(PYTHON, "src/session.py", 3, true), Some((1, 4)));
+        assert_eq!(span(PYTHON, "src/session.py", 6, true), Some((6, 7)));
+    }
+
+    #[test]
+    fn typescript_functions_include_their_doc_comment() {
+        assert_eq!(span(TYPESCRIPT, "src/session.ts", 2, true), Some((1, 4)));
+        assert_eq!(span(TYPESCRIPT, "src/session.ts", 6, true), Some((6, 6)));
     }
 }

@@ -8,6 +8,7 @@
 //! | variable | default | effect |
 //! |---|---|---|
 //! | `ONELOOP_SEARCH_CACHE_DIR` | `~/.cache/onesearch` | where the snapshot lives |
+//! | `ONESEARCH_MODEL_PATH` | unset (Hub repository) | load a local model directory, e.g. a pinned revision |
 //! | `ONESEARCH_PATH_TERMS` | on | index file stem and parent directory too |
 //! | `ONESEARCH_MIN_CANDIDATES` | 50 | candidate depth (25 for exact identifiers) |
 //! | `ONESEARCH_BM25_K1` / `ONESEARCH_BM25_B` | 1.2 / 0.9 | BM25 saturation and length norm |

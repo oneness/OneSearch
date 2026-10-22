@@ -54,3 +54,50 @@ pub fn alpha(query: &str) -> f32 {
         ALPHA_NATURAL_LANGUAGE
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bare_identifiers_are_symbol_queries() {
+        for query in [
+            "ToolRegistry",
+            "HTTPServer",
+            "camelCase",
+            "has_underscore",
+            "_private",
+            "Client::new",
+            "std::io::Read",
+            "module.field",
+            "a->b",
+        ] {
+            assert!(is_symbol_query(query), "{query} should be a symbol query");
+        }
+    }
+
+    #[test]
+    fn sentences_mentioning_identifiers_are_natural_language() {
+        for query in [
+            "how are groq HTTP requests executed",
+            "Tool Registry",
+            "where is the config loaded",
+            "search?",
+            "foo()",
+            "Client::new()",
+            "",
+            "   ",
+        ] {
+            assert!(
+                !is_symbol_query(query),
+                "{query:?} should not be a symbol query"
+            );
+        }
+    }
+
+    #[test]
+    fn alpha_follows_the_query_class() {
+        assert_eq!(alpha("ToolRegistry"), ALPHA_SYMBOL);
+        assert_eq!(alpha("where is the config loaded"), ALPHA_NATURAL_LANGUAGE);
+    }
+}

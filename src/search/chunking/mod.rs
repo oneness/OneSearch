@@ -131,3 +131,111 @@ mod tests {
         assert!(chunks.iter().all(|c| c.content.len() <= MAX_CHARS));
     }
 }
+
+#[cfg(test)]
+mod grammar_tests {
+    use super::*;
+
+    /// Every non-blank line lies in a chunk, spans ascend, and each chunk's text
+    /// is exactly the source lines its span names. A grammar that stops being
+    /// recognised would silently fall back to whole-line chunks and fail here.
+    fn assert_covers_source(path: &str, source: &str) -> usize {
+        let chunks = chunk(source, path).unwrap();
+        assert!(!chunks.is_empty(), "{path}: no chunks");
+        let lines: Vec<&str> = source.lines().collect();
+        let mut covered = vec![false; lines.len()];
+        for (index, chunk) in chunks.iter().enumerate() {
+            assert!(
+                chunk.start_line >= 1 && chunk.end_line as usize <= lines.len(),
+                "{path}: span {}-{} outside {} lines",
+                chunk.start_line,
+                chunk.end_line,
+                lines.len()
+            );
+            assert!(chunk.start_line <= chunk.end_line, "{path}: inverted span");
+            if index > 0 {
+                assert!(
+                    chunks[index - 1].end_line <= chunk.start_line,
+                    "{path}: chunks overlap or run backwards"
+                );
+            }
+            let expected = lines[chunk.start_line as usize - 1..chunk.end_line as usize].join("\n");
+            assert_eq!(
+                chunk.content,
+                expected.trim_end(),
+                "{path}: text does not match span {}-{}",
+                chunk.start_line,
+                chunk.end_line
+            );
+            for line in chunk.start_line..=chunk.end_line {
+                covered[line as usize - 1] = true;
+            }
+        }
+        for (index, line) in lines.iter().enumerate() {
+            if !line.trim().is_empty() {
+                assert!(
+                    covered[index],
+                    "{path}: line {} is in no chunk: {line:?}",
+                    index + 1
+                );
+            }
+        }
+        chunks.len()
+    }
+
+    #[test]
+    fn every_supported_grammar_covers_its_source() {
+        // Each definition carries a filler comment large enough that the two
+        // cannot be merged into one chunk under the size limit; smaller sources
+        // are merged by design.
+        let filler = "x".repeat(400);
+        let cases = [
+            (
+                "src/first.rs",
+                format!(
+                    "fn first() {{\n    // {filler}\n}}\n\n/// Documented.\nfn second() {{\n    // {filler}\n}}\n"
+                ),
+            ),
+            (
+                "src/first.py",
+                format!(
+                    "def first():\n    # {filler}\n    return 1\n\n\nclass Second:\n    # {filler}\n"
+                ),
+            ),
+            (
+                "src/first.ts",
+                format!(
+                    "export function first(): number {{\n  // {filler}\n  return 1;\n}}\n\nclass Second {{\n  // {filler}\n}}\n"
+                ),
+            ),
+            (
+                "src/first.tsx",
+                format!(
+                    "export function First() {{\n  // {filler}\n  return <div />;\n}}\n\nexport function Second() {{\n  // {filler}\n  return null;\n}}\n"
+                ),
+            ),
+            (
+                "src/first.js",
+                format!(
+                    "function first() {{\n  // {filler}\n  return 1;\n}}\n\nconst second = () => {{\n  // {filler}\n  return 2;\n}};\n"
+                ),
+            ),
+            (
+                "src/first.go",
+                format!(
+                    "package main\n\nfunc first() {{\n\t// {filler}\n}}\n\nfunc second() {{\n\t// {filler}\n}}\n"
+                ),
+            ),
+            (
+                "src/first.swift",
+                format!(
+                    "func first() {{\n\t// {filler}\n}}\n\nclass Second {{\n\t// {filler}\n}}\n"
+                ),
+            ),
+        ];
+        for (path, source) in &cases {
+            let count = assert_covers_source(path, source);
+            assert!(count >= 2, "{path}: expected definitions to split");
+        }
+    }
+}

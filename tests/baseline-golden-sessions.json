@@ -1,0 +1,54 @@
+{
+  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
+  "depth": 10,
+  "cases": [
+    {
+      "query": "model trends",
+      "primary": "session:model-trends.jsonl:1-1",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "embeddinggemma-2 local model",
+      "primary": "session:embedding-model.jsonl:1-1",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "recommend free models",
+      "primary": "session:free-models.jsonl:1-1",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "qwen3 4B wencoder",
+      "primary": "session:qwen-encoder.jsonl:1-1",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "skill model refresh",
+      "primary": "session:model-refresh.jsonl:1-1",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "model trends skills follow instruction",
+      "primary": "session:model-trends-skills.jsonl:1-1",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "add instruction model trends both tables",
+      "primary": "session:model-trends-tables.jsonl:1-1",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "open weight model 100 token per sec coding",
+      "primary": "session:coding-speed.jsonl:1-1",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    }
+  ]
+}

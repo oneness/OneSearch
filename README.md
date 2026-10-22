@@ -132,6 +132,7 @@ instead of mutating it.
 | variable | default | effect |
 |---|---|---|
 | `ONELOOP_SEARCH_CACHE_DIR` | `~/.cache/onesearch` | where the snapshot lives (an empty value is ignored) |
+| `ONESEARCH_MODEL_PATH` | unset (Hub repository) | load a local model directory instead, e.g. a pinned revision |
 | `ONESEARCH_PATH_TERMS` | on | index file stem and parent directory in the lexical index |
 | `ONESEARCH_ALPHA` | auto | semantic/lexical blend (0.3 identifiers, 0.4 questions) |
 | `ONESEARCH_MIN_CANDIDATES` | 50 | candidate depth for natural-language queries |

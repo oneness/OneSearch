@@ -127,3 +127,33 @@ mod tests {
         assert!(chunks.iter().all(|c| c.start_line == 1));
     }
 }
+
+#[cfg(test)]
+mod extra_tests {
+    use super::*;
+
+    #[test]
+    fn empty_or_unrecognised_records_produce_no_chunks() {
+        let input = concat!(
+            "\n",
+            "{\"message\":{\"User\":{\"content\":\"   \"}}}\n",
+            "{\"message\":{\"System\":{\"content\":\"ignored role\"}}}\n",
+            "{\"message\":{\"User\":{}}}\n",
+            "[]\n",
+            "\"plain string\"\n"
+        );
+        assert!(chunk_jsonl(input, "day.jsonl").is_empty());
+    }
+
+    #[test]
+    fn the_speaker_is_kept_in_the_chunk_text() {
+        let input = concat!(
+            "{\"message\":{\"User\":{\"content\":\"where is it\"}}}\n",
+            "{\"message\":{\"Assistant\":{\"content\":\"here\"}}}\n"
+        );
+        let chunks = chunk_jsonl(input, "day.jsonl");
+        assert_eq!(chunks[0].content, "User: where is it");
+        assert_eq!(chunks[1].content, "Assistant: here");
+        assert!(chunks.iter().all(|c| c.source_type == SourceType::Session));
+    }
+}

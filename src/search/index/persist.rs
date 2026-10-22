@@ -35,7 +35,14 @@ const CODE_DIGEST: &str = env!("ONESEARCH_CHUNK_DIGEST");
 /// in hashed source); the code chunk size can additionally be overridden per
 /// process, so it is spelled out here too.
 fn config_string() -> String {
-    format!("code={CODE_DIGEST}|chunk={}", chunking::max_chars())
+    // The model path is included because a local checkout can be swapped in
+    // place; the repository name alone would not notice.
+    let local = std::env::var("ONESEARCH_MODEL_PATH").unwrap_or_default();
+    format!(
+        "code={CODE_DIGEST}|model={}|path={local}|chunk={}",
+        embed::identity(),
+        chunking::max_chars()
+    )
 }
 
 pub struct Stats {

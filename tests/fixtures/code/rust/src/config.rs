@@ -115,12 +115,12 @@ mod tests {
     #[test]
     fn system_prompt_starts_with_tool_preamble() {
         let dir = temp_dir("preamble");
-        fs::write(dir.join("AGENTS.md"), "Use `semble search` to find code.").unwrap();
+        fs::write(dir.join("AGENTS.md"), "Use `os search` to find code.").unwrap();
 
         let prompt = build_system_prompt(&dir, &["read", "bash"]);
 
         assert!(prompt.starts_with("Your only tools are: read, bash"));
-        assert!(prompt.contains("semble search"));
+        assert!(prompt.contains("os search"));
         let _ = fs::remove_dir_all(&dir);
     }
 

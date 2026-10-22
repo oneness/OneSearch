@@ -189,12 +189,12 @@ mod tests {
         };
 
         let err = registry
-            .execute("semble_search", serde_json::json!({}), &ctx)
+            .execute("no_such_tool", serde_json::json!({}), &ctx)
             .await
             .unwrap_err();
 
         let msg = format!("{err:#}");
-        assert!(msg.contains("unknown tool: semble_search"));
+        assert!(msg.contains("unknown tool: no_such_tool"));
         assert!(msg.contains("read"));
         assert!(msg.contains("bash tool"));
     }
