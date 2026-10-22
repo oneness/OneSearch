@@ -355,10 +355,10 @@ impl SearchIndex {
 
     /// Resolve `file_path:line` to the chunk that contains the location.
     ///
-    /// Mirrors Semble's `resolve_chunk`: a line strictly inside a chunk selects
-    /// it, while a line equal to a chunk's last line is kept only as a fallback,
-    /// because end-of-file declarations land on that boundary. Returns `None`
-    /// when no indexed chunk spans the location.
+    /// A line strictly inside a chunk selects it, while a line equal to a
+    /// chunk's last line is kept only as a fallback, because end-of-file
+    /// declarations land on that boundary. Returns `None` when no indexed chunk
+    /// spans the location.
     pub fn resolve_chunk(&self, file_path: &str, line: u32) -> Option<usize> {
         let wanted = file_path.replace('\\', "/");
         let mut fallback = None;
@@ -386,7 +386,7 @@ impl SearchIndex {
     /// skips the lexical half, the fusion and the reranking that [`Self::search`]
     /// uses — the caller already has a location and wants its neighbours, not a
     /// fresh hybrid ranking. Results are restricted to the seed's language when
-    /// it has one, matching Semble.
+    /// it has one.
     pub fn find_related(
         &self,
         seed: usize,

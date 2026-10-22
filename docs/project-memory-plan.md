@@ -1,10 +1,10 @@
 # Project Memory — design notes
 
 > **This is a design direction, not an implementation commitment.** It is kept
-> separate from `README.md`, `docs/code-search-plan.md` and
-> `docs/measurement-log.md` so the retrieval docs stay about retrieval. When any
-> of this ships, the *numbers* go in `docs/measurement-log.md` and the *current
-> conclusions* in `README.md`, as with everything else here.
+> separate from `README.md` and `docs/baseline.md` so the retrieval docs stay
+> about retrieval. When any of this ships, the *numbers* go in its own
+> measurement document and the *current conclusions* in `README.md`, as with
+> everything else here.
 >
 > It expands — and supersedes — the sketch that used to sit under "Future:
 > source-grounded project memory" in `TODO.md`. `TODO.md` now carries only a
@@ -119,7 +119,7 @@ re-litigate it.
 | **D1** | **Start with an explicit command, not an automatic trigger.** Memory is written by hand — a `memory` CLI subcommand first, a `/memory` command if OneLoop integration lands. Automatic / asynchronous writing (task completion, context overflow, idle) is **deferred and uncommitted**. | The fastest way to learn whether memory helps is to write a few by hand and watch. An automatic trigger needs a definition of "task" that does not exist yet, and automating an unmeasured workflow automates an unknown. |
 | **D2** | **A memory is always a hint, never authoritative.** Every memory carries citations and must be re-checked against source. | Makes every hard sub-problem — staleness, contradiction, subtle wrongness — degrade into "go re-check", for which the machinery already exists. Never let a memory be cited *as* proof. |
 | **D3** | **Memory is a separate pool, never ranked alongside code.** | A memory competing with the code it summarises is exactly the failure we are trying to avoid. A memory must be able to *cite* code, not displace it. |
-| **D4** | **Evaluation reuses the existing culture**: the `tests/baseline*.json` judgment format and `docs/measurement-log.md` as the evidence trail. | Otherwise the harness is a second measurement system with its own blind spots. |
+| **D4** | **Evaluation reuses the existing culture**: the `tests/baseline*.json` judgment format and the baseline's golden-record convention. | Otherwise the harness is a second measurement system with its own blind spots. |
 | **D5** | **One index.** No second store, no second query path, no graph database. | The value of OneSearch *is* one process and a warm index. A memory system that adds a second store throws that away and buys nothing. |
 
 ---
@@ -305,7 +305,7 @@ and it does not prove the memory entails it. Say so in the output.
 ## 7. Evaluation — the falsifiability clause
 
 Today the plan is unfalsifiable, which is the objection to answer. Reuse
-`tests/baseline*.json` and the measurement-log convention.
+`tests/baseline*.json` and the golden-record convention.
 
 **Cross-session recall.** Tasks whose correct answer requires a fact introduced
 in an *earlier* session, planted in checked-in fixtures (no private text, as the
@@ -318,8 +318,8 @@ rather than a fact, and does re-checking against source correct it?
 **Staleness test.** Change a file a memory cites; does the flag fire? Change a
 symbol name; does the second signal fire?
 
-Report all of it in `docs/measurement-log.md`. A memory feature with no numbers
-in that file does not exist.
+Report all of it in a measurement document committed with the feature. A memory
+feature with no numbers in one does not exist.
 
 ---
 
@@ -373,9 +373,8 @@ deliberately unautomated.
 
 - `TODO.md` — Phase 5; it points here. This document supersedes the older
   "source-grounded project memory" sketch that used to live there.
-- `docs/measurement-log.md` — where the numbers will go.
-- `docs/code-search-plan.md` — the analogous plan for retrieval; note its
-  status banner and how the implementation diverged. Expect the same here.
+- `docs/baseline.md` — the retrieval baseline this evaluation culture follows:
+  frozen inputs, recorded outcomes, gates, and a documented way to change them.
 - Graphicle-AI/graphicle, inspected earlier: `crates/graphicle/STRUCTURED_MEMORY.md`,
   `crates/graphicle/TEMPORAL_HISTORY.md`,
   `crates/graphicle-memory/src/{ingest,retrieval,recall,packing,lifecycle,temporal,cache}.rs`.

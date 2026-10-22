@@ -1,0 +1,180 @@
+# Retrieval baseline
+
+OneSearch is measured by this baseline and nothing else. It is a **contract**,
+not a leaderboard: frozen inputs, a stated hit rule, recorded per-case outcomes,
+gates that fail a build, and a procedure for changing them deliberately. The
+tool was *inspired* by Semble; it is no longer measured against it, and no
+number here depends on another program being installed.
+
+## How to run it
+
+```sh
+cargo test --test baseline -- --nocapture   # every corpus, with per-case metrics
+cargo test --test baseline code             # the four code corpora
+cargo test --test baseline sessions         # the session-log corpus
+cargo test --test baseline                  # all three modules, gates only
+
+cargo test --test baseline -- --ignored update_baseline   # regenerate the records
+cargo test --release --test perf -- --ignored --nocapture # latency
+```
+
+The module name is the `cargo test` filter. No suite is pointed at a live
+checkout and no environment variable selects one: the corpora are committed
+copies, so a suite keeps measuring the revision it was judged on.
+
+## The inputs
+
+| corpus | source | frozen at | cases | kinds |
+|---|---|---|---:|---|
+| `hermetic` | written for these suites | — | 15 | 13 symbol, 2 natural-language |
+| `rust` | OneLoop | `d266763` | 20 | 15 symbol, 5 natural-language |
+| `swift-js` | OneSwitch | `fb00db9` | 23 | 17 symbol, 6 natural-language |
+| `cross-platform` | OneScribe | `80e3953` | 15 | 10 symbol, 5 natural-language |
+| `sessions` | written for these suites | — | 8 | 8 session |
+
+Each corpus is indexed on its own. Judgments in different corpora legitimately
+name the same query with different answers (`Config` is a different declaration
+in `rust` and `cross-platform`), so one shared index would make the suites
+contradict each other. Fixtures live under `tests/fixtures`; judgments are the
+`tests/baseline-<corpus>.json` files.
+
+The embedding model is `minishlab/potion-code-16M-v2`, pinned by
+`embed::MODEL_REVISION` and folded into the snapshot key. `model2vec-rs` 0.3
+takes no revision argument, so the pin is enforced by pointing
+`ONESEARCH_MODEL_PATH` at a local copy of that revision; without it the Hub's
+current `main` is used and the pin is only a record.
+
+## The rule
+
+A judgment is a query plus an answer location. The location resolves to its
+**full answer span** — the enclosing definition together with the documentation
+comment attached to it (`search::answer`) — so a result that returns the
+documented declaration is a correct answer even when it does not touch the
+judged line. A hit requires the right file, the right source type (code or
+session), and overlap with that span; session hits also require the right
+speaker. Natural-language judgments may carry explicitly reviewed
+*alternative* locations, counted in the "acceptable" metric.
+
+Two ranks are recorded for each case: **primary** (the judged location) and
+**acceptable** (primary or a reviewed alternative).
+
+## Current numbers
+
+Recorded at `d018ea7`. Ranks are measured at depth 10.
+
+| corpus | primary @1 | primary @5 | acceptable @1 | acceptable @5 | MRR |
+|---|---:|---:|---:|---:|---:|
+| hermetic | 14/15 | 15/15 | 14/15 | 15/15 | 0.956 |
+| rust | 16/20 | 18/20 | 18/20 | 20/20 | 0.950 |
+| swift-js | 19/23 | 22/23 | 20/23 | 23/23 | 0.928 |
+| cross-platform | 11/15 | 12/15 | 12/15 | 15/15 | 0.883 |
+| sessions | 8/8 | 8/8 | 8/8 | 8/8 | 1.000 |
+| **code (73)** | **60/73** | **67/73** | **64/73** | **73/73** | |
+
+By kind: symbols are **55/55** at 1 across the four code corpora; the 18
+natural-language cases are 5/18 primary at 1, 12/18 primary at 5, and 18/18
+acceptable at 5.
+
+## What is gated
+
+These fail the build:
+
+- **Symbols are top-1** in every code corpus (55/55).
+- **Every judgment is retrievable in the acceptable top 5** — 73/73 code, 8/8
+  sessions. This is the floor; a corpus that cannot retrieve one of its own
+  answers is broken, whatever the ranking.
+- **Every judged target is indexed**, primary and alternative.
+- **Sessions are top-1** (their queries are exact phrases from the record).
+- **No judgment ranks worse than its golden record**
+  (`tests/baseline-golden-<corpus>.json`). Improvements pass and are printed.
+- **Every non-blank line of every code fixture is inside some chunk**, so a
+  grammar that stops being recognised fails before it moves a rank.
+- **Judgments still point at real lines** holding the text they are about.
+
+Reported, not gated: per-case ranks, per-kind splits, MRR, and the
+natural-language diagnosis (where each miss sits in the raw semantic and
+lexical lists).
+
+## Changing the baseline
+
+- **Tuning that improves ranking:** let the golden gate print the improvements,
+  then regenerate the records and commit them with the change:
+  `cargo test --test baseline -- --ignored update_baseline`.
+- **A judgment is wrong** (moved, mislocated, missing a valid alternative):
+  fix the judgment, regenerate, and say why in the commit.
+- **Never edit a judgment to make a failing test pass.** A recorded rank that
+  cannot be reached again is the finding.
+- **A new corpus** means a directory under `tests/fixtures/code`, a
+  `baseline-*.json`, a `baseline-golden-*.json`, and one `static Corpus`.
+
+## Latency
+
+`tests/perf.rs` reports, it does not gate — wall-clock numbers are
+machine-dependent. On the OneSearch checkout itself (1086 chunks, release):
+
+| phase | time |
+|---|---:|
+| model load + first encode | 78 ms |
+| snapshot reload (warm process) | 5 ms |
+| first search after build | 3.2 ms |
+| warm query, median | 0.8 ms |
+| warm query, p95 | 3.0 ms |
+
+Measured on an AMD Ryzen AI 9 HX PRO 375, rustc 1.98.1, 2026-10-22. A larger
+checkout costs more, mostly in the snapshot load; `os batch --timing` prints
+per-query milliseconds for any checkout.
+
+## What it does not measure
+
+- **Paraphrase breadth.** Eighteen natural-language cases is a small sample and
+  the axis I trust least.
+- **Language coverage.** Rust, Python, TypeScript/JavaScript, Go and Swift are
+  chunked; only TypeScript/JavaScript, Rust and Swift-adjacent fixtures are
+  judged. Go and Python quality is unmeasured.
+- **Any checkout not in the table.** There is deliberately no way to point a
+  suite at an arbitrary repository.
+- **Latency and memory at scale**, and session logs beyond eight records.
+
+## Decisions behind the defaults
+
+Each of these was measured on the frozen suites (and, historically, on other
+checkouts); the mechanism was kept or removed on the result. They are recorded
+so a later reader does not re-litigate them, or re-add something already
+refuted.
+
+- **Chunking: top-level definitions, ~750 chars, line fallback.** A recursive
+  AST grouping (Semble's shape) was prototyped and reverted: it improved one
+  corpus's acceptable top-5 (14/15 → 15/15) but cost two corpora's acceptable
+  top-1 (rust 19/20 → 17/20, cross-platform 19/20 → 18/20).
+- **Chunk size 750.** A sweep to 250 chars looked like a large gain under
+  span-overlap scoring, but scoring a hit only when the result contains the
+  *judged declaration line* reversed it — a 250-char chunk often holds only the
+  doc comment or only the body. The gain was metric sensitivity, so the size
+  stays at 750.
+- **BM25 `k1=1.2`, `b=0.9`, plain emphasis 3.** `b` moved from 0.75 to 0.9 and
+  emphasis from 2 to 3; `k1` 1.5/2.0/3.0 were all worse.
+- **Blend 0.3 symbol / 0.4 natural language.** Swept 1.0 → 0.0; 0.3 retrieves
+  the most but loses top-1, 0.4 was taken because it also helped the more
+  paraphrase-like cases.
+- **Candidate depth 25 symbol / 50 natural language.** Raising the
+  natural-language minimum from 25 to 50 improved a corpus's top-5; 100 let an
+  unrelated symbol outrank its definition.
+- **Query term-frequency weighting and the launch/config metadata penalty are
+  on**, and the penalty extends to documentation extensions (`md`, `mdx`,
+  `rst`, `adoc`, `txt`, `org`): documentation repeats a question's vocabulary
+  and was winning natural-language questions over the code being described.
+- **The definition boost is case-sensitive and prefers exported declarations**,
+  so a helper named `tool_result` is not a definition of `ToolResult`, and a
+  private twin does not outrank the exported one.
+- **Four reranking boosts (file coherence, file-stem, embedded-symbol,
+  signature) and an additive path boost were removed**, not switched off. File
+  coherence was the worst offender (top-1 62 → 86 on one checkout once it was
+  gone); the mechanism was deleted with its switches.
+- **The approximate vector index was removed.** An `arroy` (Annoy-style over
+  LMDB) index matched exact cosine on recall (500/500 recall@25) but was slower
+  than the linear scan at every size tried, so it and its three dependencies
+  were deleted rather than kept behind a flag.
+- **Persistence is a purpose-built binary snapshot**, not `rkyv` or JSON:
+  670 MB → 276 MB and a 61 s → 3.6 s warm load on the largest corpus measured.
+  The cache key hashes the chunker, session chunker and embedder source
+  (`build.rs`), so a change to any of them discards every snapshot.

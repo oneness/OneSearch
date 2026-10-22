@@ -5,9 +5,10 @@ repository and over OneLoop's session logs, with no Python and no external
 processes.
 
 It exists to be a tool an agent can call directly — one process, a warm index,
-tens of milliseconds per query — and it is measured against Semble rather than
-asserted to be comparable. The evidence trail is in
-[`docs/measurement-log.md`](docs/measurement-log.md).
+milliseconds per query — and it is measured by its own frozen baseline rather
+than asserted to be good. The contract and the current numbers are in
+[`docs/baseline.md`](docs/baseline.md). It was inspired by Semble; it is not
+compared against it.
 
 ## Quick start
 
@@ -49,35 +50,31 @@ printf 'ToolRegistry\nhow are sessions loaded\n' | \
   cargo run --release -- --repo-dir ~/repos/OneLoop batch --filter code --top-k 5
 ```
 
-Measured on one checkout in release: first query ~68 ms (model load), then
+Measured in release on one checkout: first query ~68 ms (model load), then
 **median 5.1 ms, p95 5.2 ms** warm for natural-language queries, against
 ~154–162 ms per one-shot invocation (both query classes cost about the same at
 this size). `--timing` prints per-query milliseconds to stderr. Identifier
 queries cost more as a corpus grows — 27 ms at 16.5k chunks against 7.5 ms for
-natural language — and the per-class table is in
-[`docs/measurement-log.md`](docs/measurement-log.md).
+natural language.
 
 Quote these from the release build only: a `target/debug` binary is ~4.6x
 slower and returns identical results, so its timings describe the compiler.
 
-On VS Code (351k chunks, a ~500 MB snapshot) the same three numbers scale as
-you would expect: **~5.5 s** process startup (snapshot read plus index build),
+On VS Code (351k chunks, a ~500 MB snapshot) the same numbers scale as you
+would expect: **~5.5 s** process startup (snapshot read plus index build),
 **105 ms median / 115 ms p95** per warm query, and ~5.3 s for a one-shot
-invocation — against roughly **13 s per query** for Semble 0.5.4's CLI on the
-same repository, which reloads its index every time. That gap is the argument
-for the in-process shape rather than for our ranking. That comparison predates
-Semble 0.6's speed work; the re-measured version against 0.6.1, on a public
-checkout, is in [`docs/measurement-log.md`](docs/measurement-log.md).
+invocation. That is the argument for the in-process shape. The small-corpus
+numbers, re-measured by `tests/perf.rs`, are in
+[`docs/baseline.md`](docs/baseline.md).
 
 ### Finding code related to a location
 
 `related` takes a location in the form `FILE:LINE` — exactly what a `search`
 result prints, and the printed span form `FILE:START-END` is accepted too — and
-returns chunks semantically similar to the chunk at that location. It is
-Semble's `find_related` operation, and it answers a different question from
-`search`: not "what matches this text", but "what else looks like this place".
-A typical use is discovering every implementation of an interface, or every
-caller of a function, once `search` has found one of them.
+returns chunks semantically similar to the chunk at that location. It answers a
+different question from `search`: not "what matches this text", but "what else
+looks like this place". A typical use is discovering every implementation of an
+interface, or every caller of a function, once `search` has found one of them.
 
 ```sh
 cargo run --release -- --repo-dir ~/repos/OneLoop related src/agent/session.rs:29 --top-k 5
@@ -88,9 +85,8 @@ cargo run --release -- --repo-dir ~/repos/OneLoop related src/agent/session.rs:2
 It embeds the seed chunk's own text and compares it by cosine similarity against
 the other chunks, restricted to the seed's language; it deliberately skips the
 BM25 half, the fusion and the reranking that `search` uses. The default
-`--filter` is `code` (Semble's default content type). `--json` and `--timing`
-behave as for `search`. The behaviour is covered by `tests/find_related.rs` on
-the checked-in fixture.
+`--filter` is `code`. `--json` and `--timing` behave as for `search`. The
+behaviour is covered by `tests/find_related.rs` on the checked-in fixture.
 
 ### Clearing the cache
 
@@ -148,53 +144,41 @@ Booleans accept `1/true/yes` and `0/false/no`. Everything here is either a
 default that measurement supports or a knob that changes index identity
 (`ONESEARCH_CHUNK_CHARS`). Four reranking boosts, an additive path boost and an
 approximate (`arroy`) vector index were measured, rejected and then **deleted**
-rather than kept behind switches; the numbers are in the log.
+rather than kept behind switches; the reasoning is in
+[`docs/baseline.md`](docs/baseline.md).
 
 ## Quality, and how to check it
 
-The judgments are hand-built suites (`tests/baseline-*.json` + `tests/fixtures/`):
-a few dozen queries per corpus, including natural-language questions with
-explicitly reviewed *alternative* answer locations. Every corpus is checked in,
-so the numbers cannot drift with someone else's checkout. They are the evidence
-on paraphrase-style questions, and the axis I trust least.
+The retrieval baseline is a contract: frozen corpora, a stated hit rule,
+recorded per-case ranks, and gates that fail a build when a judged answer ranks
+lower than its record. The full contract, the current numbers, the procedure for
+changing them, and what it does not measure are in
+[`docs/baseline.md`](docs/baseline.md).
 
 ```sh
 # the suites: `code`, `sessions`, `all` — the module name is the test filter
 cargo test --test baseline -- --nocapture          # all three, with per-case metrics
 cargo test --test baseline code                    # the four code corpora
 cargo test --test baseline sessions                # the session logs
+
+# regenerate the golden records after a deliberate ranking change
+cargo test --test baseline -- --ignored update_baseline
 ```
 
 ### Where it stands
 
-Historical measurement on a fresh shallow VS Code clone:
+| corpus | cases | primary @1 | acceptable @5 |
+|---|---:|---:|---:|
+| hermetic | 15 | 14 | 15 |
+| rust (OneLoop) | 20 | 16 | 20 |
+| swift-js (OneSwitch) | 23 | 19 | 23 |
+| cross-platform (OneScribe) | 15 | 11 | 15 |
+| sessions | 8 | 8 | 8 |
 
-| system | retrieved@10 | top-1 | top-5 | MRR |
-|---|---:|---:|---:|---:|
-| OneSearch | **71/75** | **43/75** | **67/75** | **0.749** |
-| Semble | 58/75 | 32/75 | 52/75 | 0.708 |
-
-OneSearch took 13.4 s; Semble took 1084.6 s for 75 CLI searches. This is a
-small doc-comment-derived sample from one revision, not a general superiority
-claim. It differs from the historical VS Code figures below, which used a
-different checkout and an every-fourth-query sample.
-
-Historical VS Code comparison:
-
-On `tauri-apps/tauri` at `9c94eef` (300 judgments, 90% Rust) the same
-side-by-side gave OneSearch 274/172/251/0.747 against Semble 240/114/211/0.640
-span-overlap, and 220/107/184 against 190/89/164 on declaration lines. So the
-tuned constants hold on a second language, on a repository nobody involved here
-wrote.
-
-Earlier measurements on two private TypeScript monorepos (A: ~7.5k files, 129
-judgments; B: ~3.7k source files, 259 judgments) agree in direction; the tuning
-was re-checked against a pre-tuning configuration on B so it was not fitted to A
-alone. Against the installed **ripgrep**: not a competitor on natural-language
-questions (the question's text does not appear in the repository), and for
-symbols an exact declaration pattern finds the declaration immediately, which
-our symbol path also does (55/55 symbol cases first across the hand-built
-suites).
+Symbols are 55/55 at 1 across the code corpora, and every judged answer is
+retrievable in the top five. The natural-language cases are the weakest axis —
+18 of them, 5 primary at 1. `--nocapture` prints each case's rank and, for a
+miss, where it sits in the raw semantic and lexical lists.
 
 ## Performance and the index cache
 
@@ -208,7 +192,8 @@ never reads the other's snapshot.
 
 The snapshot is a compact **binary** format (`codec`, magic `OSNAP001`, trailing
 BLAKE3 checksum), replaced atomically, with embeddings stored row-major in one
-buffer that the in-memory index adopts. On monorepo A (169k chunks):
+buffer that the in-memory index adopts. On the largest corpus measured
+(169k chunks):
 
 | | JSON (before) | binary, debug | binary, release |
 |---|---:|---:|---:|
@@ -216,14 +201,17 @@ buffer that the in-memory index adopts. On monorepo A (169k chunks):
 | read | 24.7 s | 3.6 s | 0.41 s |
 | build in-memory index | 36.0 s | 3.2 s | 3.2 s |
 
-`ONESEARCH_TIMING=1` prints those phases. The header stores a hash of the model,
-chunk sizes and tokenizer, so a change discards the snapshot and rebuilds.
-Avoid sharing a cache: it contains indexed source and session text.
+`ONESEARCH_TIMING=1` prints those phases. The header stores a digest of the
+chunker, session chunker and embedder source (computed by `build.rs`), so a
+change to any of them discards the snapshot and rebuilds. Avoid sharing a cache:
+it contains indexed source and session text.
 
 ## Known limits
 
-- Measured on TypeScript monorepos; Rust, Python and Go quality is untested.
-- Paraphrase questions are covered by ~55 hand-authored judgments only.
+- Language quality is measured for TypeScript/JavaScript and Rust only; Python
+  and Go are chunked but unjudged.
+- Paraphrase questions are covered by 18 hand-authored cases.
+- Latency is reported, not gated, and measured on one machine.
 - A long-lived process exists as the `batch` command; there is no file watcher,
   so a running process does not see edits.
 - No OneLoop tool integration yet.

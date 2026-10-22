@@ -15,21 +15,19 @@
 //! | `ONESEARCH_QUERY_TF` | on | weight query terms by their frequency |
 //! | `ONESEARCH_PLAIN_EMPHASIS` | 3 | times a plain identifier is counted |
 //! | `ONESEARCH_METADATA_PENALTY` | on | damp launch/config metadata in NL search |
-//! | `ONESEARCH_ALPHA` | auto | semantic/lexical blend (0.3 symbols, 0.5 NL) |
+//! | `ONESEARCH_ALPHA` | auto | semantic/lexical blend (0.3 symbols, 0.4 NL) |
 //! | `ONESEARCH_TIMING` | off | print per-phase timings (walk, read, chunk, embed, cache, query) |
 //! | `ONESEARCH_PROGRESS` | on | draw an indexing progress line on stderr |
 //!
-//! Re-measured under the current BM25 defaults, `ONESEARCH_QUERY_TF` and
-//! `ONESEARCH_METADATA_PENALTY` both help and are on; `ONESEARCH_ADDITIVE_STEM`
-//! still hurts and stays off. The matrix is cheap to repeat, and earlier
-//! verdicts on these switches flipped once BM25 changed, so re-measure rather
-//! than trust an old conclusion.
+//! Under the current BM25 defaults, `ONESEARCH_QUERY_TF` and
+//! `ONESEARCH_METADATA_PENALTY` both help and are on. The matrix is cheap to
+//! repeat, and earlier verdicts on these switches flipped once BM25 changed, so
+//! re-measure rather than trust an old conclusion.
 //!
 //! Four reranking boosts (file coherence, file-stem match, embedded symbol,
 //! signature match) and an additive path boost were **removed** rather than
-//! kept behind switches: measurement on two independent repositories rejected
-//! them, file coherence most of all — top-1 rose 62 -> 86 and 123 -> 157
-//! without them. The numbers are recorded in `docs/measurement-log.md`.
+//! kept behind switches: measurement rejected them, file coherence most of all.
+//! The reasoning is recorded in `docs/baseline.md`.
 
 use crate::search::index::bm25::Bm25Params;
 

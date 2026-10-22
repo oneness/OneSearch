@@ -949,7 +949,7 @@ mod tests {
         for corpus in [&first, &second] {
             fs::write(cache_path_in(cache.path(), &corpus.absolute()), b"snapshot").unwrap();
         }
-        let unrelated = cache.path().join("semble-notes.txt");
+        let unrelated = cache.path().join("notes.txt");
         fs::write(&unrelated, b"keep me").unwrap();
 
         let cleared = clear_in(cache.path(), &first, false, false).unwrap();

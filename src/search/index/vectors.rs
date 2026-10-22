@@ -7,7 +7,7 @@
 //! This is a linear scan, so cost grows with the corpus: 105 ms per query on
 //! 351k chunks (VS Code) against 18 ms on 1.1k (OneLoop). That was preferred to
 //! an approximate index, which was implemented (`arroy`, Annoy-style trees) and
-//! measured slower at the same quality — see `docs/measurement-log.md`.
+//! measured slower at the same quality — see `docs/baseline.md`.
 
 #[derive(Default)]
 pub struct VectorIndex {

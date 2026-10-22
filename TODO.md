@@ -2,31 +2,29 @@
 
 ## Plan status
 
-What the original phase plan asked for, against what exists. The measured
-history — every number, and what was reverted — is in
-[`docs/measurement-log.md`](docs/measurement-log.md); this file is the work list.
-
-The original phase plan, updated to what is actually implemented. The measured
-history of how each number was reached is in the log below.
+What the original phase plan asked for, against what exists. The retrieval
+baseline — the frozen corpora, the numbers, and what was measured and reverted —
+is in [`docs/baseline.md`](docs/baseline.md); this file is the work list.
 
 ### Phase 1: Core code search — implemented
 - [x] Tree-sitter chunking (`src/search/chunking/`): language detection by
   extension, top-level definition grouping, ~750 chars, line-based fallback.
-  Semble's *recursive* grouping was prototyped and reverted (it cost more than
-  it gained on the suites).
-- [x] Embeddings: `minishlab/potion-code-16M-v2` via `model2vec-rs`, 256 dims.
-  Vector parity with Semble's Python path confirmed (cosine >= 0.9999999).
+  A recursive AST grouping was prototyped and reverted: it improved one corpus's
+  acceptable top-5 but cost two corpora's acceptable top-1.
+- [x] Embeddings: `minishlab/potion-code-16M-v2` via `model2vec-rs`, 256 dims,
+  pinned by revision (`embed::MODEL_REVISION`).
 - [x] Lexical: own BM25 with identifier-aware tokenization
   (`camelCase`/`snake_case`/`CONSTANT_CASE`), interned terms, tuned `b` and
   identifier emphasis. The `bm25` crate is not used.
 - [x] Hybrid search: exact cosine + BM25, RRF fusion, adaptive alpha swept to
   0.3 (identifiers) / 0.4 (questions).
 - [x] Reranking: definition boost for exact identifiers, plus path penalties.
-  Four other boosts were implemented, measured harmful and removed (log).
+  Four other boosts were implemented, measured harmful and removed
+  ([`docs/baseline.md`](docs/baseline.md)).
 - [x] ~~Optional ANN~~ implemented with `arroy`, measured (500/500 recall@25,
   same answers, slower than the linear scan at every size) and **removed** along
-  with its switch and three dependencies. See the log for the numbers and what
-  re-adding would take.
+  with its switch and three dependencies. See [`docs/baseline.md`](docs/baseline.md)
+  for what re-adding would take.
 
 ### Phase 2: Persistence + incremental — implemented
 - [x] Per-file manifest of size + nanosecond mtime inside the snapshot.
@@ -94,31 +92,25 @@ proves semantic entailment.
   checkout and no environment variable selects one. Suites are named after the
   corpus they judge, not the checkout they were authored on, and the corpora are
   committed copies, so the suites need nothing outside this repository.
-- Symbol declarations rank first across all suites (55/55).
-- Public head-to-heads: `microsoft/vscode` at `18ab3d9c` (300 judgments, 288
-  TypeScript): lenient 289 retrieved / 179 top-1 / MRR 0.747, strict 235 / 125 /
-  0.686; on a 75-judgment subsample against Semble, 73/43/0.720 vs 60/26/0.602
-  (span-overlap) and 53/26/0.667 vs 47/23/0.658 (declaration-line).
-  `tauri-apps/tauri` at `9c94eef` (300 judgments, 90% Rust): 273/171/247/0.743
-  vs Semble's 240/114/211/0.640. Private TypeScript monorepos agree in
-  direction.
-- Warm in-process query: ~18 ms median, ~19 ms p95 (`batch`).
+- Baseline (`docs/baseline.md`): symbols 55/55 at 1, every judged answer
+  retrievable in the top 5 (73/73 code, 8/8 sessions). Per-case ranks are gated
+  against `tests/baseline-golden-*.json`.
+- Natural language is the weakest axis: 18 cases, 5 primary at 1.
+- Warm in-process query on this checkout (1086 chunks, release): ~0.8 ms median,
+  ~3 ms p95 (`tests/perf.rs`). Larger checkouts cost more; `batch --timing`
+  reports per query.
 
 ## Next
 
-1. ~~Measure on a public, multi-language repository.~~ Done on tauri — see the
-   README table. Next: a repository whose TypeScript share is larger (tauri is
-   90% Rust), since the TS numbers there were the weakest and might indicate the
-   tuning favours Rust naming. Also worth adding: a Go codebase, which needs a
-   Go declaration pattern in the judgment builder.
-2. **Firm up the paraphrase axis**: author ~40 questions that are *not* derived
-   from doc comments, on an untuned repository. This is the axis with the least
-   evidence and the one closest to how a person or agent actually asks.
-3. **Phase 4 (open decision): OneLoop tool integration** — a `SearchTool`
+1. **Firm up the paraphrase axis**: author ~40 questions that are *not* derived
+   from doc comments, on a repository the tuning was not fitted to. This is the
+   axis with the least evidence and the one closest to how a person or agent
+   actually asks.
+2. **Phase 4 (open decision): OneLoop tool integration** — a `SearchTool`
    implementing OneLoop's `Tool` trait, holding one index for the session. The
-   `batch` command already proves the in-process shape (~18 ms/query vs ~790 ms
-   per process), so the work is the trait, config plumbing, and deciding how
-   index refresh interacts with the agent loop. File watching would follow.
-4. Language coverage: the chunker supports Rust, Python, TypeScript/JavaScript
-   and Go, but only TypeScript has been measured. Swift is not supported, which
-   is why the `swift-js` suite is limited to its JavaScript and shell scripts.
+   `batch` command already proves the in-process shape, so the work is the
+   trait, config plumbing, and deciding how index refresh interacts with the
+   agent loop. File watching would follow.
+3. Language coverage: the chunker and answer-span resolver support Rust, Python,
+   TypeScript/JavaScript, Go and Swift, but only TypeScript/JavaScript, Rust and
+   Swift have judgments. Python and Go are chunked but unjudged.
