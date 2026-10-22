@@ -89,9 +89,8 @@ It embeds the seed chunk's own text and compares it by cosine similarity against
 the other chunks, restricted to the seed's language; it deliberately skips the
 BM25 half, the fusion and the reranking that `search` uses. The default
 `--filter` is `code` (Semble's default content type). `--json` and `--timing`
-behave as for `search`. The behaviour is compared against Semble on a checked-in
-fixture by `scripts/compare_find_related.py`; see the evidence in
-[`docs/measurement-log.md`](docs/measurement-log.md).
+behave as for `search`. The behaviour is covered by `tests/find_related.rs` on
+the checked-in fixture.
 
 ### Clearing the cache
 
@@ -152,57 +151,22 @@ rather than kept behind switches; the numbers are in the log.
 
 ## Quality, and how to check it
 
-Two kinds of judgment are used, and both are needed:
-
-- **Hand-built suites** (`tests/baseline-*.json` + `tests/fixtures/`) — a few
-  dozen queries per corpus, including natural-language questions with explicitly
-  reviewed *alternative* answer locations. Every corpus is checked in, so the
-  numbers cannot drift with someone else's checkout. They are the evidence on
-  paraphrase-style questions, and the axis I trust least.
-- **A mechanically derived comparison** — one script selects up to 75
-  documented declarations from a checkout and runs the same queries through
-  OneSearch and Semble. It is a quick development signal, not a replacement for
-  the hand-built suites or a universal parity claim.
+The judgments are hand-built suites (`tests/baseline-*.json` + `tests/fixtures/`):
+a few dozen queries per corpus, including natural-language questions with
+explicitly reviewed *alternative* answer locations. Every corpus is checked in,
+so the numbers cannot drift with someone else's checkout. They are the evidence
+on paraphrase-style questions, and the axis I trust least.
 
 ```sh
 # the suites: `code`, `sessions`, `all` — the module name is the test filter
 cargo test --test baseline -- --nocapture          # all three, with per-case metrics
 cargo test --test baseline code                    # the four code corpora
 cargo test --test baseline sessions                # the session logs
-
-# mechanically sampled same-repository comparison (default <=75 judgments)
-cargo build --release --example enclosing
-cargo build --release
-ONELOOP_SEARCH_CACHE_DIR=/tmp/onesearch-eval-cache python3 scripts/eval_parity.py \
-  ~/repos/vscode --binary target/release/onesearch --limit 75 \
-  --semble-cache /tmp/onesearch-vscode-semble.json --report /tmp/onesearch-vscode-report.json
-# add --ours-only for a fast OneSearch-only development check
-# add --strict to require the judged declaration line, not span overlap
 ```
-
-The sample is selected deterministically across tracked source paths. Semble is
-run on the exact same queries; its optional cache is keyed by judgment identity
-(path, span and query), not query text alone. This comparison is a development
-signal for that repository/revision, not a broad quality claim.
-
-Three separate diagnostic tools remain available:
-
-```sh
-# Rust/Python Model2Vec compatibility check
-python3 scripts/compare_embeddings.py
-
-# warm in-process latency on a disposable cache
-python3 scripts/benchmark_batch.py ~/repos/vscode --repeats 25
-```
-
-`eval_parity.py --strict` counts a hit only when the result contains the judged
-declaration line. Default span-overlap scoring credits results that return the
-documented declaration together with its comment.
 
 ### Where it stands
 
-The current routine head-to-head uses the bounded 75-query sample described
-above. On a fresh shallow VS Code clone, it measured:
+Historical measurement on a fresh shallow VS Code clone:
 
 | system | retrieved@10 | top-1 | top-5 | MRR |
 |---|---:|---:|---:|---:|

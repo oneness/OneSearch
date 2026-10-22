@@ -119,7 +119,7 @@ re-litigate it.
 | **D1** | **Start with an explicit command, not an automatic trigger.** Memory is written by hand — a `memory` CLI subcommand first, a `/memory` command if OneLoop integration lands. Automatic / asynchronous writing (task completion, context overflow, idle) is **deferred and uncommitted**. | The fastest way to learn whether memory helps is to write a few by hand and watch. An automatic trigger needs a definition of "task" that does not exist yet, and automating an unmeasured workflow automates an unknown. |
 | **D2** | **A memory is always a hint, never authoritative.** Every memory carries citations and must be re-checked against source. | Makes every hard sub-problem — staleness, contradiction, subtle wrongness — degrade into "go re-check", for which the machinery already exists. Never let a memory be cited *as* proof. |
 | **D3** | **Memory is a separate pool, never ranked alongside code.** | A memory competing with the code it summarises is exactly the failure we are trying to avoid. A memory must be able to *cite* code, not displace it. |
-| **D4** | **Evaluation reuses the existing culture**: the `tests/baseline*.json` judgment format, the builders in `scripts/`, and `docs/measurement-log.md` as the evidence trail. | Otherwise the harness is a second measurement system with its own blind spots. |
+| **D4** | **Evaluation reuses the existing culture**: the `tests/baseline*.json` judgment format and `docs/measurement-log.md` as the evidence trail. | Otherwise the harness is a second measurement system with its own blind spots. |
 | **D5** | **One index.** No second store, no second query path, no graph database. | The value of OneSearch *is* one process and a warm index. A memory system that adds a second store throws that away and buys nothing. |
 
 ---
@@ -305,8 +305,7 @@ and it does not prove the memory entails it. Say so in the output.
 ## 7. Evaluation — the falsifiability clause
 
 Today the plan is unfalsifiable, which is the objection to answer. Reuse
-`tests/baseline*.json` + the `scripts/` judgment builders + the measurement-log
-convention.
+`tests/baseline*.json` and the measurement-log convention.
 
 **Cross-session recall.** Tasks whose correct answer requires a fact introduced
 in an *earlier* session, planted in checked-in fixtures (no private text, as the

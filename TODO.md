@@ -46,16 +46,14 @@ history of how each number was reached is in the log below.
 - [x] Unified index: `code/` and `session/` path prefixes, one search call,
   filter by source type.
 
-### related (Semble parity) — implemented
+### related — implemented
 - [x] `SearchIndex::find_related` + `resolve_chunk`: embed the seed chunk,
   rank the other chunks by cosine, drop the seed, restrict to its language.
-  Mirrors Semble 0.6.1's `find_related`; no BM25, fusion or reranking.
+  No BM25, fusion or reranking.
 - [x] CLI `related <FILE:LINE>` (`--top-k`, `--filter`, `--json`, `rel` alias;
   `--timing`).
 - [x] Hermetic fixture and judgments (`tests/fixtures/find-related`,
-  `tests/find-related-fixtures.json`) plus `scripts/compare_find_related.py`.
-  Coverage parity with Semble on the fixture (5/5 expectations met by both);
-  numbers and the one chunk-granularity difference are in the log.
+  `tests/find-related-fixtures.json`) exercised by `tests/find_related.rs`.
 
 ### Phase 4: OneLoop tool integration — not started
 - [ ] `SearchTool` implementing OneLoop's `Tool` trait, registered in
@@ -91,12 +89,11 @@ proves semantic entailment.
 ## Current state
 
 - Suites: three modules (`code`, `sessions`, `all`) over five checked-in
-  corpora (`hermetic`, `rust`, `swift-js`, `cross-platform`, `sessions`), plus a
-  mechanically derived benchmark buildable for any checkout. The module name is
-  the `cargo test` filter; no suite is measured against a live checkout and no
-  environment variable selects one. Suites are named after the corpus they
-  judge, not the checkout they were authored on, and the corpora are committed
-  copies, so the suites need nothing outside this repository.
+  corpora (`hermetic`, `rust`, `swift-js`, `cross-platform`, `sessions`). The
+  module name is the `cargo test` filter; no suite is measured against a live
+  checkout and no environment variable selects one. Suites are named after the
+  corpus they judge, not the checkout they were authored on, and the corpora are
+  committed copies, so the suites need nothing outside this repository.
 - Symbol declarations rank first across all suites (55/55).
 - Public head-to-heads: `microsoft/vscode` at `18ab3d9c` (300 judgments, 288
   TypeScript): lenient 289 retrieved / 179 top-1 / MRR 0.747, strict 235 / 125 /

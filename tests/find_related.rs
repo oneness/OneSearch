@@ -2,12 +2,10 @@
 //!
 //! Each judgment is a seed (`file_path` + `line`) plus the files a reader would
 //! call "related". The corpus is checked in under `tests/fixtures/find-related`,
-//! so the judgments cannot drift with someone else's checkout.
-//!
-//! `scripts/compare_find_related.py` runs the same seeds through both OneSearch
-//! and Semble; every expectation here is met by both engines on this corpus, so
-//! the test asserts the property they agree on rather than one engine's exact
-//! ordering (the two use different chunkers, so the chunk ids differ).
+//! so the judgments cannot drift with someone else's checkout. The expectations
+//! are properties — the expected neighbours appear within `top_k`, scores
+//! descend, the seed is excluded — rather than an exact ordering, so they do not
+//! depend on chunk ids.
 use onesearch::search::{
     index::persist,
     types::{Chunk, SourceType},
