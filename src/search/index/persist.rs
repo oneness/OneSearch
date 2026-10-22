@@ -15,15 +15,14 @@
 //! is part of the cache key, so the same checkout measured with different
 //! session logs never shares a snapshot.
 
-use super::{code, codec, session, SearchIndex};
+use super::bm25::Bm25Index;
+use super::{code, codec, session, worker_count, SearchIndex};
 use crate::progress::Progress;
 use crate::search::config::Config;
-use crate::search::{
-    chunking, embed,
-    types::{Chunk, SourceType},
-};
-use anyhow::{Context, Result};
-use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, time::UNIX_EPOCH};
+use crate::search::{chunking, embed, types::Chunk};
+use crate::timing::{Accrue, Timer};
+use anyhow::{anyhow, Context, Result};
+use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, sync::Mutex, time::UNIX_EPOCH};
 
 /// Digest of the chunker, session chunker, and embedder source, computed by
 /// `build.rs`. This replaces a hand-maintained version constant: editing any of
@@ -43,31 +42,93 @@ pub struct Stats {
     pub reused: usize,
     pub rebuilt: usize,
     pub deleted: usize,
+    /// Files that are tracked but cannot be read as text, so they store an
+    /// empty entry: recording the version is what stops every later run from
+    /// re-reading them.
+    pub unreadable: usize,
 }
 
-/// Phase timings for cache load/save, printed with `ONESEARCH_TIMING=1`.
-struct Timer {
-    label: &'static str,
-    enabled: bool,
-    started: std::time::Instant,
+/// Files larger than this are skipped rather than chunked: a generated file of
+/// this size would dominate the index for no retrieval benefit.
+const MAX_FILE_BYTES: u64 = 1024 * 1024;
+
+/// How many threads drive the encoder. Past eight the wall clock stops
+/// improving and starts worse on a 24-core machine (628 ms at 8 against 733 ms
+/// at 24 on pydantic), because the encoder is already parallel inside each call
+/// and the two pools contend. Chunking, which has no inner pool, uses them all.
+const EMBED_WORKERS: usize = 8;
+
+/// A file that needs re-chunking, held between classification and the workers.
+struct Pending {
+    key: String,
+    path: PathBuf,
+    size: u64,
+    mtime_ns: u128,
 }
 
-impl Timer {
-    fn new(label: &'static str, enabled: bool) -> Self {
-        Self {
-            label,
-            enabled,
-            started: std::time::Instant::now(),
-        }
+/// Move the bar on from whichever thread finished a file. A poisoned lock means
+/// a worker died; the join reports that, so this stays silent.
+fn advance(progress: &Mutex<Progress>) {
+    if let Ok(mut progress) = progress.lock() {
+        progress.inc(1);
     }
 }
 
-impl Drop for Timer {
-    fn drop(&mut self) {
-        if self.enabled {
-            eprintln!("[timing] {}: {:.2?}", self.label, self.started.elapsed());
-        }
+/// Read and chunk `pending` across every core.
+///
+/// Returns one slot per file in the order given: `None` means the file could not
+/// be read, which the caller accounts for as a deletion. Results come back by
+/// index rather than by path so a worker owns nothing the caller needs to clone,
+/// and the progress bar is advanced by the caller once embedding is under way —
+/// chunking finishes far too quickly to drive a bar on its own.
+fn chunk_together(pending: &[Pending]) -> Result<Vec<Option<Vec<Chunk>>>> {
+    let mut out: Vec<Option<Vec<Chunk>>> = pending.iter().map(|_| None).collect();
+    if pending.is_empty() {
+        return Ok(out);
     }
+    let workers = worker_count(pending.len());
+    let per = pending.len().div_ceil(workers);
+    std::thread::scope(|scope| -> Result<()> {
+        let mut handles = Vec::with_capacity(workers);
+        for (index, slice) in pending.chunks(per).enumerate() {
+            let base = index * per;
+            handles.push(
+                scope.spawn(move || -> Result<Vec<(usize, Option<Vec<Chunk>>)>> {
+                    let mut chunker = chunking::Chunker::new(chunking::max_chars());
+                    let mut produced = Vec::with_capacity(slice.len());
+                    for (offset, item) in slice.iter().enumerate() {
+                        let chunks = match fs::read_to_string(&item.path) {
+                            Ok(content) => Some(chunker.chunk(&content, &item.key)?),
+                            Err(_) => None,
+                        };
+                        produced.push((base + offset, chunks));
+                    }
+                    Ok(produced)
+                }),
+            );
+        }
+        for handle in handles {
+            let produced = handle
+                .join()
+                .map_err(|_| anyhow!("a chunking worker panicked"))??;
+            for (index, chunks) in produced {
+                out[index] = chunks;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
+/// What the lexical index was built from that the chunks alone do not record.
+/// Path terms and emphasis both change which terms exist, so a stored index is
+/// only reusable when these match; the rest of the BM25 parameters affect
+/// scoring at query time and can change freely.
+fn lexical_policy(config: &Config) -> String {
+    format!(
+        "path_terms={}|emphasis={}",
+        config.path_terms, config.bm25.plain_emphasis
+    )
 }
 
 fn config_hash() -> u64 {
@@ -94,7 +155,7 @@ fn cache_dir() -> PathBuf {
 }
 
 /// Key prefix for session chunks; everything else is a code path.
-const SESSION_PREFIX: &str = "session/";
+pub(crate) const SESSION_PREFIX: &str = "session/";
 
 /// What an index is built from.
 ///
@@ -193,10 +254,63 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 pub fn cache_path(corpus: &Corpus) -> PathBuf {
+    cache_path_in(&cache_dir(), corpus)
+}
+
+/// The snapshot path for `corpus` inside `dir`. Split from [`cache_path`] so a
+/// test can point at its own directory instead of the user's cache.
+fn cache_path_in(dir: &Path, corpus: &Corpus) -> PathBuf {
     let hash = blake3::hash(corpus.identity().as_bytes())
         .to_hex()
         .to_string();
-    cache_dir().join(format!("{hash}.osb"))
+    dir.join(format!("{hash}.osb"))
+}
+
+/// Delete cached snapshots and report what went: this corpus's snapshot alone,
+/// or — with `all` — every snapshot in the cache directory. `dry_run` reports
+/// the same list without removing anything.
+///
+/// Returns `(path, bytes)` pairs. The bytes are what the snapshot occupies on
+/// disk, so a caller can say how much was freed rather than only how many files
+/// disappeared.
+pub fn clear(corpus: &Corpus, all: bool, dry_run: bool) -> Result<Vec<(PathBuf, u64)>> {
+    clear_in(&cache_dir(), corpus, all, dry_run)
+}
+
+fn clear_in(dir: &Path, corpus: &Corpus, all: bool, dry_run: bool) -> Result<Vec<(PathBuf, u64)>> {
+    let targets = if all {
+        snapshots_in(dir)?
+    } else {
+        vec![cache_path_in(dir, &corpus.absolute())]
+    };
+    let mut cleared = Vec::with_capacity(targets.len());
+    for path in targets {
+        // A missing snapshot is not an error: clearing an index that was never
+        // built is a no-op, not a failure.
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if !dry_run {
+            fs::remove_file(&path).with_context(|| format!("removing {}", path.display()))?;
+        }
+        cleared.push((path, metadata.len()));
+    }
+    Ok(cleared)
+}
+
+/// Every snapshot in `dir`, sorted so a listing is stable between runs.
+fn snapshots_in(dir: &Path) -> Result<Vec<PathBuf>> {
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)?
+        .collect::<std::io::Result<Vec<_>>>()?
+        .into_iter()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "osb"))
+        .collect();
+    paths.sort();
+    Ok(paths)
 }
 
 fn fingerprint(path: &Path) -> Result<(u64, u128)> {
@@ -211,10 +325,7 @@ fn stamp(metadata: &fs::Metadata) -> Result<(u64, u128)> {
 }
 
 fn to_chunk(key: &str, stored: codec::StoredChunk) -> Chunk {
-    let (source_type, file_path) = match key.strip_prefix(SESSION_PREFIX) {
-        Some(name) => (SourceType::Session, name),
-        None => (SourceType::Code, key),
-    };
+    let (source_type, file_path) = super::split_key(key);
     Chunk {
         file_path: file_path.to_owned(),
         source_type,
@@ -237,6 +348,65 @@ fn embed_chunks(chunks: &[Chunk]) -> Result<Vec<f32>> {
     )
 }
 
+/// A file's entry from vectors that were computed elsewhere, so the embedding
+/// phase can be batched and parallelized without changing the stored shape.
+fn entry_with(
+    size: u64,
+    mtime_ns: u128,
+    chunks: Vec<Chunk>,
+    vectors: Vec<f32>,
+) -> codec::FileEntry {
+    codec::FileEntry {
+        size,
+        mtime_ns,
+        vectors,
+        chunks: chunks.into_iter().map(stored).collect(),
+    }
+}
+
+/// Embed every file's chunks, across goroutine-free worker threads.
+///
+/// The encoder parallelizes internally, but only to about 6x on a 24-core
+/// machine: each call's work items are small, so the pool is under-filled. Two
+/// to sixteen threads calling it concurrently reach 20x on the same corpus, and
+/// the vectors are identical because the model does not depend on batching.
+fn embed_together(
+    files: &[(Pending, Vec<Chunk>)],
+    progress: &Mutex<Progress>,
+) -> Result<Vec<Vec<f32>>> {
+    let mut out: Vec<Vec<f32>> = vec![Vec::new(); files.len()];
+    if files.is_empty() {
+        return Ok(out);
+    }
+    let workers = worker_count(files.len()).min(EMBED_WORKERS);
+    let per = files.len().div_ceil(workers);
+    std::thread::scope(|scope| -> Result<()> {
+        let mut handles = Vec::with_capacity(workers);
+        for (slice_index, slice) in files.chunks(per).enumerate() {
+            let base = slice_index * per;
+            handles.push(scope.spawn(move || -> Result<Vec<(usize, Vec<f32>)>> {
+                let mut produced = Vec::with_capacity(slice.len());
+                for (offset, (_, chunks)) in slice.iter().enumerate() {
+                    let vectors = embed_chunks(chunks)?;
+                    advance(progress);
+                    produced.push((base + offset, vectors));
+                }
+                Ok(produced)
+            }));
+        }
+        for handle in handles {
+            let produced = handle
+                .join()
+                .map_err(|_| anyhow!("an embed worker panicked"))??;
+            for (index, vectors) in produced {
+                out[index] = vectors;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
 fn stored(chunk: Chunk) -> codec::StoredChunk {
     codec::StoredChunk {
         content: chunk.content,
@@ -247,11 +417,16 @@ fn stored(chunk: Chunk) -> codec::StoredChunk {
 }
 
 /// Snapshot entry for a file that has just been read.
-fn fresh_entry(size: u64, mtime_ns: u128, chunks: Vec<Chunk>) -> Result<codec::FileEntry> {
+fn fresh_entry(
+    size: u64,
+    mtime_ns: u128,
+    chunks: Vec<Chunk>,
+    embed_phase: &mut Accrue,
+) -> Result<codec::FileEntry> {
     Ok(codec::FileEntry {
         size,
         mtime_ns,
-        vectors: embed_chunks(&chunks)?,
+        vectors: embed_phase.time(|| embed_chunks(&chunks))?,
         chunks: chunks.into_iter().map(stored).collect(),
     })
 }
@@ -285,25 +460,37 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
             .ok()
             .filter(|snapshot| snapshot.config_hash == fingerprint_hash && snapshot.root == root)
     };
+    let stored_lexical = previous
+        .as_ref()
+        .and_then(|snapshot| snapshot.lexical.clone());
     let mut old = previous.map(|snapshot| snapshot.files).unwrap_or_default();
+    let mut walk_phase = Accrue::new("walk", config.timing);
+    let mut read_phase = Accrue::new("read file", config.timing);
+    let mut embed_phase = Accrue::new("embed", config.timing);
     let mut files = BTreeMap::new();
     let mut stats = Stats {
         reused: 0,
         rebuilt: 0,
         deleted: 0,
+        unreadable: 0,
     };
 
+    // Held past the file loops so the bar can report the whole refresh: the
+    // lexical build and the cache write are indexing too, and a bar that stopped
+    // before them would understate what the run cost.
+    let mut overall: Option<Mutex<Progress>> = None;
     if let Some(code_root) = &corpus.code {
-        let tracked = code::tracked_paths(code_root)?;
-        let mut progress = Progress::new("Indexing", tracked.len(), config.progress);
+        let tracked = walk_phase.time(|| code::tracked_paths(code_root))?;
+
+        // Classification is serial because it is cheap: one `stat` per tracked
+        // path decides reuse, and only the files that must be re-chunked are
+        // handed to the workers below.
+        let mut pending: Vec<Pending> = Vec::new();
         for file in tracked {
-            // Counts files visited: a reused file is one the bar advances past
-            // without re-chunking, which is what makes a warm run visibly short.
-            progress.inc(1);
             let Ok(metadata) = fs::metadata(&file) else {
                 continue;
             };
-            if !metadata.is_file() || metadata.len() > 1024 * 1024 {
+            if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
                 continue;
             }
             let key = file.strip_prefix(code_root)?.to_string_lossy().into_owned();
@@ -313,19 +500,67 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
                 stats.reused += 1;
                 continue;
             }
-            let Ok(content) = fs::read_to_string(&file) else {
-                stats.deleted += usize::from(old.remove(&key).is_some());
-                continue;
-            };
-            let chunks = chunking::chunk(&content, &key)?;
-            files.insert(key, fresh_entry(stamp.0, stamp.1, chunks)?);
+            pending.push(Pending {
+                key,
+                path: file,
+                size: stamp.0,
+                mtime_ns: stamp.1,
+            });
+        }
+
+        // Created after classification, and counted in files that need work:
+        // a run with nothing to rebuild has no progress to report, and a bar
+        // that filled on reused files would announce a job it never did. A zero
+        // total leaves `Progress` disabled, so a warm start prints no bar at all.
+        let progress = Mutex::new(Progress::new("Indexing", pending.len(), config.progress));
+
+        // Reading and chunking are independent per file, so they run on every
+        // core; chunking was the single largest serial cost of a cold index.
+        // Embedding stays serial afterwards because the encoder parallelizes
+        // internally and nesting the two pools buys nothing.
+        let outcome_phase = Timer::new("read+chunk (parallel)", config.timing);
+        let chunked = chunk_together(&pending)?;
+        drop(outcome_phase);
+
+        let mut ready: Vec<(Pending, Vec<Chunk>)> = Vec::with_capacity(pending.len());
+        for (item, chunks) in pending.into_iter().zip(chunked) {
+            match chunks {
+                Some(chunks) => ready.push((item, chunks)),
+                None => {
+                    // Binary or otherwise non-UTF-8: store the version with no
+                    // chunks so the next run reuses it instead of reading it
+                    // again. Without this, such files are retried forever and
+                    // keep a warm run's progress bar alive.
+                    old.remove(&item.key);
+                    files.insert(
+                        item.key,
+                        entry_with(item.size, item.mtime_ns, Vec::new(), Vec::new()),
+                    );
+                    stats.unreadable += 1;
+                    advance(&progress);
+                }
+            }
+        }
+
+        // Embedding is the long phase, so the bar advances here — a bar over
+        // chunking alone would finish in 130 ms and then lie for a second.
+        let embed_phase = Timer::new("embed (parallel)", config.timing);
+        let vectors = embed_together(&ready, &progress)?;
+        drop(embed_phase);
+
+        for ((item, chunks), vectors) in ready.into_iter().zip(vectors) {
+            files.insert(
+                item.key,
+                entry_with(item.size, item.mtime_ns, chunks, vectors),
+            );
             stats.rebuilt += 1;
         }
-        progress.finish();
+
+        overall = Some(progress);
     }
 
     for dir in &corpus.sessions {
-        let paths = session::paths(dir)?;
+        let paths = walk_phase.time(|| session::paths(dir))?;
         let mut progress = Progress::new("Sessions", paths.len(), config.progress);
         for file in paths {
             progress.inc(1);
@@ -340,24 +575,56 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
                 stats.reused += 1;
                 continue;
             }
-            let chunks = session::read_chunks(&file, &display)?;
-            files.insert(key, fresh_entry(stamp.0, stamp.1, chunks)?);
+            let chunks = read_phase.time(|| session::read_chunks(&file, &display))?;
+            files.insert(
+                key,
+                fresh_entry(stamp.0, stamp.1, chunks, &mut embed_phase)?,
+            );
             stats.rebuilt += 1;
         }
         progress.finish();
     }
     stats.deleted = old.len();
 
+    // The lexical index describes every chunk, so it can only be reused when no
+    // file changed — otherwise the stored document ids no longer line up with
+    // the chunks. It is restored rather than rebuilt because re-tokenizing the
+    // corpus was the single largest cost of a warm start.
+    let policy = lexical_policy(&config);
+    let chunk_count: usize = files.values().map(|entry| entry.chunks.len()).sum();
+    let lexical = {
+        let _timer = Timer::new("lexical index", config.timing);
+        let reusable = stats.rebuilt == 0
+            && stats.deleted == 0
+            && stats.unreadable == 0
+            && chunk_count > 0
+            && stored_lexical.as_ref().is_some_and(|record| {
+                record.policy == policy && record.index.lengths.len() == chunk_count
+            });
+        match stored_lexical {
+            Some(record) if reusable => {
+                match Bm25Index::restore(record.index, config.bm25) {
+                    Ok(restored) => restored,
+                    // A snapshot that cannot be trusted is rebuilt, not fatal.
+                    Err(_) => SearchIndex::build_lexical(&files, config),
+                }
+            }
+            _ => SearchIndex::build_lexical(&files, config),
+        }
+    };
+
     // Write before building so the entries can then be moved into the index.
-    if stats.rebuilt > 0 || stats.deleted > 0 || !path.exists() {
+    if stats.rebuilt > 0 || stats.deleted > 0 || stats.unreadable > 0 || !path.exists() {
         let _timer = Timer::new("write cache", config.timing);
-        codec::write(&path, fingerprint_hash, &root, &files)
+        let record = codec::LexicalRecord {
+            policy,
+            index: lexical.snapshot(),
+        };
+        codec::write(&path, fingerprint_hash, &root, &files, Some(&record))
             .with_context(|| format!("writing {}", path.display()))?;
     }
 
-    let mut index = SearchIndex::with_config(config);
-    // Opt-out exists for ablation against the content-only lexical baseline.
-    index.set_path_terms(config.path_terms);
+    let mut index = SearchIndex::with_config_and_lexical(config, lexical);
     {
         let _timer = Timer::new("build in-memory index", config.timing);
         for (key, entry) in files {
@@ -366,16 +633,30 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
                 .into_iter()
                 .map(|stored| to_chunk(&key, stored))
                 .collect();
-            index.add_flat(chunks, entry.vectors)?;
+            index.add_flat_preserving_lexical(chunks, entry.vectors)?;
+        }
+        let split = index.build_timing();
+        if config.timing && split.calls > 0 {
+            eprintln!(
+                "[timing]   lexical add: {:.2?} over {} files ({} chunks)",
+                split.lexical, split.calls, split.chunks
+            );
+            eprintln!("[timing]   vector append: {:.2?}", split.vectors);
         }
     }
 
+    if let Some(progress) = overall {
+        if let Ok(mut progress) = progress.into_inner() {
+            progress.finish();
+        }
+    }
     Ok((index, stats))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::types::SourceType;
     use tempfile::tempdir;
 
     #[test]
@@ -467,7 +748,14 @@ mod tests {
         refresh(&Corpus::checkout(root.path())).unwrap();
         let mut written = codec::read(&path).unwrap();
         written.config_hash = config_hash().wrapping_add(1);
-        codec::write(&path, written.config_hash, &written.root, &written.files).unwrap();
+        codec::write(
+            &path,
+            written.config_hash,
+            &written.root,
+            &written.files,
+            None,
+        )
+        .unwrap();
         let (_, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
         assert_eq!((stats.reused, stats.rebuilt), (0, 1));
         let _ = fs::remove_file(path);
@@ -537,5 +825,179 @@ mod tests {
         ] {
             let _ = fs::remove_file(cache_path(corpus));
         }
+    }
+
+    /// A tracked file that cannot be read as text must be recorded, not
+    /// retried: before this, a repository with a binary asset re-read it on
+    /// every single run and kept a warm run's progress bar alive.
+    #[test]
+    fn an_unreadable_file_is_recorded_once_and_then_reused() {
+        let root = tempdir().unwrap();
+        std::fs::write(root.path().join("demo.rs"), "pub struct UniqueExample;\n").unwrap();
+        std::fs::write(root.path().join("logo.bin"), [0xffu8, 0xfe, 0x00, 0x01]).unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["add", "demo.rs", "logo.bin"])
+            .status()
+            .unwrap();
+        fs::create_dir_all(root.path().join(".oneloop/sessions")).unwrap();
+        let path = cache_path(&Corpus::checkout(root.path()));
+
+        let (_, first) = refresh(&Corpus::checkout(root.path())).unwrap();
+        assert_eq!((first.rebuilt, first.unreadable), (1, 1));
+
+        // The second run has nothing to do: no rebuild, no re-read, no write.
+        let (_, second) = refresh(&Corpus::checkout(root.path())).unwrap();
+        assert_eq!(second.reused, 2, "the binary file is reused, not retried");
+        assert_eq!((second.rebuilt, second.unreadable), (0, 0));
+        let _ = fs::remove_file(path);
+    }
+
+    /// The ordering invariant that makes a stored lexical index safe: document
+    /// `i` must be chunk `i`. If a warm start restored postings against a
+    /// different chunk order, the lexical ranks — and so the fused scores —
+    /// would move. This is the test that would catch it.
+    #[test]
+    fn a_reused_snapshot_answers_the_same_as_a_fresh_build() {
+        let root = tempdir().unwrap();
+        std::fs::write(
+            root.path().join("demo.rs"),
+            "pub struct UniqueExample;\nfn to_camel(snake: &str) -> String { snake.into() }\n",
+        )
+        .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["add", "demo.rs"])
+            .status()
+            .unwrap();
+        fs::create_dir_all(root.path().join(".oneloop/sessions")).unwrap();
+        let path = cache_path(&Corpus::checkout(root.path()));
+
+        let (fresh, first) = refresh(&Corpus::checkout(root.path())).unwrap();
+        assert_eq!((first.reused, first.rebuilt), (0, 1));
+
+        // Nothing changed, so the second start restores rather than re-tokenizes.
+        let (reused, second) = refresh(&Corpus::checkout(root.path())).unwrap();
+        assert_eq!((second.reused, second.rebuilt, second.deleted), (1, 0, 0));
+
+        for query in ["UniqueExample", "to_camel", "camel"] {
+            let before = fresh.search_explained(query, 5, None).unwrap();
+            let after = reused.search_explained(query, 5, None).unwrap();
+            assert_eq!(before.len(), after.len(), "{query}");
+            for (a, b) in before.iter().zip(&after) {
+                assert_eq!(
+                    a.result.chunk.file_path, b.result.chunk.file_path,
+                    "{query}"
+                );
+                assert_eq!(a.result.chunk.content, b.result.chunk.content, "{query}");
+                assert_eq!(a.result.score, b.result.score, "{query}");
+            }
+        }
+        let _ = fs::remove_file(path);
+    }
+
+    /// Two settings change which terms exist, so a stored index built under
+    /// other values cannot be reused. Everything else in BM25 only affects
+    /// scoring at query time and is free to change.
+    #[test]
+    fn the_lexical_policy_covers_the_settings_that_change_the_terms() {
+        let default = Config::default();
+        let no_paths = Config {
+            path_terms: false,
+            ..Config::default()
+        };
+        let mut louder = Config::default();
+        louder.bm25.plain_emphasis = 5;
+
+        assert_ne!(lexical_policy(&default), lexical_policy(&no_paths));
+        assert_ne!(lexical_policy(&default), lexical_policy(&louder));
+
+        let mut rescored = Config::default();
+        rescored.bm25.b = 0.5;
+        assert_eq!(lexical_policy(&default), lexical_policy(&rescored));
+    }
+
+    /// Clearing names one corpus, so a second checkout's snapshot survives.
+    #[test]
+    fn clear_removes_only_the_named_corpus() {
+        let cache = tempdir().unwrap();
+        let one = tempdir().unwrap();
+        let two = tempdir().unwrap();
+        let first = Corpus::checkout(one.path());
+        let second = Corpus::checkout(two.path());
+        for corpus in [&first, &second] {
+            fs::write(cache_path_in(cache.path(), &corpus.absolute()), b"snapshot").unwrap();
+        }
+        let unrelated = cache.path().join("semble-notes.txt");
+        fs::write(&unrelated, b"keep me").unwrap();
+
+        let cleared = clear_in(cache.path(), &first, false, false).unwrap();
+
+        assert_eq!(cleared.len(), 1);
+        assert!(!cache_path_in(cache.path(), &first.absolute()).exists());
+        assert!(cache_path_in(cache.path(), &second.absolute()).is_file());
+        assert!(unrelated.is_file(), "clear must not touch non-snapshots");
+    }
+
+    #[test]
+    fn clear_dry_run_reports_without_removing() {
+        let cache = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let corpus = Corpus::checkout(root.path());
+        let path = cache_path_in(cache.path(), &corpus.absolute());
+        fs::write(&path, b"0123456789").unwrap();
+
+        let cleared = clear_in(cache.path(), &corpus, false, true).unwrap();
+
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(cleared[0].1, 10, "reports the bytes that would be freed");
+        assert!(path.is_file(), "a dry run removes nothing");
+    }
+
+    #[test]
+    fn clear_all_removes_every_snapshot() {
+        let cache = tempdir().unwrap();
+        let one = tempdir().unwrap();
+        let two = tempdir().unwrap();
+        for root in [one.path(), two.path()] {
+            fs::write(
+                cache_path_in(cache.path(), &Corpus::checkout(root).absolute()),
+                b"x",
+            )
+            .unwrap();
+        }
+        let cleared = clear_in(cache.path(), &Corpus::checkout(one.path()), true, false).unwrap();
+        assert_eq!(cleared.len(), 2);
+        assert!(snapshots_in(cache.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clearing_an_absent_snapshot_is_a_no_op() {
+        let cache = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let cleared = clear_in(cache.path(), &Corpus::checkout(root.path()), false, false).unwrap();
+        assert!(cleared.is_empty());
+    }
+
+    #[test]
+    fn a_missing_cache_directory_clears_nothing() {
+        let root = tempdir().unwrap();
+        let absent = root.path().join("never-created");
+        let cleared = clear_in(&absent, &Corpus::checkout(root.path()), true, false).unwrap();
+        assert!(cleared.is_empty());
     }
 }

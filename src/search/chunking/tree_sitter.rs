@@ -50,6 +50,18 @@ pub fn chunk(
 ) -> Result<Vec<Chunk>> {
     let mut parser = Parser::new();
     parser.set_language(&language)?;
+    chunk_with(&mut parser, content, path, ext, limit)
+}
+
+/// As [`chunk`], but with a parser the caller already configured. A bulk index
+/// reuses one parser per thread instead of constructing one per file.
+pub fn chunk_with(
+    parser: &mut Parser,
+    content: &str,
+    path: &str,
+    ext: &str,
+    limit: usize,
+) -> Result<Vec<Chunk>> {
     let Some(tree) = parser.parse(content, None) else {
         return Ok(line_fallback::chunk(content, path, Some(ext), limit));
     };

@@ -725,3 +725,306 @@ Two things to keep attached to these numbers. The installed Semble is 0.6.1
 while 0.7.0 is published, so pin the version with any figure quoted from here.
 And OneSearch's in-process identifier cost (27.1 ms) is the slowest number in
 this document that is not an index build — see the query-class table above.
+
+## Where the time goes: phase instrumentation (P0)
+
+`ONESEARCH_TIMING=1` now prints a phase line per phase, with call counts and an
+average for the ones that run per file. Measured on pydantic @ `e3b6f55`
+(793 files, 16,571 chunks, 26 MB snapshot), release build, load average <1,
+one process per measurement.
+
+**Cold index — wall 2.213 s, CPU 8.236 s** (the phase lines sum to the wall):
+
+| phase | time | share | calls |
+|---|---:|---:|---:|
+| embed | 1.23 s | 56% | 793 (1.55 ms each) |
+| chunk (tree-sitter) | 765 ms | 35% | 793 (0.96 ms each) |
+| build in-memory index | 155 ms | 7% | lexical 151 ms + vector append 3 ms |
+| write cache | 34 ms | 1.5% | 1 |
+| read file | 5 ms | — | 850 |
+| walk (`git ls-files`) | 2 ms | — | 2 |
+
+**Warm one-shot `search` — 269 ms** (natural language; an identifier query
+totals the same, with the declaration scan replacing nothing):
+
+| phase | time | share |
+|---|---:|---:|
+| build in-memory index | 154 ms | 57% |
+| — of which lexical add (re-tokenizing every chunk) | 146 ms | 54% |
+| encode query (includes the one-time model load) | 65 ms | 24% |
+| read cache | 20 ms | 7.5% |
+| declaration scan (identifier queries only) | 22.6 ms | 8% |
+| semantic scan | 4.3 ms | 1.6% |
+| walk | 2.4 ms | — |
+| lexical search | 0.2–0.5 ms | — |
+
+**In-process, warm (the `batch` shape), per query:**
+
+| phase | identifier | natural language |
+|---|---:|---:|
+| declaration scan | **22.5 ms** | not run |
+| semantic scan | 4.4 ms | 4.2 ms |
+| lexical search | 0.3 ms | 0.3 ms |
+| encode query | 20–46 µs | 20–46 µs |
+
+Three conclusions, in order of recoverable milliseconds:
+
+1. **The lexical index is rebuilt on every process start** — 146 ms of a 269 ms
+   one-shot, 54%. It is the same data every time. This is the largest single win
+   on the interactive path.
+2. **Cold indexing is 91% chunk-and-embed**, and both are per-file: 793 separate
+   `encode` calls, and `chunk` constructs a `Parser` per file
+   (`chunking/tree_sitter.rs:51`) and runs serially while the encoder is already
+   parallel internally (8.2 s CPU against 2.2 s wall overall).
+3. **The declaration scan is 83% of an in-process identifier query.** It walks
+   every chunk and allocates a `Vec<&str>` per source line
+   (`ranking/boosting.rs:45`), which is why the identifier class costs 4.5x more
+   on pydantic than on OneLoop.
+
+Nothing here is a ranking change: every phase above sits outside the score.
+
+## Cold-index parallelism (P5)
+
+Chunking was 35% of a cold index and entirely serial, while the encoder already
+parallelizes internally (8.2 s CPU against 2.2 s wall). Two changes:
+`chunking::Chunker` keeps one `tree_sitter::Parser` per worker instead of
+constructing one per file, and reading plus chunking now run across every core
+with `std::thread::scope`. Results are keyed by path and joined by index, so the
+output cannot depend on which worker finished first. Embedding stays serial
+afterwards: nesting a second thread pool inside a rayon-parallel encoder buys
+nothing.
+
+pydantic @ `e3b6f55`, release, cold cache each run:
+
+| phase | before | after |
+|---|---:|---:|
+| read + chunk | 765 ms (serial) | **131 ms** (24 workers) |
+| embed | 1.23 s | 1.25 s |
+| build in-memory index | 155 ms | 154 ms |
+| write cache | 34 ms | 34 ms |
+| walk + read | 7 ms | 2 ms |
+| **cold index wall** | **2.213 s** | **1.583 s** |
+
+Three runs after: 1.591 / 1.582 / 1.583 s — **28% faster and stable**.
+
+Identical results, checked rather than assumed: the eight-query `--json` output
+hashes the same before and after (`76063a6bd…`), and the chunk count with its
+reused/rebuilt/deleted summary is unchanged. Chunking one file is a pure function
+of (content, path), so the only way this change could alter output is by joining
+a result to the wrong file — which the hash covers.
+
+OneLoop, the small-repo shape: 0.69–0.73 s cold, unchanged within noise, so
+spawning workers costs nothing measurable at 200 files.
+
+Two consequences. **Embedding is now 79% of a cold index** (1.25 s of 1.58 s), so
+batching its 793 per-file `encode` calls is what is left of P5. And the progress
+bar had to change with the speed: a bar counting files *read* would reach 100% in
+130 ms and sit there for a second, so it is advanced across the embedding phase
+instead, which is where the time now is.
+
+## Persisting the lexical index (P1)
+
+A warm start rebuilt BM25 by re-tokenizing all 16,571 chunks: 146 ms, 54% of a
+one-shot query, producing the same index every time. The snapshot now carries it
+as a flat section and the next start restores it.
+
+Design points that are load-bearing:
+
+- **The stored form is flat** (`bm25::Bm25Snapshot`): term text by id, one
+  posting range per term, and the per-document lengths. Nesting the in-memory
+  shape (`Vec<Vec<(u32, u32)>>` plus a `HashMap<String, u32>`) would have
+  re-created the cost in allocations on the way back.
+- **The ordering invariant is explicit.** Document `i` must be chunk `i`, so
+  `SearchIndex::build_lexical` walks the same `BTreeMap` in the same order that
+  the in-memory index will, and `add_flat_preserving_lexical` appends chunks
+  without touching postings. `a_reused_snapshot_answers_the_same_as_a_fresh_build`
+  is the test that would catch a misalignment.
+- **A policy string, not the config hash.** `path_terms` and `plain_emphasis`
+  change *which terms exist*, so a stored index built under other values cannot
+  be reused; `k1` and `b` only affect scoring at query time and stay free to
+  change. Folding the policy into the config hash instead would have thrown away
+  every stored embedding for a tokenization toggle.
+- **`FORMAT_VERSION` 1 → 2.** Old snapshots are rejected by the version check
+  rather than misread.
+- **Failure is rebuild, never error.** A snapshot that fails `restore`'s checks
+  is re-tokenized from the chunks.
+
+pydantic @ `e3b6f55`, release, `scripts/benchmark.py --runs 10`:
+
+| metric | before P1 | after P1 |
+|---|---:|---:|
+| cold index | 1589 ms | 1589 ms |
+| warm index floor (walk + snapshot + build) | 203.3 ms | **57.7 ms** |
+| warm one-shot `search` | 295.3 ms | **158.8 ms** |
+| in-process median (200 queries) | ~26 ms | 25.6 ms |
+| snapshot on disk | 26.1 MB | 34 MB |
+
+OneLoop, the small-repo shape: warm index floor 94.5 → **37.0 ms**, warm
+one-shot 167.1 → **103.5 ms**, cold index 706 ms, in-process 5.87 ms unchanged.
+
+So the lexical phase went from 146 ms to **7.1 ms** to restore, and the in-memory
+build from 154 ms to 6.8 ms (it no longer tokenizes — the same work, now counted
+once). The snapshot grew 8 MB and `read cache` went 20 → 34 ms, which the 140 ms
+of removed tokenization pays for many times over. In-process latency is
+untouched, as expected: it never paid the startup cost.
+
+Result identity was checked, not assumed: the same eight queries hash to
+`76063a6bd…` before P1, after P1, and on both the rebuild and restore paths.
+
+## Driving the encoder from our own threads (P5.3)
+
+Batching alone was not the answer, and measuring said so before any code
+changed. `examples/embed_batch` embeds the pydantic corpus every way it can and
+reports wall time plus the process CPU tick delta, so parallelism is visible:
+
+| shape | wall | parallel |
+|---|---:|---:|
+| one call per file (the old path) | 1120–1156 ms | 6.2–6.4x |
+| batches of 16 | 1144–1191 ms | 6.3x |
+| batches of 64 | 1075–1089 ms | 7.2x |
+| batches of 256 | 1049–1060 ms | 6.1x |
+| one call for all 16,571 chunks | 1134–1174 ms | 5.2–5.4x |
+| **8 threads, 64-chunk windows** | **392 ms** | 17.8x |
+| **16 threads, 64-chunk windows** | **354 ms** | 20.2x |
+| 8 threads, per file | 434 ms | 16.7–17.0x |
+| 16 threads, per file | 385–404 ms | 18.1–18.9x |
+
+Two things the earlier expectation had wrong:
+
+1. **Batch size is nearly irrelevant** (1049–1191 ms across a 4x range of batch
+   sizes). The encoder's internal parallelism caps at about 6x on 24 cores, so
+   the wall clock is set by how many cores one call can fill, not by how many
+   calls are made.
+2. **Threads are what matter.** The same corpus embedded from 8–16 of our own
+   threads reaches 354–434 ms — a 3x win — because each call's work items are
+   small enough that one pool is under-filled while several pools are not.
+
+Vectors are identical across every shape (`examples/embed_batch` checks this),
+which is expected: the model does not depend on batching.
+
+Landed: `persist::embed_together` embeds the chunked files across
+`EMBED_WORKERS = 8` threads. Eight rather than all 24 because the isolated sweep
+measured 628 ms at 8 and 733 ms at 24 — two pools contending — with the larger
+counts gaining nothing.
+
+pydantic, cold cache, `index`:
+
+| phase | before P5 | after P5 | after P5.3 |
+|---|---:|---:|---:|
+| embed | 1.23 s | 1.25 s | **0.63–0.75 s** |
+| read + chunk | 765 ms | 131 ms | 120 ms |
+| lexical index | — | 150 ms | 150 ms |
+| write cache | 34 ms | 34 ms | 45 ms |
+| **cold index wall** | **2.213 s** | **1.583 s** | **1.055–1.096 s** |
+
+The eight-query `--json` output still hashes to `76063a6bd…`, and 6/6 test suites
+pass unchanged.
+
+**Open question, recorded rather than explained away:** the same shape driven
+from 8–16 threads inside `examples/embed_batch` measures 385–434 ms, while the
+real cold path measures 630–750 ms for that phase. Clone-and-flatten was the
+obvious suspect and was ruled out (the bench still measures 385 ms with it
+added). What remains is warm-up: the bench embeds the corpus ten times before
+its threaded runs, so its allocator arenas and tokenizer buffers are already
+grown, and a single cold run must pay for that growth itself. Worth ~250 ms if
+someone can make a first run behave like a warm one.
+
+## Parallel lexical build (P5.4) — and a bug worth remembering
+
+The lexical build was 148 ms of a cold index. `examples/lexical_build` split it
+before anything was changed:
+
+| stage | time |
+|---|---:|
+| text build (`format!` + 10 MB copy) | 6 ms |
+| tokenize only | 50 ms |
+| interning + postings (the remainder) | 86 ms |
+| **full add, serial** | **148 ms** |
+
+Tokenizing is only a third of it; interning every term and appending postings is
+most of the cost, so the fix had to parallelize the whole build rather than just
+the tokenizer. The prototype split the chunks across threads, gave each part its
+own `Bm25Index`, and merged by remapping term ids into one dictionary and
+offsetting document ids — `Bm25Index::merge`. The merge was checked for equality
+against a serial build (same documents, same order, scores within 1e-5: query
+terms are summed in hash-map order, so the last bit is not stable in *any* build,
+serial included).
+
+Prototype at 8 threads: 44.5 ms, identical to serial.
+
+**The bug.** The first implementation measured *slower* than serial — 224 ms
+against 143 — and the reason was a lint fix. This shape:
+
+```rust
+ranges.iter()
+    .map(|(start, end)| scope.spawn(...))
+    .filter_map(|handle| handle.join().ok())   // joins as it spawns
+    .collect()
+```
+
+spawns and joins inside the same iterator step, so the workers run one after
+another. It was written that way to satisfy `clippy::needless_collect`, whose
+suggestion is wrong here: collecting the handles first is exactly what makes them
+concurrent.
+
+What found it was per-worker instrumentation, not the phase timer: each worker
+reported 18–24 ms while the phase reported 190–210 ms. A phase that is slower
+than its own parts is arithmetic that does not add up, and the missing 170 ms was
+between the spawns.
+
+Correct shape — every handle spawned, then joined:
+
+| | lexical phase |
+|---|---:|
+| serial | 143–158 ms |
+| first attempt (spawn/join interleaved) | 210–235 ms |
+| **fixed, 8 workers + merge** | **54–69 ms** |
+
+pydantic, cold cache:
+
+| | before P5.4 | after |
+|---|---:|---:|
+| lexical index | 148 ms | **54–69 ms** |
+| **cold index wall** | **1.055–1.096 s** | **0.869–0.944 s** |
+
+Warm one-shot is unchanged (159 ms), as it should be: it restores the stored
+index and never builds one. The eight-query `--json` hash is still `76063a6bd…`.
+
+**Rule for the measurement list:** a parallel phase that is slower than its
+serial version is a bug, not a tuning problem. Instrument *inside* the phase
+before touching thread counts.
+
+And one that cost two wrong conclusions in this same session: **`cargo clippy`
+type-checks but does not rebuild.** `target/release/onesearch` can be older than
+the source it was measured against — check that `cargo build --release` ran after
+the last edit, not before it.
+
+## Progress bar: only when there is work, and the retry bug it exposed
+
+Two things surfaced while making the bar report its own duration.
+
+**A warm run no longer draws a bar.** The bar's total is now the count of files
+that need rebuilding, decided after classification, so a run with nothing to do
+has a total of zero and `Progress` stays silent. Before, it filled on reused
+files and announced a job it had not done.
+
+**Which exposed a real bug: 57 of pydantic's tracked files are binary or
+otherwise non-UTF-8, and they were re-read on every single run.** A file that
+fails `read_to_string` never got a snapshot entry, so nothing recorded that it had
+been dealt with — every later run classified it as needing work, tried again,
+failed again, and kept the bar alive. Those files now store an empty entry for
+their size and mtime, which is what makes the next run reuse them. `Stats` grew
+an `unreadable` count so the summary explains the gap between the bar's total and
+`rebuilt`:
+
+```
+Indexing: 100%|████████████████| 850/850 in 0.90 s (949 files/s)
+Indexed 16571 chunks in 0.90s (reused 0 files, rebuilt 793, deleted 0, unreadable 57)
+```
+
+793 + 57 = 850, and a second run reports `reused 850 files, rebuilt 0` in 40 ms
+with no bar at all. Editing one file gives `Indexing: 100%|…| 1/1`, which is the
+bar doing what it is for.
+
+Verified unchanged: the eight-query `--json` hash is still `76063a6bd…`, so the
+empty entries are invisible to retrieval.

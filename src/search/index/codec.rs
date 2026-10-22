@@ -10,6 +10,7 @@
 //! record per file (key, size, mtime, chunks, embeddings), then a body hash.
 //! `Chunk.file_path` is not stored: it always equals the file key.
 
+use super::bm25::Bm25Snapshot;
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -17,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 pub const MAGIC: &[u8; 8] = b"OSNAP001";
 /// Bump whenever the record layout or the meaning of a stored field changes.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 pub const EMBEDDING_DIM: usize = 256;
 const CHECKSUM_BYTES: usize = 32;
 
@@ -44,6 +45,16 @@ pub struct Snapshot {
     pub config_hash: u64,
     pub root: PathBuf,
     pub files: BTreeMap<String, FileEntry>,
+    /// The lexical index, when the snapshot carries one. `policy` names the
+    /// settings it was built under, because those change which terms exist and
+    /// so cannot be recovered from the chunks; a policy mismatch means rebuild.
+    pub lexical: Option<LexicalRecord>,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct LexicalRecord {
+    pub policy: String,
+    pub index: Bm25Snapshot,
 }
 
 impl FileEntry {
@@ -182,6 +193,7 @@ pub fn encode(
     config_hash: u64,
     root: &Path,
     files: &BTreeMap<String, FileEntry>,
+    lexical: Option<&LexicalRecord>,
     out: &mut Vec<u8>,
 ) {
     out.extend_from_slice(MAGIC);
@@ -204,6 +216,32 @@ pub fn encode(
         for value in &entry.vectors {
             out.extend_from_slice(&value.to_le_bytes());
         }
+    }
+    match lexical {
+        Some(record) => {
+            put_u32(out, 1);
+            put_str(out, &record.policy);
+            let index = &record.index;
+            put_u32(out, index.terms.len() as u32);
+            for term in &index.terms {
+                put_str(out, term);
+            }
+            put_u32(out, index.postings.len() as u32);
+            for (document, frequency) in &index.postings {
+                put_u32(out, *document);
+                put_u32(out, *frequency);
+            }
+            put_u32(out, index.starts.len() as u32);
+            for start in &index.starts {
+                put_u32(out, *start);
+            }
+            put_u32(out, index.lengths.len() as u32);
+            for length in &index.lengths {
+                put_u32(out, *length);
+            }
+            put_u64(out, index.total_length);
+        }
+        None => put_u32(out, 0),
     }
     let checksum = blake3::hash(out);
     out.extend_from_slice(checksum.as_bytes());
@@ -281,10 +319,57 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
             },
         );
     }
+    let lexical = match cursor.u32()? {
+        0 => None,
+        _ => Some(decode_lexical(&mut cursor)?),
+    };
     Ok(Snapshot {
         config_hash,
         root,
         files,
+        lexical,
+    })
+}
+
+/// The lexical section: term text, grouped postings, ranges, and lengths.
+fn decode_lexical(cursor: &mut Cursor<'_>) -> Result<LexicalRecord> {
+    let policy = cursor.string()?;
+    let term_count = cursor.u32()? as usize;
+    cursor.ensure_count_fits(term_count, 4)?;
+    let mut terms = Vec::with_capacity(term_count);
+    for _ in 0..term_count {
+        terms.push(cursor.string()?);
+    }
+    let posting_count = cursor.u32()? as usize;
+    cursor.ensure_count_fits(posting_count, 8)?;
+    let mut postings = Vec::with_capacity(posting_count);
+    for _ in 0..posting_count {
+        let document = cursor.u32()?;
+        let frequency = cursor.u32()?;
+        postings.push((document, frequency));
+    }
+    let start_count = cursor.u32()? as usize;
+    cursor.ensure_count_fits(start_count, 4)?;
+    let mut starts = Vec::with_capacity(start_count);
+    for _ in 0..start_count {
+        starts.push(cursor.u32()?);
+    }
+    let length_count = cursor.u32()? as usize;
+    cursor.ensure_count_fits(length_count, 4)?;
+    let mut lengths = Vec::with_capacity(length_count);
+    for _ in 0..length_count {
+        lengths.push(cursor.u32()?);
+    }
+    let total_length = cursor.u64()?;
+    Ok(LexicalRecord {
+        policy,
+        index: Bm25Snapshot {
+            terms,
+            starts,
+            postings,
+            lengths,
+            total_length,
+        },
     })
 }
 
@@ -294,9 +379,10 @@ pub fn write(
     config_hash: u64,
     root: &Path,
     files: &BTreeMap<String, FileEntry>,
+    lexical: Option<&LexicalRecord>,
 ) -> Result<()> {
     let mut bytes = Vec::with_capacity(1 << 20);
-    encode(config_hash, root, files, &mut bytes);
+    encode(config_hash, root, files, lexical, &mut bytes);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -330,6 +416,7 @@ pub fn read(path: &Path) -> Result<Snapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::index::bm25::Bm25Index;
 
     fn sample() -> (u64, PathBuf, BTreeMap<String, FileEntry>) {
         let mut files = BTreeMap::new();
@@ -381,7 +468,7 @@ mod tests {
         let (config_hash, root, mut files) = sample();
         files.remove("session/day.jsonl");
         let mut bytes = Vec::new();
-        encode(config_hash, &root, &files, &mut bytes);
+        encode(config_hash, &root, &files, None, &mut bytes);
         let root_len = root.to_string_lossy().len();
         let file_count_offset = 8 + 4 + 8 + 4 + root_len;
         let mut bad_file_count = bytes.clone();
@@ -412,10 +499,31 @@ mod tests {
     }
 
     #[test]
+    fn the_lexical_section_survives_a_round_trip() {
+        let (hash, root, files) = sample();
+        let mut index = Bm25Index::default();
+        index.add(0, "fn first() { to_camel() }");
+        let record = LexicalRecord {
+            policy: "path_terms=true|emphasis=3".to_owned(),
+            index: index.snapshot(),
+        };
+        let mut bytes = Vec::new();
+        encode(hash, &root, &files, Some(&record), &mut bytes);
+        let decoded = decode(&bytes).unwrap();
+        let stored = decoded.lexical.expect("the lexical section was written");
+        assert_eq!(stored.policy, record.policy);
+        assert_eq!(stored.index.terms, record.index.terms);
+        assert_eq!(stored.index.starts, record.index.starts);
+        assert_eq!(stored.index.postings, record.index.postings);
+        assert_eq!(stored.index.lengths, record.index.lengths);
+        assert_eq!(stored.index.total_length, record.index.total_length);
+    }
+
+    #[test]
     fn round_trips() {
         let (config_hash, root, files) = sample();
         let mut bytes = Vec::new();
-        encode(config_hash, &root, &files, &mut bytes);
+        encode(config_hash, &root, &files, None, &mut bytes);
         let decoded = decode(&bytes).unwrap();
         assert_eq!(decoded.config_hash, 99);
         assert_eq!(decoded.root, PathBuf::from("/tmp/repo"));
@@ -436,7 +544,7 @@ mod tests {
     fn rejects_corruption_and_other_formats() {
         let (config_hash, root, files) = sample();
         let mut bytes = Vec::new();
-        encode(config_hash, &root, &files, &mut bytes);
+        encode(config_hash, &root, &files, None, &mut bytes);
         let mut flipped = bytes.clone();
         let last = flipped.len() - 1;
         flipped[last] ^= 0xff;

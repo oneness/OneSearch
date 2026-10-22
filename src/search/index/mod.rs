@@ -10,9 +10,65 @@ use crate::search::{
     embed, ranking,
     types::{Chunk, ExplainedResult, MatchType, ScoreBreakdown, SearchResult, SourceType},
 };
+use crate::timing::Timer;
 use anyhow::Result;
 use bm25::Bm25Index;
+use std::time::{Duration, Instant};
 use vectors::VectorIndex;
+
+/// Where `add_flat` spends its time, filled only when `ONESEARCH_TIMING` is on.
+/// Kept on the index so the caller can report one total instead of one line per
+/// file, which on a large repository would be thousands of lines.
+#[derive(Default, Clone, Copy)]
+pub struct BuildTiming {
+    pub lexical: Duration,
+    pub vectors: Duration,
+    pub calls: usize,
+    pub chunks: usize,
+}
+
+/// How many workers to use: one per core, but never more than there is work for.
+pub(crate) fn worker_count(items: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    cores.min(items).max(1)
+}
+
+/// Cut `plan` into at most `workers` contiguous ranges of roughly equal chunk
+/// count. Contiguity is required because the merge offsets document ids by the
+/// parts before it, and documents are numbered in plan order.
+fn balanced_ranges(plan: &[(&str, &[codec::StoredChunk])], workers: usize) -> Vec<(usize, usize)> {
+    let total: usize = plan.iter().map(|(_, chunks)| chunks.len()).sum();
+    let target = total.div_ceil(workers.max(1)).max(1);
+    let mut ranges = Vec::with_capacity(workers);
+    let mut start = 0;
+    let mut running = 0;
+    for (index, (_, chunks)) in plan.iter().enumerate() {
+        running += chunks.len();
+        if running >= target && ranges.len() + 1 < workers {
+            ranges.push((start, index + 1));
+            start = index + 1;
+            running = 0;
+        }
+    }
+    if start < plan.len() || ranges.is_empty() {
+        ranges.push((start, plan.len()));
+    }
+    ranges
+}
+
+/// Threads for the lexical build. Eight matches the encoder's sweet spot and is
+/// within noise of sixteen on pydantic (44.5 ms against 39.9 ms), while leaving
+/// the rest of the machine to whatever else is running.
+const LEXICAL_WORKERS: usize = 8;
+
+/// Split a snapshot key into the chunk identity it encodes. Session entries are
+/// stored under a prefix so one map can hold both sources.
+pub(crate) fn split_key(key: &str) -> (SourceType, &str) {
+    match key.strip_prefix(persist::SESSION_PREFIX) {
+        Some(name) => (SourceType::Session, name),
+        None => (SourceType::Code, key),
+    }
+}
 
 pub struct CandidateRank {
     pub id: usize,
@@ -25,6 +81,7 @@ pub struct SearchIndex {
     lexical: Bm25Index,
     vectors: VectorIndex,
     config: Config,
+    build_timing: BuildTiming,
 }
 
 impl Default for SearchIndex {
@@ -46,8 +103,91 @@ impl SearchIndex {
             lexical: Bm25Index::with_params(config.bm25),
             vectors: VectorIndex::new(codec::EMBEDDING_DIM),
             config,
+            build_timing: BuildTiming::default(),
         }
     }
+    /// Build with a lexical index that already describes every chunk. The
+    /// caller is responsible for the ordering invariant: document `i` must be
+    /// chunk `i` of the index built from the same entries.
+    pub fn with_config_and_lexical(config: Config, lexical: Bm25Index) -> Self {
+        Self {
+            chunks: Vec::new(),
+            lexical,
+            vectors: VectorIndex::new(codec::EMBEDDING_DIM),
+            config,
+            build_timing: BuildTiming::default(),
+        }
+    }
+
+    /// Tokenize every chunk of `files`, in the order they will be added, so the
+    /// document ids line up with the chunk ids of the index built from the same
+    /// map. This is the expensive part of a cold start, and the only part a
+    /// snapshot cannot reconstruct without re-tokenizing.
+    pub fn build_lexical(
+        files: &std::collections::BTreeMap<String, codec::FileEntry>,
+        config: Config,
+    ) -> Bm25Index {
+        let plan: Vec<(&str, &[codec::StoredChunk])> = files
+            .iter()
+            .map(|(key, entry)| (key.as_str(), entry.chunks.as_slice()))
+            .collect();
+        let workers = worker_count(plan.len()).min(LEXICAL_WORKERS);
+        if workers <= 1 {
+            return Self::build_lexical_serial(&plan, config);
+        }
+        // Contiguous ranges keep document order, which the merge relies on.
+        // They are cut by chunk count rather than file count: a file holds
+        // anywhere from one chunk to hundreds, so equal-sized file slices are
+        // wildly unequal work — which measured as *slower* than one thread.
+        let ranges = balanced_ranges(&plan, workers);
+        // Two loops, not one: spawning and joining in the same iterator step
+        // runs the workers one after another, which measured three times slower
+        // than a single thread. Every handle is spawned before any is joined.
+        let mut parts: Vec<Bm25Index> = Vec::with_capacity(ranges.len());
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(ranges.len());
+            for (start, end) in &ranges {
+                let slice = &plan[*start..*end];
+                handles.push(scope.spawn(move || Self::build_lexical_serial(slice, config)));
+            }
+            // Join only after every handle exists: joining inside the spawn
+            // loop runs the workers one at a time, which measured three times
+            // slower than a single thread.
+            for handle in handles {
+                if let Ok(part) = handle.join() {
+                    parts.push(part);
+                }
+            }
+        });
+
+        let merged = if parts.len() == ranges.len() {
+            Bm25Index::merge(parts, config.bm25).ok()
+        } else {
+            None
+        };
+        merged.unwrap_or_else(|| Self::build_lexical_serial(&plan, config))
+    }
+
+    /// The serial build, and the unit every worker above builds.
+    fn build_lexical_serial(plan: &[(&str, &[codec::StoredChunk])], config: Config) -> Bm25Index {
+        let mut lexical = Bm25Index::with_params(config.bm25);
+        let mut id = 0;
+        for (key, chunks) in plan {
+            let (source_type, file_path) = split_key(key);
+            for stored in *chunks {
+                let text = Self::lexical_text_parts(
+                    config.path_terms,
+                    file_path,
+                    source_type,
+                    &stored.content,
+                );
+                lexical.add(id, &text);
+                id += 1;
+            }
+        }
+        lexical
+    }
+
     /// Rebuild the lexical index with file stem and parent directory terms.
     /// This changes retrieval only, never the text used for embeddings or display.
     pub fn set_path_terms(&mut self, enabled: bool) {
@@ -62,17 +202,28 @@ impl SearchIndex {
     }
 
     fn lexical_text(enabled: bool, chunk: &Chunk) -> String {
-        if !enabled || chunk.source_type == SourceType::Session {
-            return chunk.content.clone();
+        Self::lexical_text_parts(enabled, &chunk.file_path, chunk.source_type, &chunk.content)
+    }
+
+    /// The same text, from the parts a stored chunk has, so a lexical index can
+    /// be built from a snapshot without materializing `Chunk`s.
+    fn lexical_text_parts(
+        enabled: bool,
+        file_path: &str,
+        source_type: SourceType,
+        content: &str,
+    ) -> String {
+        if !enabled || source_type == SourceType::Session {
+            return content.to_owned();
         }
-        let path = std::path::Path::new(&chunk.file_path);
+        let path = std::path::Path::new(file_path);
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         let parent = path
             .parent()
             .and_then(|p| p.file_name())
             .and_then(|s| s.to_str())
             .unwrap_or("");
-        format!("{} {stem} {stem} {parent}", chunk.content)
+        format!("{content} {stem} {stem} {parent}")
     }
 
     pub fn add(&mut self, chunks: Vec<Chunk>) -> Result<()> {
@@ -92,6 +243,21 @@ impl SearchIndex {
     /// Fast path for a snapshot: the vectors arrive as one row-major buffer
     /// and are adopted without a copy.
     pub fn add_flat(&mut self, chunks: Vec<Chunk>, flat: Vec<f32>) -> Result<()> {
+        self.append(chunks, flat, true)
+    }
+
+    /// Add chunks whose postings are already in the lexical index — the path a
+    /// restored or freshly built lexical index takes, so the corpus is not
+    /// tokenized a second time.
+    pub fn add_flat_preserving_lexical(
+        &mut self,
+        chunks: Vec<Chunk>,
+        flat: Vec<f32>,
+    ) -> Result<()> {
+        self.append(chunks, flat, false)
+    }
+
+    fn append(&mut self, chunks: Vec<Chunk>, flat: Vec<f32>, retokenize: bool) -> Result<()> {
         let dim = codec::EMBEDDING_DIM;
         anyhow::ensure!(
             flat.len() == chunks.len() * dim,
@@ -100,15 +266,31 @@ impl SearchIndex {
             chunks.len(),
             flat.len()
         );
+        let chunk_count = chunks.len();
+        let lexical_started = Instant::now();
         for chunk in chunks {
-            let id = self.chunks.len();
-            self.lexical
-                .add(id, &Self::lexical_text(self.config.path_terms, &chunk));
+            if retokenize {
+                let id = self.chunks.len();
+                self.lexical
+                    .add(id, &Self::lexical_text(self.config.path_terms, &chunk));
+            }
             self.chunks.push(chunk);
         }
+        let vector_started = Instant::now();
         self.vectors.extend_flat(flat);
+        if self.config.timing {
+            self.build_timing.lexical += vector_started.duration_since(lexical_started);
+            self.build_timing.vectors += vector_started.elapsed();
+            self.build_timing.calls += 1;
+            self.build_timing.chunks += chunk_count;
+        }
         Ok(())
     }
+    /// Where the in-memory build spent its time; zero unless timing is enabled.
+    pub fn build_timing(&self) -> BuildTiming {
+        self.build_timing
+    }
+
     /// Semantic candidates: a linear cosine scan over every chunk.
     fn semantic_candidates(&self, query: &[f32], k: usize) -> Vec<(usize, f32)> {
         self.vectors.search(query, k)
@@ -254,7 +436,11 @@ impl SearchIndex {
         if top_k == 0 || self.chunks.is_empty() {
             return Ok(vec![]);
         }
+        // The first encode in a process also loads the model, so on a one-shot
+        // invocation this phase is model load plus one query embedding.
+        let encode_phase = Timer::new("encode query", self.config.timing);
         let query_vec = embed::encode(&[query.to_owned()])?.remove(0);
+        drop(encode_phase);
         let allowed = |id: usize| match filter {
             None => true,
             Some(SourceType::Code) => self.chunks[id].source_type == SourceType::Code,
@@ -272,6 +458,7 @@ impl SearchIndex {
             } else {
                 self.config.min_candidates
             });
+        let scan_phase = Timer::new("semantic scan", self.config.timing);
         let sem: Vec<_> = self
             // Select from the whole corpus before truncating, so a source
             // filter still receives its own top candidates (as BM25 does).
@@ -287,6 +474,8 @@ impl SearchIndex {
             .filter(|(id, _)| allowed(*id))
             .take(candidate_limit)
             .collect();
+        drop(scan_phase);
+        let lex_phase = Timer::new("lexical search", self.config.timing);
         let lex: Vec<_> = self
             .lexical
             .search(query, limit)
@@ -294,6 +483,7 @@ impl SearchIndex {
             .filter(|(id, _)| allowed(*id))
             .take(candidate_limit)
             .collect();
+        drop(lex_phase);
         let alpha = self.config.alpha.unwrap_or_else(|| ranking::alpha(query));
         let mut scores = std::collections::HashMap::<usize, ScoreBreakdown>::new();
         let initial = || ScoreBreakdown {
@@ -320,6 +510,7 @@ impl SearchIndex {
         // for short names shared by many files. Admit them at the same
         // rank-fusion scale as a first-ranked lexical hit.
         if ranking::boosting::exact_symbol_query(query).is_some() {
+            let _declaration_phase = Timer::new("declaration scan", self.config.timing);
             for (id, chunk) in self.chunks.iter().enumerate() {
                 if allowed(id)
                     && ranking::boosting::definition_multiplier(query, chunk) > 1.0

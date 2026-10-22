@@ -15,7 +15,7 @@
 //! | `ONESEARCH_PLAIN_EMPHASIS` | 3 | times a plain identifier is counted |
 //! | `ONESEARCH_METADATA_PENALTY` | on | damp launch/config metadata in NL search |
 //! | `ONESEARCH_ALPHA` | auto | semantic/lexical blend (0.3 symbols, 0.5 NL) |
-//! | `ONESEARCH_TIMING` | off | print cache load/save phase timings |
+//! | `ONESEARCH_TIMING` | off | print per-phase timings (walk, read, chunk, embed, cache, query) |
 //! | `ONESEARCH_PROGRESS` | on | draw an indexing progress line on stderr |
 //!
 //! Re-measured under the current BM25 defaults, `ONESEARCH_QUERY_TF` and

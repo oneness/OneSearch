@@ -54,7 +54,7 @@ printf '\033[1;32m$\033[0m cd %s\n' "$(basename "$repo")"
 sleep 0.7
 cd "$repo"
 
-printf '\033[1;32m$\033[0m onesearch "%s" -k 1\n' "$query"
+printf '\033[1;32m$\033[0m onesearch search "%s" -k 1\n' "$query"
 sleep 0.7
-onesearch "$query" --filter code -k 1
+onesearch search "$query" --filter code -k 1
 sleep 1.6

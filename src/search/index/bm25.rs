@@ -179,6 +179,21 @@ impl Default for Bm25Params {
     }
 }
 
+/// A flat, storable copy of a [`Bm25Index`]: no nested vectors and no hash map,
+/// so writing it is a pass and reading it is one allocation per term instead of
+/// a full re-tokenization of the corpus.
+#[derive(Debug, Default, Clone)]
+pub struct Bm25Snapshot {
+    /// Term text by id.
+    pub terms: Vec<String>,
+    /// `starts[i]..starts[i + 1]` is term `i`'s range in `postings`.
+    pub starts: Vec<u32>,
+    /// Document id and term frequency, grouped by term.
+    pub postings: Vec<(u32, u32)>,
+    pub lengths: Vec<u32>,
+    pub total_length: u64,
+}
+
 #[derive(Default)]
 pub struct Bm25Index {
     /// Interned terms: a term's id indexes `postings`.
@@ -243,6 +258,125 @@ impl Bm25Index {
         self.scratch_counts = counts;
     }
 
+    /// The index flattened for storage: term text by id, one posting range per
+    /// term, and the lengths BM25 scores with. Term ids are dense and assigned
+    /// in insertion order, so this is one pass with no lookups.
+    pub fn snapshot(&self) -> Bm25Snapshot {
+        let mut terms = vec![String::new(); self.postings.len()];
+        for (term, id) in &self.terms {
+            terms[*id as usize] = term.clone();
+        }
+        let mut starts = Vec::with_capacity(self.postings.len() + 1);
+        let mut postings = Vec::with_capacity(self.postings.iter().map(Vec::len).sum());
+        starts.push(0);
+        for list in &self.postings {
+            postings.extend_from_slice(list);
+            starts.push(postings.len() as u32);
+        }
+        Bm25Snapshot {
+            terms,
+            starts,
+            postings,
+            lengths: self.lengths.clone(),
+            total_length: self.total_length,
+        }
+    }
+
+    /// Merge indexes built on separate threads into one.
+    ///
+    /// Each part numbered its own documents from zero (that is what `add`
+    /// asserts), so document ids are offset by the documents before it, and term
+    /// ids are remapped into one dictionary. Term ids are assigned in the order
+    /// the parts were built, and within a part by local id, so the merged index
+    /// is identical whichever thread finished first — otherwise the snapshot
+    /// bytes would change between identical runs.
+    ///
+    /// Parts must be given in document order.
+    pub fn merge(parts: Vec<Self>, params: Bm25Params) -> Result<Self, String> {
+        let mut merged = Self::with_params(params);
+        let mut remap: Vec<u32> = Vec::new();
+        for part in parts {
+            let Self {
+                terms,
+                postings,
+                lengths,
+                total_length,
+                ..
+            } = part;
+            let offset = merged.lengths.len() as u32;
+            if terms.len() != postings.len() {
+                return Err("a part has a different term and posting count".to_owned());
+            }
+            // Interning order decides ids, so walk the part's terms by local id
+            // rather than by the hash map's iteration order.
+            let mut ordered: Vec<(u32, String)> =
+                terms.into_iter().map(|(term, id)| (id, term)).collect();
+            ordered.sort_unstable_by_key(|(id, _)| *id);
+            remap.clear();
+            remap.resize(ordered.len(), 0);
+            for (local, term) in ordered {
+                let next = merged.terms.len() as u32;
+                let global = *merged.terms.entry(term).or_insert(next);
+                if global as usize == merged.postings.len() {
+                    merged.postings.push(Vec::new());
+                }
+                remap[local as usize] = global;
+            }
+            for (local, list) in postings.into_iter().enumerate() {
+                let target = &mut merged.postings[remap[local] as usize];
+                target.extend(
+                    list.into_iter()
+                        .map(|(document, frequency)| (document + offset, frequency)),
+                );
+            }
+            merged.lengths.extend_from_slice(&lengths);
+            merged.total_length += total_length;
+        }
+        Ok(merged)
+    }
+
+    /// Rebuild from a stored snapshot, or say why it cannot be trusted. An
+    /// `Err` is not a failure — the caller re-tokenizes the chunks instead.
+    pub fn restore(snapshot: Bm25Snapshot, params: Bm25Params) -> Result<Self, String> {
+        let Bm25Snapshot {
+            terms,
+            starts,
+            postings,
+            lengths,
+            total_length,
+        } = snapshot;
+        if starts.len() != terms.len() + 1 {
+            return Err(format!(
+                "posting ranges {} do not match {} terms",
+                starts.len(),
+                terms.len()
+            ));
+        }
+        if starts.last().copied().unwrap_or(0) as usize != postings.len() {
+            return Err("posting ranges do not cover the postings".to_owned());
+        }
+        if starts.windows(2).any(|pair| pair[0] > pair[1]) {
+            return Err("posting ranges are not monotonic".to_owned());
+        }
+        let mut term_ids = HashMap::with_capacity(terms.len());
+        for (id, term) in terms.iter().enumerate() {
+            term_ids.insert(term.clone(), id as u32);
+        }
+        let mut lists = Vec::with_capacity(terms.len());
+        for window in starts.windows(2) {
+            let (start, end) = (window[0] as usize, window[1] as usize);
+            lists.push(postings[start..end].to_vec());
+        }
+        Ok(Self {
+            terms: term_ids,
+            postings: lists,
+            lengths,
+            total_length,
+            params: Some(params),
+            ..Self::default()
+        })
+    }
+
     pub fn search(&self, query: &str, limit: usize) -> Vec<(usize, f32)> {
         if self.lengths.is_empty() || limit == 0 {
             return vec![];
@@ -293,6 +427,77 @@ impl Bm25Index {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The stored form must answer exactly like the index it came from; a
+    /// misaligned document id would show up here as a different score.
+    #[test]
+    fn a_restored_index_answers_identically() {
+        let mut index = Bm25Index::default();
+        for (id, text) in [
+            "fn to_camel(snake: &str) -> String",
+            "pub struct SwitcherModelApi",
+            "convert a snake_case name to camelCase",
+        ]
+        .iter()
+        .enumerate()
+        {
+            index.add(id, text);
+        }
+        let restored = Bm25Index::restore(index.snapshot(), Bm25Params::default()).unwrap();
+        for query in ["to_camel", "camel", "SwitcherModel", "nothinghere"] {
+            assert_eq!(index.search(query, 5), restored.search(query, 5), "{query}");
+        }
+    }
+
+    /// Parts built on separate threads must answer exactly like one serial
+    /// build. Term ids are assigned in a different order after a merge, so this
+    /// is checking that nothing depends on them.
+    #[test]
+    fn merged_parts_answer_like_a_serial_build() {
+        let texts = [
+            "fn to_camel(snake: &str) -> String",
+            "pub struct SwitcherModelApi",
+            "convert a snake_case name to camelCase",
+            "fn to_snake(camel: &str) -> String",
+            "impl Model for SwitcherModelApi",
+            "let camel_case = to_camel(input);",
+        ];
+        let mut serial = Bm25Index::default();
+        for (id, text) in texts.iter().enumerate() {
+            serial.add(id, text);
+        }
+        let mut first = Bm25Index::default();
+        let mut second = Bm25Index::default();
+        for (offset, text) in texts[..3].iter().enumerate() {
+            first.add(offset, text);
+        }
+        for (offset, text) in texts[3..].iter().enumerate() {
+            second.add(offset, text);
+        }
+        let merged = Bm25Index::merge(vec![first, second], Bm25Params::default()).unwrap();
+        for query in ["to_camel", "camel", "Model", "snake_case", "nothinghere"] {
+            let expected = serial.search(query, 6);
+            let actual = merged.search(query, 6);
+            // Same documents in the same order. The scores are compared with a
+            // tolerance because query terms are summed in hash-map order, so the
+            // last bit is not stable between any two builds — serial included.
+            assert_eq!(
+                expected.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                actual.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+                "{query}"
+            );
+            for ((_, want), (_, got)) in expected.iter().zip(&actual) {
+                assert!((want - got).abs() < 1e-5, "{query}: {want} vs {got}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_malformed_snapshot_is_refused() {
+        let mut snapshot = Bm25Index::default().snapshot();
+        snapshot.starts = vec![0, 3];
+        assert!(Bm25Index::restore(snapshot, Bm25Params::default()).is_err());
+    }
 
     #[test]
     fn identifiers() {

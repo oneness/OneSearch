@@ -54,11 +54,15 @@ impl Progress {
         }
     }
 
-    /// Hold the bar at its final position and end the line.
+    /// Hold the bar at its final position, report how long it took, and end the
+    /// line. The duration replaces the estimate because there is nothing left to
+    /// estimate, and it is printed to hundredths: a bar that bounds the whole
+    /// run is worth reading, a two-digit minute clock is not.
     pub fn finish(&mut self) {
         if self.enabled && !self.finished {
             self.done = self.total;
-            self.draw();
+            let line = finished(self.label, self.done, self.total, self.started.elapsed());
+            redraw(&line);
             end_line();
             self.finished = true;
         }
@@ -142,14 +146,36 @@ fn pace(done: usize, total: usize, elapsed: Duration) -> (String, String) {
     } else {
         0
     };
-    let rate_text = if rate >= 100.0 {
+    (rate_text(rate), clock(eta))
+}
+
+fn rate_text(rate: f64) -> String {
+    if rate >= 100.0 {
         format!("{rate:.0} files/s")
     } else if rate > 0.0 {
         format!("{rate:.1} files/s")
     } else {
         "-- files/s".to_string()
+    }
+}
+
+/// The line `finish` leaves behind: same bar, and the elapsed time in place of
+/// the estimate.
+fn finished(label: &str, done: usize, total: usize, elapsed: Duration) -> String {
+    let ratio = if total == 0 {
+        1.0
+    } else {
+        done as f64 / total as f64
     };
-    (rate_text, clock(eta))
+    let percent = (ratio * 100.0).round() as usize;
+    let bar = bar(ratio);
+    let seconds = elapsed.as_secs_f64();
+    let rate = rate_text(if seconds >= 0.05 {
+        done as f64 / seconds
+    } else {
+        0.0
+    });
+    format!("{label}: {percent:3}%|{bar}| {done}/{total} in {seconds:.2} s ({rate})")
 }
 
 fn clock(seconds: u64) -> String {
@@ -172,6 +198,16 @@ mod tests {
         let line = render("Indexing", 0, 0, Duration::from_secs(1));
         assert!(line.starts_with("Indexing: 100%|"), "{line}");
         assert!(line.contains("| 0/0 "), "{line}");
+    }
+
+    /// The finished line reports how long it took, instead of an estimate that
+    /// no longer means anything.
+    #[test]
+    fn the_finished_line_reports_the_duration() {
+        let line = finished("Indexing", 100, 100, Duration::from_millis(1420));
+        assert!(line.starts_with("Indexing: 100%|"), "{line}");
+        assert!(line.contains("| 100/100 in 1.42 s ("), "{line}");
+        assert!(!line.contains('<'), "no estimate once finished: {line}");
     }
 
     #[test]

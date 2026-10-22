@@ -19,7 +19,44 @@ pub fn max_chars() -> usize {
 }
 
 pub fn chunk(content: &str, path: &str) -> Result<Vec<Chunk>> {
-    chunk_with_limit(content, path, max_chars())
+    Chunker::new(max_chars()).chunk(content, path)
+}
+
+/// A chunker that keeps its parser, for bulk indexing.
+///
+/// `tree_sitter::Parser::new` plus `set_language` per file is measurable over
+/// hundreds of files, and the language only changes when the extension does —
+/// and files arrive sorted, so extensions come in runs.
+pub struct Chunker {
+    parser: ::tree_sitter::Parser,
+    /// The extension the parser's language is currently set to.
+    language_for: Option<String>,
+    limit: usize,
+}
+
+impl Chunker {
+    pub fn new(limit: usize) -> Self {
+        Self {
+            parser: ::tree_sitter::Parser::new(),
+            language_for: None,
+            limit,
+        }
+    }
+
+    pub fn chunk(&mut self, content: &str, path: &str) -> Result<Vec<Chunk>> {
+        let ext = Path::new(path)
+            .extension()
+            .and_then(|x| x.to_str())
+            .unwrap_or("");
+        let Some(language) = tree_sitter::language(ext) else {
+            return Ok(line_fallback::chunk(content, path, None, self.limit));
+        };
+        if self.language_for.as_deref() != Some(ext) {
+            self.parser.set_language(&language)?;
+            self.language_for = Some(ext.to_owned());
+        }
+        tree_sitter::chunk_with(&mut self.parser, content, path, ext, self.limit)
+    }
 }
 
 pub fn chunk_with_limit(content: &str, path: &str, limit: usize) -> Result<Vec<Chunk>> {

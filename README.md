@@ -20,6 +20,11 @@ cargo run --release -- --repo-dir ~/repos/OneLoop search 'where are builtin tool
 cargo run --release -- --repo-dir ~/repos/OneLoop search 'ToolRegistry' --filter code --top-k 5 --explain
 ```
 
+A command is required — `search`, `batch`, `related`, `index` or `clear` — so a
+bare query is a usage error that prints the available commands rather than being
+guessed as a search. That is deliberate: it keeps `clear` from shadowing the
+word, so `onesearch search "clear"` searches for it.
+
 `--repo-dir` is the code root and must be a Git checkout; it defaults to `.`.
 `--session-dir` is the directory of session logs and defaults to
 `<repo-dir>/.oneloop/sessions`; a relative override is taken from the repo dir.
@@ -87,6 +92,23 @@ BM25 half, the fusion and the reranking that `search` uses. The default
 behave as for `search`. The behaviour is compared against Semble on a checked-in
 fixture by `scripts/compare_find_related.py`; see the evidence in
 [`docs/measurement-log.md`](docs/measurement-log.md).
+
+### Clearing the cache
+
+The snapshot is derived from the checkout, so it is always safe to delete —
+the next search rebuilds it. `clear` deletes this checkout's snapshot and
+reports what it freed; `--all` clears every snapshot in the cache directory and
+`--dry-run` reports without deleting:
+
+```sh
+cargo run --release -- --repo-dir ~/repos/OneLoop clear --dry-run
+cargo run --release -- --repo-dir ~/repos/OneLoop clear          # this checkout only
+cargo run --release -- --repo-dir ~/repos/OneLoop clear --all    # every snapshot
+```
+
+Nothing is rebuilt, so this is how to reclaim the disk or force a cold index.
+Every command is explicit, so `clear` does not shadow the word: to search for it,
+`onesearch search "clear"`.
 
 ## Layout
 

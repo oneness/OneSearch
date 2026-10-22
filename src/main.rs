@@ -1,4 +1,4 @@
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use onesearch::search::{
     index,
     index::SearchIndex,
@@ -12,8 +12,7 @@ use std::path::PathBuf;
     name = "onesearch",
     version,
     about = "Search a repository's indexed code and OneLoop session logs.",
-    arg_required_else_help = true,
-    subcommand_precedence_over_arg = true
+    arg_required_else_help = true
 )]
 struct Cli {
     /// Repository to index as code; must be a Git checkout.
@@ -23,17 +22,16 @@ struct Cli {
     /// A relative path is taken from `--repo-dir`.
     #[arg(long, global = true, value_name = "DIR")]
     session_dir: Option<PathBuf>,
+    /// A command is required, so a query is never mistaken for one: `clear`
+    /// and `index` can exist without stealing the word from the search path.
     #[command(subcommand)]
-    command: Option<Command>,
-    /// `search` is the default subcommand, so `onesearch "query"` works.
-    #[command(flatten)]
-    search: SearchArgs,
+    command: Command,
 }
 
 #[derive(Args)]
 struct SearchArgs {
     /// Text to search for; a bare identifier is treated as a symbol lookup.
-    query: Option<String>,
+    query: String,
     /// Maximum number of results to print.
     #[arg(long, short = 'k', default_value_t = 10)]
     top_k: usize,
@@ -89,9 +87,19 @@ struct RelatedArgs {
     timing: bool,
 }
 
+#[derive(Args)]
+struct ClearArgs {
+    /// Remove every cached snapshot, not only this checkout's.
+    #[arg(long)]
+    all: bool,
+    /// Report what would be removed without deleting anything.
+    #[arg(long)]
+    dry_run: bool,
+}
+
 #[derive(Subcommand)]
 enum Command {
-    /// Answer one query (the default when no subcommand is given).
+    /// Answer one query.
     Search(SearchArgs),
     /// Answer one query per stdin line, loading the model and index once.
     /// Queries are matched against a fresh index; this does not watch files.
@@ -104,6 +112,11 @@ enum Command {
     Related(RelatedArgs),
     /// Build or refresh the index and print its size and cache path.
     Index,
+    /// Delete the cached index so the next search rebuilds it.
+    ///
+    /// Only this checkout's snapshot goes unless `--all` is given; nothing is
+    /// rebuilt here, so this is the way to free the disk or force a cold run.
+    Clear(ClearArgs),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
@@ -155,9 +168,7 @@ fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
 }
 
 fn run_search(index: &SearchIndex, args: SearchArgs) -> anyhow::Result<()> {
-    let Some(query) = args.query else {
-        anyhow::bail!("no query given; run `onesearch --help`");
-    };
+    let query = args.query;
     let started = std::time::Instant::now();
     let results = index.search_explained(&query, args.top_k, args.filter.source_type())?;
     if args.timing {
@@ -252,31 +263,115 @@ fn run_related(index: &SearchIndex, args: RelatedArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn run_clear(corpus: &index::persist::Corpus, args: &ClearArgs) -> anyhow::Result<()> {
+    let cleared = index::persist::clear(corpus, args.all, args.dry_run)?;
+    if cleared.is_empty() {
+        println!("no cached snapshot to clear");
+        return Ok(());
+    }
+    let count = cleared.len();
+    let total: u64 = cleared.iter().map(|(_, size)| size).sum();
+    let total = human_bytes(total);
+    let verb = if args.dry_run {
+        "would remove"
+    } else {
+        "removed"
+    };
+    println!("{verb} {count} snapshot(s), {total}:");
+    for (path, bytes) in &cleared {
+        let path = path.display();
+        let size = human_bytes(*bytes);
+        println!("  {path} ({size})");
+    }
+    Ok(())
+}
+
+/// Sizes as a person reads them: the cache holds one file per corpus and they
+/// are tens of megabytes, so "27.0 MB" beats a byte count.
+fn human_bytes(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        let name = UNITS[unit];
+        format!("{value:.1} {name}")
+    }
+}
+
 fn main() -> anyhow::Result<()> {
-    let cli = Cli::parse();
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(err) => {
+            // A missing or unknown command is a usage question rather than a
+            // malformed one, so answer it with the command list instead of
+            // leaving the reader to find `--help` themselves.
+            if matches!(
+                err.kind(),
+                clap::error::ErrorKind::MissingSubcommand
+                    | clap::error::ErrorKind::InvalidSubcommand
+            ) {
+                err.print()?;
+                Cli::command().print_help()?;
+                std::process::exit(2);
+            }
+            err.exit();
+        }
+    };
     let repo_dir = cli.repo_dir.canonicalize()?;
     let corpus = index::persist::Corpus::checkout_with(&repo_dir, cli.session_dir);
-    let (index, stats) = index::persist::refresh(&corpus)?;
+    // `clear` is the one command that must not build the index it deletes, so it
+    // is answered before the refresh every other command shares.
+    let build_started = std::time::Instant::now();
+    let (index, stats) = match &cli.command {
+        Command::Clear(args) => return run_clear(&corpus, args),
+        _ => index::persist::refresh(&corpus)?,
+    };
+    let build = build_started.elapsed();
     match cli.command {
-        Some(Command::Index) => println!(
-            "Indexed {} chunks (reused {} files, rebuilt {}, deleted {}); cache: {}",
-            index.chunks.len(),
-            stats.reused,
-            stats.rebuilt,
-            stats.deleted,
-            index::persist::cache_path(&corpus).display()
-        ),
-        Some(Command::Search(args)) => run_search(&index, args)?,
-        Some(Command::Batch(args)) => run_batch(&index, args)?,
-        Some(Command::Related(args)) => run_related(&index, args)?,
-        None => run_search(&index, cli.search)?,
+        Command::Index => {
+            // Reported here as well as in the progress bar, because a bar is a
+            // terminal affordance and a summary is not.
+            let chunks = index.chunks.len();
+            let seconds = build.as_secs_f64();
+            let reused = stats.reused;
+            let rebuilt = stats.rebuilt;
+            let deleted = stats.deleted;
+            let unreadable = if stats.unreadable == 0 {
+                String::new()
+            } else {
+                format!(", unreadable {}", stats.unreadable)
+            };
+            let cache = index::persist::cache_path(&corpus);
+            let cache = cache.display();
+            println!(
+                "Indexed {chunks} chunks in {seconds:.2}s (reused {reused} files, rebuilt {rebuilt}, deleted {deleted}{unreadable}); cache: {cache}"
+            );
+        }
+        Command::Search(args) => run_search(&index, args)?,
+        Command::Batch(args) => run_batch(&index, args)?,
+        Command::Related(args) => run_related(&index, args)?,
+        // Answered above, before anything was built.
+        Command::Clear(_) => unreachable!(),
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_target;
+    use super::{human_bytes, parse_target};
+
+    #[test]
+    fn human_bytes_steps_up_by_1024() {
+        assert_eq!(human_bytes(512), "512 B");
+        assert_eq!(human_bytes(1024), "1.0 KB");
+        assert_eq!(human_bytes(27 * 1024 * 1024), "27.0 MB");
+    }
 
     #[test]
     fn parses_a_path_and_line() {
@@ -304,17 +399,67 @@ mod tests {
         );
     }
 
+    /// `Cli` deliberately has no `Debug`, so `unwrap_err` is unavailable.
+    fn parse_error<const N: usize>(args: [&str; N]) -> clap::error::Error {
+        use super::Cli;
+        use clap::Parser;
+
+        match Cli::try_parse_from(args) {
+            Ok(_) => panic!("expected a usage error for {args:?}"),
+            Err(err) => err,
+        }
+    }
+
+    /// A command is required, so an ordinary query is a usage error rather
+    /// than a command and the word `clear` can never be read as one.
+    #[test]
+    fn a_bare_query_is_rejected_and_the_command_list_is_offered() {
+        let err = parse_error(["onesearch", "where are tools registered"]);
+        assert_eq!(err.kind(), clap::error::ErrorKind::InvalidSubcommand);
+
+        // Options without a command are the same class of usage error.
+        let err = parse_error(["onesearch", "--repo-dir", "/repo"]);
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingSubcommand);
+    }
+
+    /// `search` still requires its query, rather than searching for nothing.
+    #[test]
+    fn search_without_a_query_is_rejected() {
+        let err = parse_error(["onesearch", "search"]);
+        assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    /// `clear` takes no query, and its scope flags must reach the handler.
+    #[test]
+    fn cli_dispatches_clear_with_its_scope_flags() {
+        use super::{Cli, Command};
+        use clap::Parser;
+
+        let cli = Cli::try_parse_from(["onesearch", "clear"]).unwrap();
+        match cli.command {
+            Command::Clear(args) => assert!(!args.all && !args.dry_run),
+            _ => panic!("`clear` did not dispatch to Command::Clear"),
+        }
+
+        let cli = Cli::try_parse_from(["onesearch", "clear", "--all", "--dry-run"]).unwrap();
+        match cli.command {
+            Command::Clear(args) => assert!(args.all && args.dry_run),
+            _ => panic!("`clear --all --dry-run` did not dispatch to Command::Clear"),
+        }
+    }
+
     #[test]
     fn repo_and_session_dirs_default_and_override() {
         use super::Cli;
         use clap::Parser;
         use std::path::PathBuf;
 
-        let cli = Cli::try_parse_from(["onesearch", "query"]).unwrap();
+        let cli = Cli::try_parse_from(["onesearch", "search", "query"]).unwrap();
         assert_eq!(cli.repo_dir, PathBuf::from("."));
         assert_eq!(cli.session_dir, None);
 
-        let cli = Cli::try_parse_from(["onesearch", "--repo-dir", "/repo", "query"]).unwrap();
+        let cli =
+            Cli::try_parse_from(["onesearch", "--repo-dir", "/repo", "search", "query"]).unwrap();
         assert_eq!(cli.repo_dir, PathBuf::from("/repo"));
         assert_eq!(cli.session_dir, None);
 
@@ -324,6 +469,7 @@ mod tests {
             "/repo",
             "--session-dir",
             "logs",
+            "search",
             "query",
         ])
         .unwrap();
@@ -340,7 +486,7 @@ mod tests {
             let cli =
                 Cli::try_parse_from(["onesearch", name, "src/tools.rs:42", "-k", "3"]).unwrap();
             match cli.command {
-                Some(Command::Related(args)) => {
+                Command::Related(args) => {
                     assert_eq!(args.target, "src/tools.rs:42");
                     assert_eq!(args.top_k, 3);
                 }
