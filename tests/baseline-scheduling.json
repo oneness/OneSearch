@@ -1,0 +1,96 @@
+[
+  {
+    "query": "resolveAvailability",
+    "source": "code",
+    "expected_path": "src/operations/scheduling.ts",
+    "line": 38,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "buildAppointmentSlots",
+    "source": "code",
+    "expected_path": "src/operations/book.ts",
+    "line": 39,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "intervalsExceedingCapacity",
+    "source": "code",
+    "expected_path": "src/operations/scheduling.ts",
+    "line": 77,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "findAlignedSlotTimes",
+    "source": "code",
+    "expected_path": "src/operations/find.ts",
+    "line": 37,
+    "top_k": 5,
+    "kind": "symbol"
+  },
+  {
+    "query": "how does overbooking work on a schedule",
+    "source": "code",
+    "expected_path": "src/operations/scheduling.ts",
+    "line": 77,
+    "anchor": "export function intervalsExceedingCapacity",
+    "top_k": 5,
+    "kind": "natural-language",
+    "alternatives": [
+      {
+        "expected_path": "src/operations/scheduling.ts",
+        "line": 21,
+        "anchor": "slotCapacity",
+        "reason": "The capacity that permits overbooking is declared here, in the interface that ranks first; the sweep that enforces it is a separate chunk later in the same file."
+      }
+    ]
+  },
+  {
+    "query": "how are the slots for a booking created, with its buffers",
+    "source": "code",
+    "expected_path": "src/operations/book.ts",
+    "line": 39,
+    "anchor": "export function buildAppointmentSlots",
+    "top_k": 5,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how does booking validate the slots it writes in one transaction",
+    "source": "code",
+    "expected_path": "src/operations/book.ts",
+    "line": 23,
+    "anchor": "export async function createProposedAppointments",
+    "top_k": 5,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how far ahead can a search for available times look",
+    "source": "code",
+    "expected_path": "src/operations/find.ts",
+    "line": 20,
+    "anchor": "export function parseSearchRange",
+    "top_k": 5,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is weekly availability expanded into intervals for each day",
+    "source": "code",
+    "expected_path": "src/operations/scheduling.ts",
+    "line": 38,
+    "anchor": "export function resolveAvailability",
+    "top_k": 5,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is the time already booked removed from what is available",
+    "source": "code",
+    "expected_path": "src/operations/scheduling.ts",
+    "line": 63,
+    "anchor": "export function applyExistingSlots",
+    "top_k": 5,
+    "kind": "natural-language"
+  }
+]

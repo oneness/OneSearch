@@ -1,0 +1,66 @@
+{
+  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
+  "depth": 10,
+  "cases": [
+    {
+      "query": "resolveAvailability",
+      "primary": "src/operations/scheduling.ts:26-53",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "buildAppointmentSlots",
+      "primary": "src/operations/book.ts:30-59",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "intervalsExceedingCapacity",
+      "primary": "src/operations/scheduling.ts:68-88",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "findAlignedSlotTimes",
+      "primary": "src/operations/find.ts:29-53",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how does overbooking work on a schedule",
+      "primary": "src/operations/scheduling.ts:68-88",
+      "primary_rank": 6,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how are the slots for a booking created, with its buffers",
+      "primary": "src/operations/book.ts:30-59",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how does booking validate the slots it writes in one transaction",
+      "primary": "src/operations/book.ts:14-28",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how far ahead can a search for available times look",
+      "primary": "src/operations/find.ts:12-27",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how is weekly availability expanded into intervals for each day",
+      "primary": "src/operations/scheduling.ts:26-53",
+      "primary_rank": 2,
+      "acceptable_rank": 2
+    },
+    {
+      "query": "how is the time already booked removed from what is available",
+      "primary": "src/operations/scheduling.ts:55-66",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    }
+  ]
+}

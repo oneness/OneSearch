@@ -32,6 +32,15 @@
 //! cargo test --test baseline -- --ignored update_baseline
 //! ```
 //!
+//! That command also **repairs the judgements**. A judgement names a line, and
+//! lines move when a fixture is edited; each case may carry an `anchor`, the
+//! text that identifies its line, and `update_baseline` re-derives `line` from
+//! it — nearest occurrence wins, so a local edit shifts the judgement by the
+//! amount the file shifted. A `symbol` case needs no anchor, because its query
+//! is one already (its line must contain it). `anchors_are_findable` runs in the
+//! ordinary suite, so an anchor that no longer matches any line fails loudly
+//! instead of leaving a stale position behind.
+//!
 //! Three modules, selected by the `cargo test` filter:
 //!
 //! | module     | runs                                              |
@@ -54,6 +63,7 @@
 //! | `rust`           | `code/rust/`           | `baseline-rust.json`           |
 //! | `swift-js`       | `code/swift-js/`       | `baseline-swift-js.json`       |
 //! | `cross-platform` | `code/cross-platform/` | `baseline-cross-platform.json` |
+//! | `scheduling`     | `code/scheduling/`     | `baseline-scheduling.json`     |
 //! | `sessions`       | `sessions/`            | `baseline-sessions.json`       |
 //!
 //! Each corpus is indexed on its own, never merged with another. Judgments in
@@ -71,6 +81,7 @@
 //! | `rust`           | OneLoop                    | `d266763` |
 //! | `swift-js`       | OneSwitch                  | `fb00db9` |
 //! | `cross-platform` | OneScribe                  | `80e3953` |
+//! | `scheduling`     | written for these suites   | —         |
 //! | `sessions`       | written for these suites   | —         |
 //!
 //! Adding a corpus means adding a directory under `tests/fixtures/code`, a
@@ -90,27 +101,37 @@ use std::sync::OnceLock;
 use std::time::Instant;
 use tempfile::TempDir;
 
-#[derive(Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 struct Alternative {
     expected_path: String,
     line: u32,
+    /// Text that must appear on the judged line. `update_baseline` re-derives
+    /// `line` from this, so an edit above it in the file does not silently
+    /// move the judgment.
     anchor: String,
     reason: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Case {
     query: String,
     source: String,
     expected_path: String,
+    /// Position of the judged line. Derived from `anchor` when one is given, so
+    /// treat it as a starting hint rather than a fact: `update_baseline`
+    /// rewrites it.
     line: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_content: Option<String>,
+    /// Text that identifies the judged line, for corpora whose files still
+    /// change. A `symbol` case can omit it: its query is the anchor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    anchor: Option<String>,
     top_k: usize,
     kind: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     role: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     alternatives: Vec<Alternative>,
 }
 
@@ -157,6 +178,17 @@ static CROSS_PLATFORM: Corpus = Corpus {
     kind: Kind::Code,
 };
 
+/// Written for this suite, and the only corpus that is mostly *distractors*: a
+/// storybook story, a stylesheet and a fixture repeat the scheduling vocabulary
+/// on purpose, so a judgment here fails if they are allowed to outrank the code
+/// the question is about.
+static SCHEDULING: Corpus = Corpus {
+    name: "scheduling",
+    root: "code/scheduling",
+    judgments: include_str!("baseline-scheduling.json"),
+    kind: Kind::Code,
+};
+
 static SESSIONS: Corpus = Corpus {
     name: "sessions",
     root: "sessions",
@@ -164,9 +196,16 @@ static SESSIONS: Corpus = Corpus {
     kind: Kind::Sessions,
 };
 
-static CODE_CORPORA: &[&Corpus] = &[&HERMETIC, &RUST, &SWIFT_JS, &CROSS_PLATFORM];
+static CODE_CORPORA: &[&Corpus] = &[&HERMETIC, &RUST, &SWIFT_JS, &CROSS_PLATFORM, &SCHEDULING];
 static SESSION_CORPORA: &[&Corpus] = &[&SESSIONS];
-static ALL_CORPORA: &[&Corpus] = &[&HERMETIC, &RUST, &SWIFT_JS, &CROSS_PLATFORM, &SESSIONS];
+static ALL_CORPORA: &[&Corpus] = &[
+    &HERMETIC,
+    &RUST,
+    &SWIFT_JS,
+    &CROSS_PLATFORM,
+    &SCHEDULING,
+    &SESSIONS,
+];
 
 fn fixtures_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures")
@@ -312,8 +351,11 @@ impl Judgment {
 }
 
 fn judgments(corpus: &Corpus, root: &Path) -> Vec<Judgment> {
-    corpus
-        .cases()
+    judgments_from(corpus.cases(), root)
+}
+
+fn judgments_from(cases: Vec<Case>, root: &Path) -> Vec<Judgment> {
+    cases
         .into_iter()
         .map(|case| {
             let primary = resolve(
@@ -640,9 +682,9 @@ fn golden_path(corpus: &Corpus) -> PathBuf {
         .join(format!("baseline-golden-{}.json", corpus.name))
 }
 
-/// Measure every judgment of `corpus` at the baseline depth.
-fn golden_for(corpus: &Corpus, index: &SearchIndex, root: &Path) -> Golden {
-    let cases = judgments(corpus, root)
+/// Measure every judgment at the baseline depth.
+fn golden_for(cases: Vec<Case>, index: &SearchIndex, root: &Path) -> Golden {
+    let records: Vec<GoldenCase> = judgments_from(cases, root)
         .into_iter()
         .map(|judgment| {
             let case = &judgment.case;
@@ -661,7 +703,7 @@ fn golden_for(corpus: &Corpus, index: &SearchIndex, root: &Path) -> Golden {
     Golden {
         model: model_identity(),
         depth: BASELINE_DEPTH,
-        cases,
+        cases: records,
     }
 }
 
@@ -964,19 +1006,165 @@ checks!(code, CODE_CORPORA);
 checks!(sessions, SESSION_CORPORA);
 checks!(all, ALL_CORPORA);
 
-/// Rewrite `tests/baseline-golden-*.json` from the current retrieval. Ignored by
-/// default, because updating the baseline is a reviewed decision, and because
-/// the parallel modules above must never race on the files.
+fn judgments_path(corpus: &Corpus) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join(format!("baseline-{}.json", corpus.name))
+}
+
+/// The text a judgment uses to find its own line: the anchor it names, or the
+/// query, for a symbol case, whose judged line is required to contain it.
+fn anchor_of(case: &Case) -> Option<&str> {
+    case.anchor
+        .as_deref()
+        .or(if case.kind == "symbol" {
+            Some(case.query.as_str())
+        } else {
+            None
+        })
+}
+
+/// Line numbers a text appears on, resolved against the recorded position.
+///
+/// More than one hit is not an error: an anchor is usually a declaration, which
+/// appears once, but a repeated name is resolved to the occurrence nearest the
+/// line it was judged at, so a nearby edit moves the judgment by the amount the
+/// file moved rather than to an unrelated copy.
+fn locate(file: &Path, anchor: &str, near: u32) -> Option<(u32, bool)> {
+    let content = std::fs::read_to_string(file).ok()?;
+    let mut matches = content
+        .lines()
+        .enumerate()
+        .filter(|(_, line)| line.contains(anchor))
+        .map(|(index, _)| index as u32 + 1);
+    let first = matches.next()?;
+    let mut chosen = first;
+    let mut ambiguous = false;
+    for line in matches {
+        ambiguous = true;
+        if line.abs_diff(near) < chosen.abs_diff(near) {
+            chosen = line;
+        }
+    }
+    Some((chosen, ambiguous))
+}
+
+/// Re-derive every recorded line from the anchor that identifies it, and write
+/// the judgment file only when something moved.
+///
+/// The judgment files name positions in files that get edited, and a stale
+/// position makes a suite measure the wrong line — or fail with a message that
+/// says the symbol vanished. Anchors turn that into a mechanical repair: this
+/// runs inside `update_baseline`, so regenerating the records after a fixture
+/// edit also fixes the judgments they were taken from.
+fn reconcile(corpus: &Corpus) -> Vec<Case> {
+    let path = judgments_path(corpus);
+    let original = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+    let mut cases = corpus.cases();
+    let mut moved = Vec::new();
+
+    for case in &mut cases {
+        let Some(anchor) = anchor_of(case).map(str::to_owned) else {
+            continue;
+        };
+        let file = corpus.root().join(&case.expected_path);
+        match locate(&file, &anchor, case.line) {
+            Some((line, ambiguous)) => {
+                if line != case.line {
+                    moved.push(format!(
+                        "{:?}: {}:{} -> {line}",
+                        case.query, case.expected_path, case.line
+                    ));
+                    case.line = line;
+                }
+                if ambiguous {
+                    eprintln!(
+                        "corpus {}: anchor {anchor:?} for {:?} appears more than once; \
+                         resolved to line {line}",
+                        corpus.name, case.query
+                    );
+                }
+            }
+            None => eprintln!(
+                "corpus {}: anchor {anchor:?} for {:?} is absent from {}; leaving line {}",
+                corpus.name,
+                case.query,
+                file.display(),
+                case.line
+            ),
+        }
+
+        for alternative in &mut case.alternatives {
+            let file = corpus.root().join(&alternative.expected_path);
+            if let Some((line, _)) = locate(&file, &alternative.anchor, alternative.line) {
+                if line != alternative.line {
+                    moved.push(format!(
+                        "{:?} (alternative): {}:{} -> {line}",
+                        case.query, alternative.expected_path, alternative.line
+                    ));
+                    alternative.line = line;
+                }
+            }
+        }
+    }
+
+    if !moved.is_empty() {
+        let text = serde_json::to_string_pretty(&cases).expect("judgments serialize");
+        std::fs::write(&path, format!("{text}\n")).expect("judgment file written");
+        eprintln!("{}: rewrote {} line(s)", path.display(), moved.len());
+        for entry in &moved {
+            eprintln!("  {entry}");
+        }
+    } else if original.trim_end() != serde_json::to_string_pretty(&cases).unwrap_or_default().trim_end() {
+        eprintln!(
+            "{}: no line moved, so the file was left alone",
+            path.display()
+        );
+    }
+    cases
+}
+
+/// Rewrite `tests/baseline-golden-*.json` from the current retrieval, and the
+/// judgment files from the anchors they record. Ignored by default, because
+/// updating the baseline is a reviewed decision, and because the parallel
+/// modules above must never race on the files.
 #[test]
 #[ignore = "rewrites the golden baseline records; run after reviewing a ranking change"]
 fn update_baseline() {
     let _ = cache_dir();
     for corpus in ALL_CORPORA {
+        // Judgments first: the golden records are measured from their lines.
+        let cases = reconcile(corpus);
         let (index, _) = build(corpus);
-        let golden = golden_for(corpus, &index, corpus.root().as_path());
+        let golden = golden_for(cases, &index, corpus.root().as_path());
         let path = golden_path(corpus);
         let text = serde_json::to_string_pretty(&golden).expect("golden records serialize");
         std::fs::write(&path, format!("{text}\n")).expect("golden records written");
         eprintln!("wrote {}", path.display());
+    }
+}
+
+/// Every anchor a judgment names must be findable in its file, or the mechanical
+/// repair above silently leaves a stale line in place.
+#[test]
+fn anchors_are_findable() {
+    for corpus in ALL_CORPORA {
+        let root = corpus.root();
+        for case in corpus.cases() {
+            let paths = std::iter::once((case.expected_path.clone(), anchor_of(&case)))
+                .chain(case.alternatives.iter().map(|a| (a.expected_path.clone(), Some(a.anchor.as_str()))));
+            for (path, anchor) in paths {
+                let Some(anchor) = anchor else { continue };
+                let file = root.join(&path);
+                assert!(
+                    locate(&file, anchor, case.line).is_some(),
+                    "{}: anchor {anchor:?} for {:?} is absent from {}",
+                    corpus.name,
+                    case.query,
+                    file.display()
+                );
+            }
+        }
     }
 }

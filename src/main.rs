@@ -47,6 +47,9 @@ struct SearchArgs {
     /// Emit one JSON object per query instead of text.
     #[arg(long)]
     json: bool,
+    /// Show every chunk, including repeats of a file already listed.
+    #[arg(long)]
+    all_chunks: bool,
     /// Print elapsed milliseconds to stderr (timing only).
     #[arg(long)]
     timing: bool,
@@ -69,6 +72,9 @@ struct BatchArgs {
     /// Emit one JSON object per query instead of text.
     #[arg(long)]
     json: bool,
+    /// Show every chunk, including repeats of a file already listed.
+    #[arg(long)]
+    all_chunks: bool,
 }
 
 #[derive(Args)]
@@ -145,6 +151,59 @@ impl Filter {
     }
 }
 
+/// How many candidates to fetch per wanted file when repeats are folded away.
+///
+/// Distinct files are what a reader spends a slot on, and a file's second chunk
+/// is usually a sibling of its first. Three is enough headroom for the repeats
+/// seen in practice without asking the index for a materially different query.
+const PER_FILE_PREFETCH: usize = 3;
+
+/// The first line of a chunk that declares something, for the index: comments
+/// and blank lines describe a chunk, the declaration identifies it.
+fn label(content: &str) -> String {
+    let line = content
+        .lines()
+        .map(str::trim)
+        .find(|line| {
+            !line.is_empty()
+                && !line.starts_with("//")
+                && !line.starts_with('#')
+                && !line.starts_with("/*")
+                && !line.starts_with('*')
+        })
+        .or_else(|| content.lines().map(str::trim).find(|line| !line.is_empty()))
+        .unwrap_or("");
+    let mut out: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    if out.chars().count() > 72 {
+        out = out.chars().take(69).collect::<String>() + "...";
+    }
+    out
+}
+
+/// Keeps the best chunk of each file, in rank order, up to `k` files.
+fn distinct_files(results: Vec<ExplainedResult>, k: usize) -> Vec<ExplainedResult> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut kept = Vec::new();
+    for item in results {
+        let path = &item.result.chunk.file_path;
+        if seen.iter().any(|p| p == path) {
+            continue;
+        }
+        seen.push(path.clone());
+        kept.push(item);
+        if kept.len() == k {
+            break;
+        }
+    }
+    kept
+}
+
+/// Prints the index, then the previews of the chunks it names.
+///
+/// The index comes first because a reader — most of all one piping through
+/// `head` — must be able to see where every hit is even when the previews are
+/// cut. Each hit costs one line here and a dozen below it, so the order decides
+/// whether ten hits are visible or four.
 fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
     if json {
         // Full breakdown so callers can audit ranking without re-running.
@@ -152,11 +211,39 @@ fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
         println!("{}", serde_json::to_string(&payload).unwrap_or_default());
         return;
     }
-    for item in results {
+    if results.is_empty() {
+        println!("no matches for {query}");
+        return;
+    }
+    // Scores are relative, not calibrated: the best hit is 100 and the rest are
+    // read against it. The raw values are ~0.01 and say nothing on their own.
+    let top = results
+        .iter()
+        .map(|item| item.result.score)
+        .fold(0.0_f32, f32::max);
+    let top = if top > 0.0 { top } else { 1.0 };
+
+    println!("{} hits for {query} (100 = best match):", results.len());
+    for (rank, item) in results.iter().enumerate() {
+        let result = &item.result;
+        let score = (result.score / top * 100.0).round() as i32;
+        println!(
+            "{:>2} {:>3}  {}:{}-{}  {}",
+            rank + 1,
+            score,
+            result.chunk.file_path,
+            result.chunk.start_line,
+            result.chunk.end_line,
+            label(&result.chunk.content)
+        );
+    }
+    println!();
+
+    for (rank, item) in results.iter().enumerate() {
         let result = &item.result;
         println!(
-            "{:.4} {}:{}-{}\n{}\n",
-            result.score,
+            "-- {} {}:{}-{}\n{}\n",
+            rank + 1,
             result.chunk.file_path,
             result.chunk.start_line,
             result.chunk.end_line,
@@ -176,7 +263,21 @@ fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
 fn run_search(index: &SearchIndex, args: SearchArgs, filter: SearchFilter) -> anyhow::Result<()> {
     let query = args.query;
     let started = std::time::Instant::now();
-    let results = index.search_explained(&query, args.top_k, filter)?;
+    // Text output folds repeats away, so it asks for headroom and trims to the
+    // requested file count. `--json` and `--all-chunks` report the ranking
+    // itself, so they ask for exactly what was asked for.
+    let folding = !args.json && !args.all_chunks;
+    let fetch = if folding {
+        args.top_k.saturating_mul(PER_FILE_PREFETCH)
+    } else {
+        args.top_k
+    };
+    let results = index.search_explained(&query, fetch, filter)?;
+    let results = if folding {
+        distinct_files(results, args.top_k)
+    } else {
+        results
+    };
     if args.timing {
         eprintln!("{:.1}ms\t{query}", started.elapsed().as_secs_f64() * 1000.0);
     }
@@ -187,13 +288,24 @@ fn run_search(index: &SearchIndex, args: SearchArgs, filter: SearchFilter) -> an
 fn run_batch(index: &SearchIndex, args: BatchArgs, filter: SearchFilter) -> anyhow::Result<()> {
     // First query includes model warm-up; later queries are the in-process
     // steady state used for timing.
+    let folding = !args.json && !args.all_chunks;
+    let fetch = if folding {
+        args.top_k.saturating_mul(PER_FILE_PREFETCH)
+    } else {
+        args.top_k
+    };
     for line in std::io::stdin().lock().lines() {
         let query = line?;
         if query.trim().is_empty() {
             continue;
         }
         let started = std::time::Instant::now();
-        let results = index.search_explained(&query, args.top_k, filter)?;
+        let results = index.search_explained(&query, fetch, filter)?;
+        let results = if folding {
+            distinct_files(results, args.top_k)
+        } else {
+            results
+        };
         if args.timing {
             eprintln!(
                 "{}ms\t{}",
@@ -370,13 +482,99 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{human_bytes, parse_target};
+    use super::{distinct_files, human_bytes, label, parse_target, PER_FILE_PREFETCH};
+    use onesearch::search::types::{
+        Chunk, ExplainedResult, MatchType, ScoreBreakdown, SearchResult, SourceType,
+    };
 
     #[test]
     fn human_bytes_steps_up_by_1024() {
         assert_eq!(human_bytes(512), "512 B");
         assert_eq!(human_bytes(1024), "1.0 KB");
         assert_eq!(human_bytes(27 * 1024 * 1024), "27.0 MB");
+    }
+
+    fn result(path: &str, start: u32, score: f32) -> ExplainedResult {
+        ExplainedResult {
+            result: SearchResult {
+                chunk: Chunk {
+                    content: String::new(),
+                    file_path: path.into(),
+                    source_type: SourceType::Code,
+                    start_line: start,
+                    end_line: start + 4,
+                    language: Some("ts".into()),
+                },
+                score,
+                match_type: MatchType::Semantic,
+            },
+            breakdown: ScoreBreakdown {
+                semantic_rank: Some(1),
+                lexical_rank: None,
+                semantic_rrf: score,
+                lexical_rrf: 0.0,
+                exact_definition_rrf: 0.0,
+                definition_boost: 1.0,
+                name_boost: 1.0,
+                noise_penalty: 1.0,
+                exact_definition: false,
+            },
+        }
+    }
+
+    /// A second chunk of a file already listed is a sibling, and spending one of
+    /// ten index lines on it costs a distinct file.
+    #[test]
+    fn folding_keeps_the_best_chunk_of_each_file() {
+        let folded = distinct_files(
+            vec![
+                result("a.ts", 1, 0.9),
+                result("b.ts", 1, 0.8),
+                result("a.ts", 40, 0.7),
+                result("c.ts", 1, 0.6),
+            ],
+            10,
+        );
+        let paths: Vec<&str> = folded
+            .iter()
+            .map(|item| item.result.chunk.file_path.as_str())
+            .collect();
+        assert_eq!(paths, ["a.ts", "b.ts", "c.ts"]);
+        // The kept chunk is the best-ranked one, not the first seen by line.
+        assert_eq!(folded[0].result.chunk.start_line, 1);
+    }
+
+    #[test]
+    fn folding_stops_at_the_requested_file_count() {
+        let folded = distinct_files(
+            (0..10).map(|i| result(&format!("f{i}.ts"), 1, 0.5)).collect(),
+            3,
+        );
+        assert_eq!(folded.len(), 3);
+        // The prefetch has to exceed the file count, or a folded repeat would
+        // leave the last slot empty rather than filled by the next file.
+        let repeated = distinct_files(
+            vec![
+                result("a.ts", 1, 0.9),
+                result("a.ts", 40, 0.8),
+                result("b.ts", 1, 0.7),
+                result("c.ts", 1, 0.6),
+            ],
+            3,
+        );
+        assert_eq!(repeated.len(), 3, "prefetch {PER_FILE_PREFETCH} fills 3 slots");
+    }
+
+    #[test]
+    fn the_index_names_a_declaration_rather_than_the_licence_header() {
+        let content = "// SPDX-License-Identifier: Apache-2.0\n// A note.\n\n/**\n * Docs.\n */\nexport function resolveAvailability(\n  parameters: SchedulingParameters\n): Interval[] {";
+        assert_eq!(label(content), "export function resolveAvailability(");
+    }
+
+    #[test]
+    fn a_chunk_of_only_comments_still_gets_a_label() {
+        assert_eq!(label("// only a comment\n// and another"), "// only a comment");
+        assert_eq!(label("   "), "");
     }
 
     #[test]

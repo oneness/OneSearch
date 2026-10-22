@@ -20,6 +20,10 @@ pub fn multiplier(path: &str) -> f32 {
         "example",
         "examples",
     ]) || in_dir(&["test", "tests", "testing", "__tests__", "spec", "specs"])
+        // Storybook stories and fixtures are read by tests and by nothing else,
+        // and they quote the domain's vocabulary closely enough to outrank the
+        // code a question is actually about.
+        || in_dir(&["stories", "storybook", "fixtures", "__fixtures__", "test-mocks"])
         || is_test_file(file);
 
     if peripheral || file.ends_with(".d.ts") {
@@ -36,7 +40,7 @@ fn is_test_file(file: &str) -> bool {
     if file.starts_with("test_") || file.starts_with("tests_") {
         return true;
     }
-    if file.contains(".test.") || file.contains(".spec.") {
+    if file.contains(".test.") || file.contains(".spec.") || file.contains(".stories.") {
         return true;
     }
     for suffix in [
@@ -105,6 +109,13 @@ pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty:
             | "adoc"
             | "txt"
             | "org"
+            // Stylesheets and images describe how code is shown, not what it
+            // does, and a landing page's class names repeat the domain's words.
+            | "css"
+            | "scss"
+            | "sass"
+            | "less"
+            | "svg"
     ) {
         base * 0.5
     } else {
@@ -181,8 +192,23 @@ mod path_tests {
             "a/b/spec/c.rb",
             "vendor/lib.rs",
             "generated/api.rs",
+            "src/stories/scheduling.ts",
+            "src/AppointmentFinder/Foo.stories.tsx",
+            "src/test-mocks/handlers.ts",
+            "tests/fixtures/practitioner.json.rs",
         ] {
             assert_eq!(multiplier(path), 0.3, "{path} should be damped");
+        }
+    }
+
+    #[test]
+    fn story_and_fixture_naming_does_not_damp_ordinary_source() {
+        for path in [
+            "src/Storyboard.tsx",
+            "src/fixture_loader.rs",
+            "src/stories_view.rs",
+        ] {
+            assert_eq!(multiplier(path), 1.0, "{path} should be untouched");
         }
     }
 

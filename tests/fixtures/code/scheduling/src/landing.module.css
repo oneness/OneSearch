@@ -1,0 +1,27 @@
+.landingSheet {
+  display: flex;
+}
+
+/* The marketing page names every scheduling concept, so its class names repeat
+   the words a question about the scheduler uses. */
+.availability {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+}
+
+.slotCapacity {
+  font-weight: 600;
+}
+
+.overbooking {
+  color: var(--mantine-color-orange-6);
+}
+
+.bufferBefore,
+.bufferAfter {
+  opacity: 0.6;
+}
+
+.alignedSlotTime {
+  border-left: 2px solid var(--mantine-color-blue-4);
+}
