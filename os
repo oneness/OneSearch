@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Resolve the binary from this script's own directory rather than a hardcoded
-# home path, so a checkout anywhere works. Prefer the release build; a debug
-# binary is ~4.6x slower and its timings describe the compiler.
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# Resolve this script's real location, following symlinks: `os` is usually a
+# symlink on PATH (e.g. ~/.local/bin/os -> repo/os), and dirname of the symlink
+# would point at the link's directory, not the checkout.
+source=${BASH_SOURCE[0]}
+while [[ -L $source ]]; do
+  dir=$(cd -P -- "$(dirname -- "$source")" && pwd)
+  source=$(readlink -- "$source")
+  [[ $source != /* ]] && source=$dir/$source
+done
+root=$(cd -P -- "$(dirname -- "$source")" && pwd)
+
+# Prefer the release build; a debug binary is ~4.6x slower and its timings
+# describe the compiler.
 for profile in release debug; do
   binary="$root/target/$profile/onesearch"
   if [[ -x $binary ]]; then
