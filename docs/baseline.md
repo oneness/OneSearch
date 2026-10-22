@@ -168,7 +168,7 @@ refuted.
   alone. Measured on a real checkout, 15 near-identical instruction `.md` files
   held 15 of the top 20 slots and pushed the correct source file to rank 29;
   excluding docs/config from the default scope moved it to rank 1 with no change
-  to any frozen suite. `--content docs|config|all` brings them back.
+  to any frozen suite. `--filter docs|config|all` brings them back.
 - **Test and peripheral paths are matched by path segment, not substring.** A
   relative path has no leading slash, so `tests/…` never matched `"/tests/"` and
   a root-level test file received no penalty at all. Matching whole segments and

@@ -9,7 +9,6 @@
 //! |---|---|---|
 //! | `ONELOOP_SEARCH_CACHE_DIR` | `~/.cache/onesearch` | where the snapshot lives |
 //! | `ONESEARCH_MODEL_PATH` | unset (Hub repository) | load a local model directory, e.g. a pinned revision |
-//! | `ONESEARCH_CONTENT` | code | which files a search may return: `code`, `docs`, `config`, `all` |
 //! | `ONESEARCH_PATH_TERMS` | on | index file stem and parent directory too |
 //! | `ONESEARCH_MIN_CANDIDATES` | 50 | candidate depth (25 for exact identifiers) |
 //! | `ONESEARCH_BM25_K1` / `ONESEARCH_BM25_B` | 1.2 / 0.9 | BM25 saturation and length norm |
@@ -30,7 +29,6 @@
 //! kept behind switches: measurement rejected them, file coherence most of all.
 //! The reasoning is recorded in `docs/baseline.md`.
 
-use crate::search::content::Content;
 use crate::search::index::bm25::Bm25Params;
 
 #[derive(Debug, Clone, Copy)]
@@ -45,8 +43,6 @@ pub struct Config {
     /// Candidate depth for exact identifier queries.
     pub symbol_candidates: usize,
     pub bm25: Bm25Params,
-    /// Which content kinds a search may return: code only by default.
-    pub content: Content,
     /// Overrides the semantic/lexical blend for every query class.
     pub alpha: Option<f32>,
 }
@@ -63,7 +59,6 @@ impl Default for Config {
             min_candidates: 50,
             symbol_candidates: 25,
             bm25: Bm25Params::default(),
-            content: Content::default(),
             alpha: None,
         }
     }
@@ -105,11 +100,6 @@ impl Config {
                     Bm25Params::default().plain_emphasis,
                 ),
             },
-            content: std::env::var("ONESEARCH_CONTENT")
-                .ok()
-                .as_deref()
-                .and_then(Content::parse)
-                .unwrap_or(default.content),
             alpha: std::env::var("ONESEARCH_ALPHA")
                 .ok()
                 .and_then(|value| value.parse().ok()),

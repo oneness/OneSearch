@@ -29,11 +29,10 @@ word, so `onesearch search "clear"` searches for it.
 `--repo-dir` is the code root and must be a Git checkout; it defaults to `.`.
 `--session-dir` is the directory of session logs and defaults to
 `<repo-dir>/.oneloop/sessions`; a relative override is taken from the repo dir.
-Both are global, so they may come before or after the subcommand. Filters are
-`code`, `session` or `all`. `--content` selects what counts as code within the
-repository: `code` (the default), `docs`, `config` or `all`. Documentation and
-configuration repeat a question's vocabulary and win on words alone, so they are
-searched only when asked for. `--explain` prints the 1-based semantic and lexical
+All three are global, so they may come before or after the subcommand.
+`--filter` chooses what may be returned: `code` (the default), `docs`, `config`, `session`
+or `all`. Documentation and configuration repeat a question's vocabulary and win
+on words alone, so they are searched only when asked for. `--explain` prints the 1-based semantic and lexical
 ranks, the fusion contributions and every multiplier behind a score — the score
 is a ranking value, not a probability. `--json` emits one object per query
 instead.
@@ -132,7 +131,6 @@ instead of mutating it.
 |---|---|---|
 | `ONELOOP_SEARCH_CACHE_DIR` | `~/.cache/onesearch` | where the snapshot lives (an empty value is ignored) |
 | `ONESEARCH_MODEL_PATH` | unset (Hub repository) | load a local model directory instead, e.g. a pinned revision |
-| `ONESEARCH_CONTENT` | `code` | which files a search may return: `code`, `docs`, `config`, `all` |
 | `ONESEARCH_PATH_TERMS` | on | index file stem and parent directory in the lexical index |
 | `ONESEARCH_ALPHA` | auto | semantic/lexical blend (0.3 identifiers, 0.4 questions) |
 | `ONESEARCH_MIN_CANDIDATES` | 50 | candidate depth for natural-language queries |

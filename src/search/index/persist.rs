@@ -448,14 +448,8 @@ fn reusable(
     (entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent()).then_some(entry)
 }
 
-/// Refresh with the configuration read from the environment.
 pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
-    refresh_with(corpus, Config::from_env())
-}
-
-/// Refresh with an explicit configuration, so a caller (the CLI) can override
-/// a knob such as the content scope without going through the environment.
-pub fn refresh_with(corpus: &Corpus, config: Config) -> Result<(SearchIndex, Stats)> {
+    let config = Config::from_env();
     let corpus = corpus.absolute();
     let fingerprint_hash = config_hash();
     let path = cache_path(&corpus);
@@ -669,6 +663,7 @@ pub fn refresh_with(corpus: &Corpus, config: Config) -> Result<(SearchIndex, Sta
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::filter::Filter;
     use crate::search::types::SourceType;
     use tempfile::tempdir;
 
@@ -908,8 +903,8 @@ mod tests {
         assert_eq!((second.reused, second.rebuilt, second.deleted), (1, 0, 0));
 
         for query in ["UniqueExample", "to_camel", "camel"] {
-            let before = fresh.search_explained(query, 5, None).unwrap();
-            let after = reused.search_explained(query, 5, None).unwrap();
+            let before = fresh.search_explained(query, 5, Filter::All).unwrap();
+            let after = reused.search_explained(query, 5, Filter::All).unwrap();
             assert_eq!(before.len(), after.len(), "{query}");
             for (a, b) in before.iter().zip(&after) {
                 assert_eq!(

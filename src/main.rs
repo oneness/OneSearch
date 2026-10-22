@@ -1,10 +1,9 @@
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use onesearch::search::{
-    config::Config,
-    content::Content,
+    filter::Filter as SearchFilter,
     index,
     index::SearchIndex,
-    types::{ExplainedResult, SearchResult, SourceType},
+    types::{ExplainedResult, SearchResult},
 };
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -24,12 +23,11 @@ struct Cli {
     /// A relative path is taken from `--repo-dir`.
     #[arg(long, global = true, value_name = "DIR")]
     session_dir: Option<PathBuf>,
-    /// Which content to search within code: `code`, `docs`, `config`, `all`.
-    /// Defaults to `code`, because a question about behaviour is almost always
-    /// a question about code; documentation and configuration repeat a
-    /// question's words and otherwise win on vocabulary alone.
-    #[arg(long, global = true, value_enum, value_name = "KIND")]
-    content: Option<ContentArg>,
+    /// Which chunks to search: `code` (the default), `docs`, `config`,
+    /// `session` or `all`. Documentation and configuration repeat a question's
+    /// words, so they are searched only when asked for.
+    #[arg(long, global = true, value_enum, default_value_t = Filter::Code)]
+    filter: Filter,
     /// A command is required, so a query is never mistaken for one: `clear`
     /// and `index` can exist without stealing the word from the search path.
     #[command(subcommand)]
@@ -43,9 +41,6 @@ struct SearchArgs {
     /// Maximum number of results to print.
     #[arg(long, short = 'k', default_value_t = 10)]
     top_k: usize,
-    /// Which chunks to search.
-    #[arg(long, value_enum, default_value_t = Filter::All)]
-    filter: Filter,
     /// Show semantic/lexical ranks and every score multiplier.
     #[arg(long)]
     explain: bool,
@@ -63,7 +58,7 @@ struct BatchArgs {
     #[arg(long, short = 'k', default_value_t = 10)]
     top_k: usize,
     /// Which chunks to search.
-    #[arg(long, value_enum, default_value_t = Filter::All)]
+    #[arg(long, value_enum, default_value_t = Filter::Code)]
     filter: Filter,
     /// Show semantic/lexical ranks and every score multiplier.
     #[arg(long)]
@@ -84,9 +79,6 @@ struct RelatedArgs {
     /// Maximum number of related chunks to print.
     #[arg(long, short = 'k', default_value_t = 5)]
     top_k: usize,
-    /// Which neighbours to consider.
-    #[arg(long, value_enum, default_value_t = Filter::Code)]
-    filter: Filter,
     /// Emit one JSON object instead of text.
     #[arg(long)]
     json: bool,
@@ -129,51 +121,26 @@ enum Command {
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 enum Filter {
-    /// Indexed repository files only.
-    Code,
-    /// OneLoop session logs only.
-    Session,
-    /// Code and session chunks together.
-    All,
-}
-
-impl Filter {
-    fn source_type(self) -> Option<SourceType> {
-        match self {
-            Filter::Code => Some(SourceType::Code),
-            Filter::Session => Some(SourceType::Session),
-            Filter::All => None,
-        }
-    }
-}
-
-#[derive(Clone, Copy, ValueEnum)]
-enum ContentArg {
-    /// Source code only (the default).
+    /// Source files only (the default).
     Code,
     /// Documentation and prose.
     Docs,
     /// Configuration and data files.
     Config,
-    /// Code, documentation and configuration.
+    /// OneLoop session logs only.
+    Session,
+    /// Everything the index holds.
     All,
 }
 
-impl ContentArg {
-    fn content(self) -> Content {
+impl Filter {
+    fn filter(self) -> SearchFilter {
         match self {
-            ContentArg::Code => Content::CODE,
-            ContentArg::Docs => Content {
-                code: false,
-                docs: true,
-                config: false,
-            },
-            ContentArg::Config => Content {
-                code: false,
-                docs: false,
-                config: true,
-            },
-            ContentArg::All => Content::ALL,
+            Filter::Code => SearchFilter::Code,
+            Filter::Docs => SearchFilter::Docs,
+            Filter::Config => SearchFilter::Config,
+            Filter::Session => SearchFilter::Session,
+            Filter::All => SearchFilter::All,
         }
     }
 }
@@ -206,10 +173,10 @@ fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
     }
 }
 
-fn run_search(index: &SearchIndex, args: SearchArgs) -> anyhow::Result<()> {
+fn run_search(index: &SearchIndex, args: SearchArgs, filter: SearchFilter) -> anyhow::Result<()> {
     let query = args.query;
     let started = std::time::Instant::now();
-    let results = index.search_explained(&query, args.top_k, args.filter.source_type())?;
+    let results = index.search_explained(&query, args.top_k, filter)?;
     if args.timing {
         eprintln!("{:.1}ms\t{query}", started.elapsed().as_secs_f64() * 1000.0);
     }
@@ -217,8 +184,7 @@ fn run_search(index: &SearchIndex, args: SearchArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn run_batch(index: &SearchIndex, args: BatchArgs) -> anyhow::Result<()> {
-    let filter = args.filter.source_type();
+fn run_batch(index: &SearchIndex, args: BatchArgs, filter: SearchFilter) -> anyhow::Result<()> {
     // First query includes model warm-up; later queries are the in-process
     // steady state used for timing.
     for line in std::io::stdin().lock().lines() {
@@ -283,7 +249,7 @@ fn parse_target(target: &str) -> anyhow::Result<(String, u32)> {
     Ok((path.to_owned(), line))
 }
 
-fn run_related(index: &SearchIndex, args: RelatedArgs) -> anyhow::Result<()> {
+fn run_related(index: &SearchIndex, args: RelatedArgs, filter: SearchFilter) -> anyhow::Result<()> {
     let (file_path, line) = parse_target(&args.target)?;
     let Some(seed) = index.resolve_chunk(&file_path, line) else {
         anyhow::bail!(
@@ -291,7 +257,7 @@ fn run_related(index: &SearchIndex, args: RelatedArgs) -> anyhow::Result<()> {
         );
     };
     let started = std::time::Instant::now();
-    let results = index.find_related(seed, args.top_k, args.filter.source_type())?;
+    let results = index.find_related(seed, args.top_k, filter)?;
     if args.timing {
         eprintln!(
             "{:.1}ms\trelated to {file_path}:{line}",
@@ -364,16 +330,13 @@ fn main() -> anyhow::Result<()> {
     };
     let repo_dir = cli.repo_dir.canonicalize()?;
     let corpus = index::persist::Corpus::checkout_with(&repo_dir, cli.session_dir);
-    let mut config = Config::from_env();
-    if let Some(content) = cli.content {
-        config.content = content.content();
-    }
     // `clear` is the one command that must not build the index it deletes, so it
     // is answered before the refresh every other command shares.
+    let filter = cli.filter.filter();
     let build_started = std::time::Instant::now();
     let (index, stats) = match &cli.command {
         Command::Clear(args) => return run_clear(&corpus, args),
-        _ => index::persist::refresh_with(&corpus, config)?,
+        _ => index::persist::refresh(&corpus)?,
     };
     let build = build_started.elapsed();
     match cli.command {
@@ -396,9 +359,9 @@ fn main() -> anyhow::Result<()> {
                 "Indexed {chunks} chunks in {seconds:.2}s (reused {reused} files, rebuilt {rebuilt}, deleted {deleted}{unreadable}); cache: {cache}"
             );
         }
-        Command::Search(args) => run_search(&index, args)?,
-        Command::Batch(args) => run_batch(&index, args)?,
-        Command::Related(args) => run_related(&index, args)?,
+        Command::Search(args) => run_search(&index, args, filter)?,
+        Command::Batch(args) => run_batch(&index, args, filter)?,
+        Command::Related(args) => run_related(&index, args, filter)?,
         // Answered above, before anything was built.
         Command::Clear(_) => unreachable!(),
     }
@@ -536,6 +499,28 @@ mod tests {
                 _ => panic!("{name} did not dispatch to `related`"),
             }
         }
+    }
+
+    /// `--filter` is global, so it is listed in the top-level help and may
+    /// appear before or after the subcommand.
+    #[test]
+    fn filter_is_global_and_defaults_to_code() {
+        use super::Cli;
+        use clap::{CommandFactory, Parser};
+        use onesearch::search::filter::Filter as SearchFilter;
+
+        let help = Cli::command().render_help().to_string();
+        assert!(help.contains("--filter"), "top-level help lists --filter");
+
+        let cli = Cli::try_parse_from(["onesearch", "search", "q"]).unwrap();
+        assert_eq!(cli.filter.filter(), SearchFilter::Code);
+        let cli = Cli::try_parse_from(["onesearch", "--filter", "docs", "search", "q"]).unwrap();
+        assert_eq!(cli.filter.filter(), SearchFilter::Docs);
+        let cli = Cli::try_parse_from(["onesearch", "search", "q", "--filter", "all"]).unwrap();
+        assert_eq!(cli.filter.filter(), SearchFilter::All);
+        let cli =
+            Cli::try_parse_from(["onesearch", "related", "a.rs:1", "--filter", "session"]).unwrap();
+        assert_eq!(cli.filter.filter(), SearchFilter::Session);
     }
 
     #[test]

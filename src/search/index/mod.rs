@@ -7,7 +7,9 @@ pub mod vectors;
 
 use crate::search::{
     config::Config,
-    embed, ranking,
+    embed,
+    filter::Filter,
+    ranking,
     types::{Chunk, ExplainedResult, MatchType, ScoreBreakdown, SearchResult, SourceType},
 };
 use crate::timing::Timer;
@@ -296,36 +298,18 @@ impl SearchIndex {
         self.vectors.search(query, k)
     }
 
-    /// The source filter and the content filter together.
-    ///
-    /// Session logs are never subject to the content split. Documentation and
-    /// configuration are returned only when the scope asks for them, because
-    /// they repeat a question's vocabulary and otherwise outrank the code it is
-    /// asking about.
-    fn allowed(&self, id: usize, filter: Option<SourceType>) -> bool {
-        let chunk = &self.chunks[id];
-        let source = match filter {
-            None => true,
-            Some(SourceType::Code) => chunk.source_type == SourceType::Code,
-            Some(SourceType::Session) => chunk.source_type == SourceType::Session,
-        };
-        source
-            && (chunk.source_type == SourceType::Session
-                || self.config.content.allows(&chunk.file_path))
-    }
-
     /// Raw retrieval ranks before fusion and reranking. None means the chunk
     /// was absent from the requested candidate depth, not absent from the index.
     pub fn candidate_ranks(
         &self,
         query: &str,
-        filter: Option<SourceType>,
+        filter: Filter,
         depth: usize,
     ) -> Result<Vec<CandidateRank>> {
         if depth == 0 || self.chunks.is_empty() {
             return Ok(Vec::new());
         }
-        let allowed = |id: usize| self.allowed(id, filter);
+        let allowed = |id: usize| filter.allows(&self.chunks[id]);
         let vector = embed::encode(&[query.to_owned()])?.remove(0);
         // Fetch all, then filter, so the ranks describe the selected source.
         let semantic = self
@@ -354,12 +338,7 @@ impl SearchIndex {
             .collect())
     }
 
-    pub fn search(
-        &self,
-        query: &str,
-        top_k: usize,
-        filter: Option<SourceType>,
-    ) -> Result<Vec<SearchResult>> {
+    pub fn search(&self, query: &str, top_k: usize, filter: Filter) -> Result<Vec<SearchResult>> {
         Ok(self
             .search_explained(query, top_k, filter)?
             .into_iter()
@@ -405,7 +384,7 @@ impl SearchIndex {
         &self,
         seed: usize,
         top_k: usize,
-        filter: Option<SourceType>,
+        filter: Filter,
     ) -> Result<Vec<SearchResult>> {
         if top_k == 0 || self.chunks.is_empty() {
             return Ok(Vec::new());
@@ -418,7 +397,7 @@ impl SearchIndex {
                 .language
                 .as_deref()
                 .is_none_or(|language| self.chunks[id].language.as_deref() == Some(language));
-            self.allowed(id, filter) && same_language
+            filter.allows(&self.chunks[id]) && same_language
         };
         Ok(self
             .vectors
@@ -440,7 +419,7 @@ impl SearchIndex {
         &self,
         query: &str,
         top_k: usize,
-        filter: Option<SourceType>,
+        filter: Filter,
     ) -> Result<Vec<ExplainedResult>> {
         if top_k == 0 || self.chunks.is_empty() {
             return Ok(vec![]);
@@ -450,7 +429,7 @@ impl SearchIndex {
         let encode_phase = Timer::new("encode query", self.config.timing);
         let query_vec = embed::encode(&[query.to_owned()])?.remove(0);
         drop(encode_phase);
-        let allowed = |id: usize| self.allowed(id, filter);
+        let allowed = |id: usize| filter.allows(&self.chunks[id]);
         let limit = self.chunks.len();
         // Candidate depth is a property of the query class, not of how many
         // results the caller asked for: otherwise the same query ranks its
@@ -470,7 +449,7 @@ impl SearchIndex {
             // BM25 does).
             .semantic_candidates(
                 &query_vec,
-                if filter.is_some() || self.config.content.restricts() {
+                if filter.restricts() {
                     limit
                 } else {
                     candidate_limit
@@ -673,7 +652,7 @@ mod related_tests {
             ],
             vec![axis(0), near(0), axis(9), axis(0)],
         );
-        let results = index.find_related(0, 10, Some(SourceType::Code)).unwrap();
+        let results = index.find_related(0, 10, Filter::Code).unwrap();
         let paths: Vec<&str> = results.iter().map(|r| r.chunk.file_path.as_str()).collect();
         assert_eq!(paths, vec!["b.rs", "c.rs"]);
         assert!(results.iter().all(|r| r.match_type == MatchType::Related));
@@ -709,12 +688,10 @@ mod related_tests {
             ],
             vec![axis(0), near(0), near(1)],
         );
-        let sessions = index
-            .find_related(0, 10, Some(SourceType::Session))
-            .unwrap();
+        let sessions = index.find_related(0, 10, Filter::Session).unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].chunk.file_path, "other.jsonl");
-        let code = index.find_related(0, 10, Some(SourceType::Code)).unwrap();
+        let code = index.find_related(0, 10, Filter::Code).unwrap();
         assert_eq!(code.len(), 1);
         assert_eq!(code[0].chunk.file_path, "a.rs");
     }
@@ -723,10 +700,13 @@ mod related_tests {
     fn find_related_handles_empty_and_out_of_range_seeds() {
         let index = build(vec![spanning("a.rs", 1, 1)], vec![axis(0)]);
         assert!(
-            index.find_related(0, 0, None).unwrap().is_empty(),
+            index.find_related(0, 0, Filter::All).unwrap().is_empty(),
             "top_k 0"
         );
-        assert!(index.find_related(7, 5, None).is_err(), "seed out of range");
+        assert!(
+            index.find_related(7, 5, Filter::All).is_err(),
+            "seed out of range"
+        );
     }
 }
 

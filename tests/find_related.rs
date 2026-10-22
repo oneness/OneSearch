@@ -7,6 +7,7 @@
 //! descend, the seed is excluded — rather than an exact ordering, so they do not
 //! depend on chunk ids.
 use onesearch::search::{
+    filter::Filter,
     index::persist,
     types::{Chunk, SourceType},
 };
@@ -101,7 +102,7 @@ fn find_related_returns_the_expected_neighbours() {
             });
         let seed_chunk = &index.chunks[seed];
         let results = index
-            .find_related(seed, judgment.top_k, Some(SourceType::Code))
+            .find_related(seed, judgment.top_k, Filter::Code)
             .unwrap();
 
         // Invariants independent of the fixture's content.

@@ -16,8 +16,8 @@
 
 use onesearch::search::{
     embed,
+    filter::Filter,
     index::{persist, SearchIndex},
-    types::SourceType,
 };
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -49,7 +49,7 @@ fn percentile(sorted: &[f64], fraction: f64) -> f64 {
 fn measure(index: &SearchIndex, query: &str) -> f64 {
     let started = Instant::now();
     let results = index
-        .search(query, 5, Some(SourceType::Code))
+        .search(query, 5, Filter::Code)
         .expect("search succeeds");
     assert!(!results.is_empty(), "{query:?} returned nothing");
     started.elapsed().as_secs_f64() * 1000.0

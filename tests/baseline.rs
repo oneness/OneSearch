@@ -79,6 +79,7 @@
 
 use onesearch::search::{
     answer, embed,
+    filter::Filter,
     index::{persist, SearchIndex},
     types::{Chunk, SearchResult, SourceType},
 };
@@ -431,10 +432,10 @@ fn check_judgments(corpus: &Corpus) {
 /// before we tune them away.
 /// The filter a case names. Panics on an unknown source so a typo cannot
 /// silently search the wrong corpus.
-fn source_filter(case: &Case) -> Option<SourceType> {
+fn source_filter(case: &Case) -> Filter {
     match case.source.as_str() {
-        "code" => Some(SourceType::Code),
-        "session" => Some(SourceType::Session),
+        "code" => Filter::Code,
+        "session" => Filter::Session,
         other => panic!("unknown source {other}"),
     }
 }
@@ -505,7 +506,7 @@ fn check_symbols(corpus: &Corpus, index: &SearchIndex, root: &Path) {
     {
         let case = &judgment.case;
         let results = index
-            .search(&case.query, 1, Some(SourceType::Code))
+            .search(&case.query, 1, Filter::Code)
             .expect("search succeeds");
         assert_eq!(
             judgment.primary_rank(&results),
@@ -523,7 +524,7 @@ fn check_symbols(corpus: &Corpus, index: &SearchIndex, root: &Path) {
 /// Diagnose *why* a judged NL target loses: whether it is indexed at all, where
 /// it sits in the raw semantic and lexical lists, and where it finally lands.
 fn diagnose(corpus: &Corpus, index: &SearchIndex, root: &Path) {
-    let filter = Some(SourceType::Code);
+    let filter = Filter::Code;
     for judgment in judgments(corpus, root)
         .iter()
         .filter(|judgment| judgment.case.kind == "natural-language")
