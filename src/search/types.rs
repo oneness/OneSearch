@@ -38,6 +38,9 @@ pub struct ScoreBreakdown {
     /// Synthetic exact-definition candidate contribution, not a lexical rank.
     pub exact_definition_rrf: f32,
     pub definition_boost: f32,
+    /// Boost for a question whose topic terms appear in the declaration's own
+    /// name. 1.0 unless it fires.
+    pub name_boost: f32,
     pub noise_penalty: f32,
     /// Candidate entered via exact declaration lookup rather than top-N retrieval.
     pub exact_definition: bool,
@@ -47,6 +50,7 @@ impl ScoreBreakdown {
     pub fn score(&self) -> f32 {
         (self.semantic_rrf + self.lexical_rrf + self.exact_definition_rrf)
             * self.definition_boost
+            * self.name_boost
             * self.noise_penalty
     }
 }

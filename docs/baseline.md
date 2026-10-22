@@ -143,7 +143,7 @@ so a later reader does not re-litigate them, or re-add something already
 refuted.
 
 - **Chunking: top-level definitions, ~750 chars, line fallback.** A recursive
-  AST grouping (Semble's shape) was prototyped and reverted: it improved one
+  AST grouping was prototyped and reverted: it improved one
   corpus's acceptable top-5 (14/15 → 15/15) but cost two corpora's acceptable
   top-1 (rust 19/20 → 17/20, cross-platform 19/20 → 18/20).
 - **Chunk size 750.** A sweep to 250 chars looked like a large gain under
@@ -157,8 +157,33 @@ refuted.
   the most but loses top-1, 0.4 was taken because it also helped the more
   paraphrase-like cases.
 - **Candidate depth 25 symbol / 50 natural language.** Raising the
-  natural-language minimum from 25 to 50 improved a corpus's top-5; 100 let an
-  unrelated symbol outrank its definition.
+  natural-language minimum from 25 to 50 improved a corpus's top-5. A deeper
+  pool (200) was measured on the held-out checkout: it recovers four answers,
+  but at ranks 106–180, so it changes no top-10 result and was not kept. Exact
+  identifiers stay at 25, where a deeper pool lets an unrelated declaration
+  outrank its definition.
+
+- **Documentation and configuration are out of scope by default.** A question
+  repeats the words of the docs that describe it, so docs win on vocabulary
+  alone. Measured on a real checkout, 15 near-identical instruction `.md` files
+  held 15 of the top 20 slots and pushed the correct source file to rank 29;
+  excluding docs/config from the default scope moved it to rank 1 with no change
+  to any frozen suite. `--content docs|config|all` brings them back.
+- **Test and peripheral paths are matched by path segment, not substring.** A
+  relative path has no leading slash, so `tests/…` never matched `"/tests/"` and
+  a root-level test file received no penalty at all. Matching whole segments and
+  cross-language test filename patterns penalises it at 0.3, like the other
+  peripheral directories.
+
+- **A question that names a definition gets a boost for it.** Topic terms of a
+  natural-language question (stopwords removed) that appear in the enclosing
+  declaration's *name* multiply the score by `1 + 0.25 * matched/terms`, and only
+  when at least two terms match. On a real checkout, a question naming what a
+  function does ranked a docstring-heavy sibling above it; the boost moved the
+  named function to rank 1 and lifted one swift-js case (primary 19→20), at the
+  cost of one rust alternative slipping 2→3 while its judged primary rose from
+  unranked to 7. It fires rarely: on one of four spot-check queries.
+
 - **Query term-frequency weighting and the launch/config metadata penalty are
   on**, and the penalty extends to documentation extensions (`md`, `mdx`,
   `rst`, `adoc`, `txt`, `org`): documentation repeats a question's vocabulary

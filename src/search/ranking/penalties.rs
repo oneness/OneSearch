@@ -1,27 +1,74 @@
 use crate::search::types::Chunk;
 
 pub fn multiplier(path: &str) -> f32 {
-    let lower = path.to_lowercase();
-    if [
-        "/legacy/",
-        "/compat/",
-        "/generated/",
-        "/vendor/",
-        "/target/",
-    ]
-    .iter()
-    .any(|p| lower.contains(p))
-        || lower.ends_with(".d.ts")
-    {
+    let normalised = path.replace('\\', "/").to_lowercase();
+    let mut segments: Vec<&str> = normalised.split('/').filter(|s| !s.is_empty()).collect();
+    let file = segments.pop().unwrap_or("");
+    let in_dir = |names: &[&str]| segments.iter().any(|segment| names.contains(segment));
+
+    // Directories whose contents are not the code being searched: shims, build
+    // output, examples and tests. Matched as whole path components, so a
+    // root-level `tests/` counts — a substring test misses it, because the
+    // relative path has no leading slash.
+    let peripheral = in_dir(&[
+        "legacy",
+        "_compat",
+        "compat",
+        "generated",
+        "vendor",
+        "target",
+        "example",
+        "examples",
+    ]) || in_dir(&["test", "tests", "testing", "__tests__", "spec", "specs"])
+        || is_test_file(file);
+
+    if peripheral || file.ends_with(".d.ts") {
         0.3
-    } else if ["/test/", "/tests/", "/spec/", "_test.", ".test."]
-        .iter()
-        .any(|p| lower.contains(p))
-    {
-        0.5
     } else {
         1.0
     }
+}
+
+/// Test files by name, across the languages this tool indexes. Anchored on the
+/// file name, so `contest.py` is not a test and `tests/` is handled by the
+/// directory check.
+fn is_test_file(file: &str) -> bool {
+    if file.starts_with("test_") || file.starts_with("tests_") {
+        return true;
+    }
+    if file.contains(".test.") || file.contains(".spec.") {
+        return true;
+    }
+    for suffix in [
+        "_test.py",
+        "_test.go",
+        "_test.rb",
+        "_test.c",
+        "_test.cpp",
+        "_test.lua",
+        "_test.dart",
+        "_spec.rb",
+        "_spec.lua",
+        "_spec.rs",
+    ] {
+        if file.ends_with(suffix) {
+            return true;
+        }
+    }
+    // Class-based test naming: FooTest.java, FooTests.kt/swift/cs/scala.
+    let Some((stem, extension)) = file.rsplit_once('.') else {
+        return false;
+    };
+    if !matches!(
+        extension,
+        "java" | "kt" | "swift" | "cs" | "scala" | "dart" | "php"
+    ) {
+        return false;
+    }
+    stem.ends_with("test")
+        || stem.ends_with("tests")
+        || stem.ends_with("spec")
+        || stem.ends_with("suite")
 }
 
 /// Penalty for text that describes code rather than being it — launchers, build
@@ -112,5 +159,43 @@ mod tests {
             ),
             1.0
         );
+    }
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    #[test]
+    fn test_paths_are_found_at_the_root_and_in_any_language() {
+        for path in [
+            "tests/index/test_index.py",
+            "test/foo.rs",
+            "src/tests/mod.rs",
+            "pkg/__tests__/a.ts",
+            "test_helpers.go",
+            "foo_test.go",
+            "foo.test.tsx",
+            "FooTests.java",
+            "src/FooSpec.kt",
+            "a/b/spec/c.rb",
+            "vendor/lib.rs",
+            "generated/api.rs",
+        ] {
+            assert_eq!(multiplier(path), 0.3, "{path} should be damped");
+        }
+    }
+
+    #[test]
+    fn ordinary_source_is_not_mistaken_for_a_test() {
+        for path in [
+            "src/index/index.py",
+            "contest.py",
+            "src/utils/attest.py",
+            "src/specification.rs",
+            "src/testing_utils.rs",
+        ] {
+            assert_eq!(multiplier(path), 1.0, "{path} should be untouched");
+        }
     }
 }

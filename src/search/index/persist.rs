@@ -448,8 +448,14 @@ fn reusable(
     (entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent()).then_some(entry)
 }
 
+/// Refresh with the configuration read from the environment.
 pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
-    let config = Config::from_env();
+    refresh_with(corpus, Config::from_env())
+}
+
+/// Refresh with an explicit configuration, so a caller (the CLI) can override
+/// a knob such as the content scope without going through the environment.
+pub fn refresh_with(corpus: &Corpus, config: Config) -> Result<(SearchIndex, Stats)> {
     let corpus = corpus.absolute();
     let fingerprint_hash = config_hash();
     let path = cache_path(&corpus);

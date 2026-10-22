@@ -296,6 +296,24 @@ impl SearchIndex {
         self.vectors.search(query, k)
     }
 
+    /// The source filter and the content filter together.
+    ///
+    /// Session logs are never subject to the content split. Documentation and
+    /// configuration are returned only when the scope asks for them, because
+    /// they repeat a question's vocabulary and otherwise outrank the code it is
+    /// asking about.
+    fn allowed(&self, id: usize, filter: Option<SourceType>) -> bool {
+        let chunk = &self.chunks[id];
+        let source = match filter {
+            None => true,
+            Some(SourceType::Code) => chunk.source_type == SourceType::Code,
+            Some(SourceType::Session) => chunk.source_type == SourceType::Session,
+        };
+        source
+            && (chunk.source_type == SourceType::Session
+                || self.config.content.allows(&chunk.file_path))
+    }
+
     /// Raw retrieval ranks before fusion and reranking. None means the chunk
     /// was absent from the requested candidate depth, not absent from the index.
     pub fn candidate_ranks(
@@ -307,11 +325,7 @@ impl SearchIndex {
         if depth == 0 || self.chunks.is_empty() {
             return Ok(Vec::new());
         }
-        let allowed = |id: usize| match filter {
-            None => true,
-            Some(SourceType::Code) => self.chunks[id].source_type == SourceType::Code,
-            Some(SourceType::Session) => self.chunks[id].source_type == SourceType::Session,
-        };
+        let allowed = |id: usize| self.allowed(id, filter);
         let vector = embed::encode(&[query.to_owned()])?.remove(0);
         // Fetch all, then filter, so the ranks describe the selected source.
         let semantic = self
@@ -400,16 +414,11 @@ impl SearchIndex {
         let target = &self.chunks[seed];
         let query = embed::encode(std::slice::from_ref(&target.content))?.remove(0);
         let allowed = |id: usize| {
-            let same_source = match filter {
-                None => true,
-                Some(SourceType::Code) => self.chunks[id].source_type == SourceType::Code,
-                Some(SourceType::Session) => self.chunks[id].source_type == SourceType::Session,
-            };
             let same_language = target
                 .language
                 .as_deref()
                 .is_none_or(|language| self.chunks[id].language.as_deref() == Some(language));
-            same_source && same_language
+            self.allowed(id, filter) && same_language
         };
         Ok(self
             .vectors
@@ -441,11 +450,7 @@ impl SearchIndex {
         let encode_phase = Timer::new("encode query", self.config.timing);
         let query_vec = embed::encode(&[query.to_owned()])?.remove(0);
         drop(encode_phase);
-        let allowed = |id: usize| match filter {
-            None => true,
-            Some(SourceType::Code) => self.chunks[id].source_type == SourceType::Code,
-            Some(SourceType::Session) => self.chunks[id].source_type == SourceType::Session,
-        };
+        let allowed = |id: usize| self.allowed(id, filter);
         let limit = self.chunks.len();
         // Candidate depth is a property of the query class, not of how many
         // results the caller asked for: otherwise the same query ranks its
@@ -460,11 +465,12 @@ impl SearchIndex {
             });
         let scan_phase = Timer::new("semantic scan", self.config.timing);
         let sem: Vec<_> = self
-            // Select from the whole corpus before truncating, so a source
-            // filter still receives its own top candidates (as BM25 does).
+            // Select from the whole corpus before truncating, so a filter —
+            // source or content — still receives its own top candidates (as
+            // BM25 does).
             .semantic_candidates(
                 &query_vec,
-                if filter.is_some() {
+                if filter.is_some() || self.config.content.restricts() {
                     limit
                 } else {
                     candidate_limit
@@ -493,6 +499,7 @@ impl SearchIndex {
             lexical_rrf: 0.0,
             exact_definition_rrf: 0.0,
             definition_boost: 1.0,
+            name_boost: 1.0,
             noise_penalty: 1.0,
             exact_definition: false,
         };
@@ -528,6 +535,7 @@ impl SearchIndex {
             .map(|(id, mut breakdown)| {
                 let chunk = &self.chunks[id];
                 breakdown.definition_boost = ranking::boosting::definition_multiplier(query, chunk);
+                breakdown.name_boost = ranking::boosting::name_match_multiplier(query, chunk);
                 let natural_language = query.split_whitespace().count() > 1;
                 breakdown.noise_penalty = ranking::penalties::noise_multiplier(
                     chunk,

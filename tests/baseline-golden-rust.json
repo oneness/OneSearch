@@ -119,8 +119,8 @@
     {
       "query": "how is system prompt built",
       "primary": "src/config.rs:53-63",
-      "primary_rank": null,
-      "acceptable_rank": 2
+      "primary_rank": 7,
+      "acceptable_rank": 3
     }
   ]
 }

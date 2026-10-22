@@ -1,3 +1,4 @@
+use crate::search::index::bm25;
 use crate::search::types::Chunk;
 
 /// For an explicit identifier query, consider declarations throughout the
@@ -42,33 +43,99 @@ pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
         return 1.0;
     }
     for line in chunk.content.lines() {
-        let words: Vec<_> = line.split_whitespace().collect();
-        for pair in words.windows(2) {
-            // Lisp-family declarations are parenthesised: `(defmacro name`.
-            if !matches!(
-                pair[0].trim_start_matches('('),
-                "fn" | "def" | "class" | "struct" | "trait" | "interface" | "function" | "enum"
-                    // Elisp
-                    | "defmacro" | "defun" | "defvar" | "defcustom"
-                    // Swift
-                    | "func" | "protocol" | "extension" | "actor"
-            ) {
-                continue;
-            }
-            let name = pair[1]
-                .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '/' | '-'))
-                .next()
-                .unwrap_or("");
-            if !name.is_empty() && name == target {
-                // Several modules may declare the same name (a public API and a
-                // private twin). Prefer the exported one, which is what a symbol
-                // lookup is normally after.
-                let exported = line.contains("pub ") || line.trim_start().starts_with("export ");
-                return if exported { 3.0 } else { 2.0 };
-            }
+        let Some(name) = declaration_name(line) else {
+            continue;
+        };
+        if name == target {
+            // Several modules may declare the same name (a public API and a
+            // private twin). Prefer the exported one, which is what a symbol
+            // lookup is normally after.
+            let exported = line.contains("pub ") || line.trim_start().starts_with("export ");
+            return if exported { 3.0 } else { 2.0 };
         }
     }
     1.0
+}
+
+/// The identifier a declaration line introduces, if it is one.
+fn declaration_name(line: &str) -> Option<&str> {
+    let words: Vec<_> = line.split_whitespace().collect();
+    for pair in words.windows(2) {
+        // Lisp-family declarations are parenthesised: `(defmacro name`.
+        if !matches!(
+            pair[0].trim_start_matches('('),
+            "fn" | "def" | "class" | "struct" | "trait" | "interface" | "function" | "enum"
+                // Elisp
+                | "defmacro" | "defun" | "defvar" | "defcustom"
+                // Swift
+                | "func" | "protocol" | "extension" | "actor"
+        ) {
+            continue;
+        }
+        let name = pair[1]
+            .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '/' | '-'))
+            .next()
+            .unwrap_or("");
+        if !name.is_empty() {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Words that carry no topic, so a match on one is not evidence.
+const STOPWORDS: &[&str] = &[
+    "a", "an", "and", "are", "as", "at", "be", "by", "can", "do", "does", "for", "from", "how",
+    "i", "in", "is", "it", "of", "on", "or", "that", "the", "this", "to", "was", "we", "what",
+    "when", "where", "which", "who", "why", "with", "you",
+];
+
+/// Topic terms of a natural-language question, lowercased and de-duplicated.
+fn content_terms(query: &str) -> Vec<String> {
+    let mut terms: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .filter(|word| !STOPWORDS.contains(&word.as_str()))
+        .collect();
+    terms.sort();
+    terms.dedup();
+    terms
+}
+
+/// Boost a chunk whose *own definition name* already says what the question
+/// asks about.
+///
+/// A natural-language question gets no credit today for naming the thing it is
+/// looking for: "how does semantic search work" matches a docstring-heavy
+/// neighbour better than `_search_semantic`, because the docstring repeats the
+/// question's words while the function name only contains two of them. This
+/// rewards the name.
+///
+/// It needs at least two topic terms to fire, so a single common word
+/// (`search`, `load`) cannot lift a chunk on its own.
+pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {
+    if !is_source_file(&chunk.file_path, chunk.source_type) {
+        return 1.0;
+    }
+    let terms = content_terms(query);
+    if terms.len() < 2 {
+        return 1.0;
+    }
+    let Some(name) = chunk.content.lines().find_map(declaration_name) else {
+        return 1.0;
+    };
+    let mut components: Vec<String> = bm25::tokenize(name);
+    components.sort();
+    components.dedup();
+    let matched = terms
+        .iter()
+        .filter(|term| components.iter().any(|component| component == *term))
+        .count();
+    if matched < 2 {
+        return 1.0;
+    }
+    1.0 + 0.25 * (matched as f32 / terms.len() as f32)
 }
 
 /// Whether a path is source code we can call a declaration in. Documentation and
@@ -108,4 +175,58 @@ pub fn is_source_file(file_path: &str, source_type: crate::search::types::Source
             | "sh"
             | "bash"
     )
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+    use crate::search::types::SourceType;
+
+    fn chunk(path: &str, content: &str) -> Chunk {
+        Chunk {
+            file_path: path.into(),
+            source_type: SourceType::Code,
+            content: content.into(),
+            start_line: 1,
+            end_line: 2,
+            language: Some("py".into()),
+        }
+    }
+
+    #[test]
+    fn a_question_naming_the_definition_is_boosted() {
+        let target = chunk(
+            "src/search.py",
+            "def _search_semantic(query):\n    return query\n",
+        );
+        let multiplier = name_match_multiplier("how does semantic search works", &target);
+        assert!(multiplier > 1.0, "expected a boost, got {multiplier}");
+
+        let sibling = chunk("src/search.py", "def search(query):\n    return query\n");
+        assert_eq!(
+            name_match_multiplier("how does semantic search works", &sibling),
+            1.0,
+            "one matching topic term is not enough"
+        );
+    }
+
+    #[test]
+    fn one_topic_term_is_not_enough_and_docs_are_exempt() {
+        let target = chunk("src/search.py", "def search_semantic(query):\n    pass\n");
+        // A single-word question never boosts, even when the name matches.
+        assert_eq!(name_match_multiplier("search", &target), 1.0);
+        // One matching term out of two is not enough either.
+        assert_eq!(
+            name_match_multiplier("how does search behave", &target),
+            1.0
+        );
+        // Both terms match, so this one does fire.
+        assert!(name_match_multiplier("how does semantic search work", &target) > 1.0);
+        // Documentation is not a declaration, however well its name matches.
+        let docs = chunk("docs/search.md", "def search_semantic(query):\n    pass\n");
+        assert_eq!(
+            name_match_multiplier("how does semantic search work", &docs),
+            1.0
+        );
+    }
 }

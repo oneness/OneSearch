@@ -89,7 +89,7 @@
     {
       "query": "where is the config file path resolved",
       "primary": "linux/src/config.rs:78-91",
-      "primary_rank": null,
+      "primary_rank": 6,
       "acceptable_rank": 1
     }
   ]

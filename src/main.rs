@@ -1,5 +1,7 @@
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
 use onesearch::search::{
+    config::Config,
+    content::Content,
     index,
     index::SearchIndex,
     types::{ExplainedResult, SearchResult, SourceType},
@@ -22,6 +24,12 @@ struct Cli {
     /// A relative path is taken from `--repo-dir`.
     #[arg(long, global = true, value_name = "DIR")]
     session_dir: Option<PathBuf>,
+    /// Which content to search within code: `code`, `docs`, `config`, `all`.
+    /// Defaults to `code`, because a question about behaviour is almost always
+    /// a question about code; documentation and configuration repeat a
+    /// question's words and otherwise win on vocabulary alone.
+    #[arg(long, global = true, value_enum, value_name = "KIND")]
+    content: Option<ContentArg>,
     /// A command is required, so a query is never mistaken for one: `clear`
     /// and `index` can exist without stealing the word from the search path.
     #[command(subcommand)]
@@ -139,6 +147,37 @@ impl Filter {
     }
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum ContentArg {
+    /// Source code only (the default).
+    Code,
+    /// Documentation and prose.
+    Docs,
+    /// Configuration and data files.
+    Config,
+    /// Code, documentation and configuration.
+    All,
+}
+
+impl ContentArg {
+    fn content(self) -> Content {
+        match self {
+            ContentArg::Code => Content::CODE,
+            ContentArg::Docs => Content {
+                code: false,
+                docs: true,
+                config: false,
+            },
+            ContentArg::Config => Content {
+                code: false,
+                docs: false,
+                config: true,
+            },
+            ContentArg::All => Content::ALL,
+        }
+    }
+}
+
 fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
     if json {
         // Full breakdown so callers can audit ranking without re-running.
@@ -159,9 +198,9 @@ fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
         if explain {
             let b = &item.breakdown;
             println!(
-                "  score = (semantic_rrf {:.6} [rank {:?}] + lexical_rrf {:.6} [rank {:?}] + exact_definition {:.6}) × definition {:.1} × noise {:.1}\n",
+                "  score = (semantic_rrf {:.6} [rank {:?}] + lexical_rrf {:.6} [rank {:?}] + exact_definition {:.6}) × definition {:.1} × name {:.2} × noise {:.1}\n",
                 b.semantic_rrf, b.semantic_rank, b.lexical_rrf, b.lexical_rank,
-                b.exact_definition_rrf, b.definition_boost, b.noise_penalty,
+                b.exact_definition_rrf, b.definition_boost, b.name_boost, b.noise_penalty,
             );
         }
     }
@@ -325,12 +364,16 @@ fn main() -> anyhow::Result<()> {
     };
     let repo_dir = cli.repo_dir.canonicalize()?;
     let corpus = index::persist::Corpus::checkout_with(&repo_dir, cli.session_dir);
+    let mut config = Config::from_env();
+    if let Some(content) = cli.content {
+        config.content = content.content();
+    }
     // `clear` is the one command that must not build the index it deletes, so it
     // is answered before the refresh every other command shares.
     let build_started = std::time::Instant::now();
     let (index, stats) = match &cli.command {
         Command::Clear(args) => return run_clear(&corpus, args),
-        _ => index::persist::refresh(&corpus)?,
+        _ => index::persist::refresh_with(&corpus, config)?,
     };
     let build = build_started.elapsed();
     match cli.command {
