@@ -62,8 +62,26 @@ say "checksums ok."
 
 if [ "$SMOKE" = "1" ] && [ "$(uname -s)/$(uname -m)" = "Linux/x86_64" ]; then
   mkdir -p "$work/smoke" && tar -xzf "$work"/bundle/onesearch-x86_64-unknown-linux-gnu.tar.gz -C "$work/smoke"
-  "$work/smoke/onesearch" --version || fail "smoke test failed"
-  say "smoke test ok."
+  if "$work/smoke/onesearch" --version 2>/dev/null; then
+    say "smoke test ok."
+  elif [ -e /etc/NIXOS ]; then
+    # NixOS cannot exec portable-linux binaries (no /lib64 loader for them),
+    # so fall back to static checks. Checksums above already passed.
+    say "warning: NixOS host cannot exec the binary; running static checks."
+    if command -v file >/dev/null 2>&1; then
+      file "$work/smoke/onesearch"
+      file "$work/smoke/onesearch" | grep -q 'ELF 64-bit.*x86-64' \
+        || fail "smoke test failed: not an x86-64 ELF binary"
+    fi
+    # Dump first: `strings bigfile | grep -q` races SIGPIPE under
+    # `pipefail` (grep exits at first match, strings dies with 141).
+    strings "$work/smoke/onesearch" > "$work/smoke/strings.txt"
+    grep -q 'Search a repository' "$work/smoke/strings.txt" \
+      || fail "smoke test failed: binary missing expected strings"
+    say "static checks ok."
+  else
+    fail "smoke test failed"
+  fi
 elif [ "$SMOKE" = "1" ]; then
   say "skipping binary smoke test (not linux-x86_64)."
 fi
