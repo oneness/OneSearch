@@ -170,7 +170,12 @@ fn finished(label: &str, done: usize, total: usize, elapsed: Duration) -> String
     let percent = (ratio * 100.0).round() as usize;
     let bar = bar(ratio);
     let seconds = elapsed.as_secs_f64();
-    let rate = rate_text(if seconds >= 0.05 {
+    // Unlike the live bar, the final line always reports a measured rate: it is
+    // the only record of how fast the phase ran, and a `--` here reads as a
+    // broken meter rather than a guarded one. The live `pace` guard against
+    // sub-50ms windows does not apply — a phase that finished in 10ms still
+    // moved `done` files in a measurable 10ms.
+    let rate = rate_text(if seconds > 0.0 {
         done as f64 / seconds
     } else {
         0.0
@@ -208,6 +213,16 @@ mod tests {
         assert!(line.starts_with("Indexing: 100%|"), "{line}");
         assert!(line.contains("| 100/100 in 1.42 s ("), "{line}");
         assert!(!line.contains('<'), "no estimate once finished: {line}");
+    }
+
+    /// The finished line always reports a measured rate: a phase that finished
+    /// in 10ms still moved its files in a measurable 10ms, so `--` here would
+    /// read as a broken meter rather than a guarded one.
+    #[test]
+    fn a_fast_finish_still_reports_a_rate() {
+        let line = finished("Sessions", 1, 1, Duration::from_millis(10));
+        assert!(line.contains("| 1/1 in 0.01 s ("), "{line}");
+        assert!(!line.contains("-- files/s"), "{line}");
     }
 
     #[test]

@@ -568,9 +568,20 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
 
     for dir in &corpus.sessions {
         let paths = walk_phase.time(|| session::paths(dir))?;
-        let mut progress = Progress::new("Sessions", paths.len(), config.progress);
+        // Classify before creating the bar, mirroring the code path above: a
+        // run with nothing to rebuild has no progress to report, and a bar
+        // that filled on reused files would announce a job it never did. A
+        // zero total leaves `Progress` disabled, so a warm start prints no
+        // bar at all.
+        struct PendingSession {
+            path: PathBuf,
+            display: String,
+            key: String,
+            size: u64,
+            mtime_ns: u128,
+        }
+        let mut pending_sessions: Vec<PendingSession> = Vec::new();
         for file in paths {
-            progress.inc(1);
             let Some(name) = file.file_name() else {
                 continue;
             };
@@ -582,12 +593,23 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
                 stats.reused += 1;
                 continue;
             }
-            let chunks = read_phase.time(|| session::read_chunks(&file, &display))?;
-            files.insert(
+            pending_sessions.push(PendingSession {
+                path: file,
+                display,
                 key,
-                fresh_entry(stamp.0, stamp.1, chunks, &mut embed_phase)?,
+                size: stamp.0,
+                mtime_ns: stamp.1,
+            });
+        }
+        let mut progress = Progress::new("Sessions", pending_sessions.len(), config.progress);
+        for item in pending_sessions {
+            let chunks = read_phase.time(|| session::read_chunks(&item.path, &item.display))?;
+            files.insert(
+                item.key,
+                fresh_entry(item.size, item.mtime_ns, chunks, &mut embed_phase)?,
             );
             stats.rebuilt += 1;
+            progress.inc(1);
         }
         progress.finish();
     }
