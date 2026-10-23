@@ -1,0 +1,75 @@
+name: dist
+
+# Portable trial binaries for the public OneSearch-dist channel.
+# The source repo stays private; this workflow only *builds*. Publishing to
+# the public repo is done from a trusted machine with `dist/publish.sh`,
+# which uses the operator's own `gh` credentials — no cross-repo token lives
+# in this repo's secrets.
+#
+# Triggers: pushing a tag `v*` (the release flow), or manual dispatch for a
+# test build (artifacts only, nothing published).
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: macos-14
+            target: aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: build
+        run: cargo build --locked --release --target ${{ matrix.target }}
+      - name: package
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/onesearch"
+          test -f "$bin"
+          strip "$bin"
+          stage="$(mktemp -d)"
+          cp "$bin" "$stage/onesearch"
+          cp skills/onesearch/SKILL.md "$stage/SKILL.md"
+          tar -czf "onesearch-${{ matrix.target }}.tar.gz" -C "$stage" onesearch SKILL.md
+          rm -rf "$stage"
+          ls -lh "onesearch-${{ matrix.target }}.tar.gz"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onesearch-${{ matrix.target }}
+          path: onesearch-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  checksums:
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: onesearch-*
+          merge-multiple: true
+          path: dist
+      - name: checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum onesearch-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          ls -lh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-bundle
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

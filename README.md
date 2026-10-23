@@ -217,3 +217,23 @@ it contains indexed source and session text.
 - A long-lived process exists as the `batch` command; there is no file watcher,
   so a running process does not see edits.
 - No OneLoop tool integration yet.
+
+## Trial builds (repo stays private)
+
+Testers install from the public channel repo, which holds binaries, the
+installer and the skill file only — never source:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash
+```
+
+To cut a release:
+
+```sh
+git tag v0.1.0 && git push origin v0.1.0   # CI builds portable binaries (dist.yml)
+dist/publish.sh v0.1.0                     # verify, smoke-test, publish to OneSearch-dist
+```
+
+`publish.sh --dry-run` verifies without pushing. The skill agents read ships
+from `skills/onesearch/SKILL.md` — edit it here, and it is synced to the
+channel on publish.
