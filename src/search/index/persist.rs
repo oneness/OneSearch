@@ -127,6 +127,50 @@ fn chunk_together(pending: &[Pending]) -> Result<Vec<Option<Vec<Chunk>>>> {
     Ok(out)
 }
 
+/// Read and chunk session logs on every core. The same contract as
+/// [`chunk_together`]: one slot per file, in the order given, so the caller can
+/// zip the result back onto its own `Pending` list.
+fn chunk_sessions_together(
+    pending: &[Pending],
+    code_root: Option<&Path>,
+) -> Result<Vec<Vec<Chunk>>> {
+    let mut out: Vec<Vec<Chunk>> = pending.iter().map(|_| Vec::new()).collect();
+    if pending.is_empty() {
+        return Ok(out);
+    }
+    let workers = worker_count(pending.len());
+    let per = pending.len().div_ceil(workers);
+    std::thread::scope(|scope| -> Result<()> {
+        let mut handles = Vec::with_capacity(workers);
+        for (index, slice) in pending.chunks(per).enumerate() {
+            let base = index * per;
+            handles.push(scope.spawn(move || -> Result<Vec<(usize, Vec<Chunk>)>> {
+                let mut produced = Vec::with_capacity(slice.len());
+                for (offset, item) in slice.iter().enumerate() {
+                    // The snapshot key is `session/<file name>`; the chunk
+                    // records the file name, which is what a reader sees.
+                    let (_, display) = super::split_key(&item.key);
+                    produced.push((
+                        base + offset,
+                        session::read_chunks(&item.path, display, code_root)?,
+                    ));
+                }
+                Ok(produced)
+            }));
+        }
+        for handle in handles {
+            let produced = handle
+                .join()
+                .map_err(|_| anyhow!("a session chunking worker panicked"))??;
+            for (index, chunks) in produced {
+                out[index] = chunks;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(out)
+}
+
 /// What the lexical index was built from that the chunks alone do not record.
 /// Path terms and emphasis both change which terms exist, so a stored index is
 /// only reusable when these match; the rest of the BM25 parameters affect
@@ -423,21 +467,6 @@ fn stored(chunk: Chunk) -> codec::StoredChunk {
     }
 }
 
-/// Snapshot entry for a file that has just been read.
-fn fresh_entry(
-    size: u64,
-    mtime_ns: u128,
-    chunks: Vec<Chunk>,
-    embed_phase: &mut Accrue,
-) -> Result<codec::FileEntry> {
-    Ok(codec::FileEntry {
-        size,
-        mtime_ns,
-        vectors: embed_phase.time(|| embed_chunks(&chunks))?,
-        chunks: chunks.into_iter().map(stored).collect(),
-    })
-}
-
 /// The previous snapshot's entry for `key`, when the file is unchanged.
 fn reusable(
     old: &mut BTreeMap<String, codec::FileEntry>,
@@ -473,7 +502,6 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
     let mut old = previous.map(|snapshot| snapshot.files).unwrap_or_default();
     let mut walk_phase = Accrue::new("walk", config.timing);
     let mut read_phase = Accrue::new("read file", config.timing);
-    let mut embed_phase = Accrue::new("embed", config.timing);
     let mut files = BTreeMap::new();
     let mut stats = Stats {
         reused: 0,
@@ -573,45 +601,47 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
         // that filled on reused files would announce a job it never did. A
         // zero total leaves `Progress` disabled, so a warm start prints no
         // bar at all.
-        struct PendingSession {
-            path: PathBuf,
-            display: String,
-            key: String,
-            size: u64,
-            mtime_ns: u128,
-        }
-        let mut pending_sessions: Vec<PendingSession> = Vec::new();
+        let mut pending: Vec<Pending> = Vec::new();
         for file in paths {
             let Some(name) = file.file_name() else {
                 continue;
             };
-            let display = name.to_string_lossy().into_owned();
-            let key = format!("{SESSION_PREFIX}{display}");
+            let key = format!("{SESSION_PREFIX}{}", name.to_string_lossy());
             let stamp = fingerprint(&file)?;
             if let Some(entry) = reusable(&mut old, &key, stamp) {
                 files.insert(key, entry);
                 stats.reused += 1;
                 continue;
             }
-            pending_sessions.push(PendingSession {
-                path: file,
-                display,
+            pending.push(Pending {
                 key,
+                path: file,
                 size: stamp.0,
                 mtime_ns: stamp.1,
             });
         }
-        let mut progress = Progress::new("Sessions", pending_sessions.len(), config.progress);
-        for item in pending_sessions {
-            let chunks = read_phase.time(|| session::read_chunks(&item.path, &item.display))?;
+        // The same shape as the code path: independent files are read and
+        // chunked on every core and embedded through the shared worker pool.
+        // Sessions used to be a serial loop, which made one large log the
+        // slowest thing a session refresh could do.
+        let progress = Mutex::new(Progress::new("Sessions", pending.len(), config.progress));
+        let chunked =
+            read_phase.time(|| chunk_sessions_together(&pending, corpus.code.as_deref()))?;
+        let ready: Vec<(Pending, Vec<Chunk>)> = pending.into_iter().zip(chunked).collect();
+        let vectors = {
+            let _timer = Timer::new("embed sessions (parallel)", config.timing);
+            embed_together(&ready, &progress)?
+        };
+        for ((item, chunks), vectors) in ready.into_iter().zip(vectors) {
             files.insert(
                 item.key,
-                fresh_entry(item.size, item.mtime_ns, chunks, &mut embed_phase)?,
+                entry_with(item.size, item.mtime_ns, chunks, vectors),
             );
             stats.rebuilt += 1;
-            progress.inc(1);
         }
-        progress.finish();
+        if let Ok(mut progress) = progress.into_inner() {
+            progress.finish();
+        }
     }
     stats.deleted = old.len();
 

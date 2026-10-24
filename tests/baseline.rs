@@ -400,10 +400,22 @@ fn check_judgments(corpus: &Corpus) {
             let entry: serde_json::Value =
                 serde_json::from_str(line).expect("judged line is a JSONL record");
             let name = role.trim_end_matches(':');
-            let text = entry["message"][name]["content"]
-                .as_str()
+            let record = entry["message"][name].as_object().unwrap_or_else(|| {
+                panic!("{}:{} is not a {name} message", file.display(), case.line)
+            });
+            // A `ToolCall` has no `content`: what it carried is `arguments`,
+            // which is where a judgment about a call points.
+            let text = record
+                .get("content")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .or_else(|| record.get("arguments").map(serde_json::Value::to_string))
                 .unwrap_or_else(|| {
-                    panic!("{}:{} is not a {name} message", file.display(), case.line)
+                    panic!(
+                        "{}:{} {name} has neither content nor arguments",
+                        file.display(),
+                        case.line
+                    )
                 });
             if let Some(expected) = &case.expected_content {
                 assert!(
@@ -1015,13 +1027,11 @@ fn judgments_path(corpus: &Corpus) -> PathBuf {
 /// The text a judgment uses to find its own line: the anchor it names, or the
 /// query, for a symbol case, whose judged line is required to contain it.
 fn anchor_of(case: &Case) -> Option<&str> {
-    case.anchor
-        .as_deref()
-        .or(if case.kind == "symbol" {
-            Some(case.query.as_str())
-        } else {
-            None
-        })
+    case.anchor.as_deref().or(if case.kind == "symbol" {
+        Some(case.query.as_str())
+    } else {
+        None
+    })
 }
 
 /// Line numbers a text appears on, resolved against the recorded position.
@@ -1116,7 +1126,11 @@ fn reconcile(corpus: &Corpus) -> Vec<Case> {
         for entry in &moved {
             eprintln!("  {entry}");
         }
-    } else if original.trim_end() != serde_json::to_string_pretty(&cases).unwrap_or_default().trim_end() {
+    } else if original.trim_end()
+        != serde_json::to_string_pretty(&cases)
+            .unwrap_or_default()
+            .trim_end()
+    {
         eprintln!(
             "{}: no line moved, so the file was left alone",
             path.display()
@@ -1152,8 +1166,11 @@ fn anchors_are_findable() {
     for corpus in ALL_CORPORA {
         let root = corpus.root();
         for case in corpus.cases() {
-            let paths = std::iter::once((case.expected_path.clone(), anchor_of(&case)))
-                .chain(case.alternatives.iter().map(|a| (a.expected_path.clone(), Some(a.anchor.as_str()))));
+            let paths = std::iter::once((case.expected_path.clone(), anchor_of(&case))).chain(
+                case.alternatives
+                    .iter()
+                    .map(|a| (a.expected_path.clone(), Some(a.anchor.as_str()))),
+            );
             for (path, anchor) in paths {
                 let Some(anchor) = anchor else { continue };
                 let file = root.join(&path);

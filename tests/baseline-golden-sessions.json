@@ -49,6 +49,24 @@
       "primary": "session:coding-speed.jsonl:1-1",
       "primary_rank": 1,
       "acceptable_rank": 1
+    },
+    {
+      "query": "cargo test --test csv_export nightly",
+      "primary": "session:csv-export-build.jsonl:3-3",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "assertion left == right failed: header separator",
+      "primary": "session:csv-export-build.jsonl:4-4",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "exporter writes a semicolon separator when the nightly profile is active",
+      "primary": "session:csv-export-build.jsonl:5-5",
+      "primary_rank": 1,
+      "acceptable_rank": 1
     }
   ]
 }

@@ -40,6 +40,19 @@ impl Filter {
     pub fn restricts(self) -> bool {
         self != Filter::All
     }
+
+    /// Whether a query under this filter can return session chunks at all.
+    ///
+    /// This decides more than output: a corpus whose sessions cannot be
+    /// returned does not have to be walked, re-read or embedded. An active
+    /// session log is appended to between queries, so indexing it for a
+    /// question that can never see it is pure cost — and worse, session text
+    /// in a shared lexical index depresses the inverse document frequency of
+    /// every identifier that was read, grepped or edited in a past session,
+    /// which changes code ranking without saying so.
+    pub fn needs_sessions(self) -> bool {
+        matches!(self, Filter::Session | Filter::All)
+    }
 }
 
 /// A repository file of the wanted kind. Session logs are never docs or config.
@@ -89,5 +102,14 @@ mod tests {
             assert!(filter.restricts(), "{filter:?}");
         }
         assert!(!Filter::All.restricts());
+    }
+
+    #[test]
+    fn only_the_filters_that_can_return_sessions_need_them_indexed() {
+        assert!(!Filter::Code.needs_sessions());
+        assert!(!Filter::Docs.needs_sessions());
+        assert!(!Filter::Config.needs_sessions());
+        assert!(Filter::Session.needs_sessions());
+        assert!(Filter::All.needs_sessions());
     }
 }

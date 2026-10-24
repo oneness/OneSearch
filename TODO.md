@@ -39,8 +39,13 @@ is in [`docs/baseline.md`](docs/baseline.md); this file is the work list.
 - [ ] File watcher / long-lived process (a `batch` command already loads once).
 
 ### Phase 3: Session search — implemented
-- [x] JSONL session chunking: user and assistant text only, tool calls and
-  results skipped, original line numbers preserved.
+- [x] JSONL session chunking: every record kind, at three resolutions — prose
+  whole, `ToolCall` as name plus target (bodies dropped), `ToolResult` as head
+  and tail (the verdict is at the end). A successful `read` result and
+  `reasoning_content` are skipped. Original line numbers preserved.
+- [x] A query that cannot return session chunks is answered from a code-only
+  corpus and snapshot, so an active session log is never re-embedded for it and
+  session text cannot depress code IDF.
 - [x] Unified index: `code/` and `session/` path prefixes, one search call,
   filter by source type.
 
@@ -93,7 +98,8 @@ proves semantic entailment.
   corpus they judge, not the checkout they were authored on, and the corpora are
   committed copies, so the suites need nothing outside this repository.
 - Baseline (`docs/baseline.md`): symbols 55/55 at 1, every judged answer
-  retrievable in the top 5 (73/73 code, 8/8 sessions). Per-case ranks are gated
+  retrievable in the top 5 (73/73 code, 11/11 sessions, three of them a tool
+  call or a tool result). Per-case ranks are gated
   against `tests/baseline-golden-*.json`.
 - Natural language is the weakest axis: 18 cases, 5 primary at 1.
 - Warm in-process query on this checkout (1086 chunks, release): ~0.8 ms median,

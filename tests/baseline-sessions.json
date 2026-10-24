@@ -6,5 +6,8 @@
   {"query":"skill model refresh","source":"session","expected_path":"model-refresh.jsonl","line":1,"role":"User:","top_k":5,"kind":"session","expected_content":"model-refresh"},
   {"query":"model trends skills follow instruction","source":"session","expected_path":"model-trends-skills.jsonl","line":1,"role":"User:","top_k":5,"kind":"session","expected_content":"model trends skills"},
   {"query":"add instruction model trends both tables","source":"session","expected_path":"model-trends-tables.jsonl","line":1,"role":"User:","top_k":5,"kind":"session","expected_content":"both tables"},
-  {"query":"open weight model 100 token per sec coding","source":"session","expected_path":"coding-speed.jsonl","line":1,"role":"User:","top_k":5,"kind":"session","expected_content":"100 token per sec"}
+  {"query":"open weight model 100 token per sec coding","source":"session","expected_path":"coding-speed.jsonl","line":1,"role":"User:","top_k":5,"kind":"session","expected_content":"100 token per sec"},
+  {"query":"cargo test --test csv_export nightly","source":"session","expected_path":"csv-export-build.jsonl","line":3,"role":"ToolCall:","top_k":5,"kind":"session","expected_content":"csv_export"},
+  {"query":"assertion left == right failed: header separator","source":"session","expected_path":"csv-export-build.jsonl","line":4,"role":"ToolResult:","top_k":5,"kind":"session","expected_content":"header separator"},
+  {"query":"exporter writes a semicolon separator when the nightly profile is active","source":"session","expected_path":"csv-export-build.jsonl","line":5,"role":"Assistant:","top_k":5,"kind":"session","expected_content":"semicolon separator"}
 ]

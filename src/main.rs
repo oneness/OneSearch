@@ -3,7 +3,7 @@ use onesearch::search::{
     filter::Filter as SearchFilter,
     index,
     index::SearchIndex,
-    types::{ExplainedResult, SearchResult},
+    types::{ExplainedResult, SearchResult, SourceType},
 };
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -181,15 +181,24 @@ fn label(content: &str) -> String {
 }
 
 /// Keeps the best chunk of each file, in rank order, up to `k` files.
+///
+/// A session log is the exception: one `.jsonl` file is a whole day, so two
+/// matches in it can be different turns answering different questions. There the
+/// record — the line — is the unit, or a day's log can only ever fill one slot.
 fn distinct_files(results: Vec<ExplainedResult>, k: usize) -> Vec<ExplainedResult> {
     let mut seen: Vec<String> = Vec::new();
     let mut kept = Vec::new();
     for item in results {
-        let path = &item.result.chunk.file_path;
-        if seen.iter().any(|p| p == path) {
+        let chunk = &item.result.chunk;
+        let key = if chunk.source_type == SourceType::Session {
+            format!("{}:{}", chunk.file_path, chunk.start_line)
+        } else {
+            chunk.file_path.clone()
+        };
+        if seen.contains(&key) {
             continue;
         }
-        seen.push(path.clone());
+        seen.push(key);
         kept.push(item);
         if kept.len() == k {
             break;
@@ -381,7 +390,17 @@ fn run_related(index: &SearchIndex, args: RelatedArgs, filter: SearchFilter) -> 
 }
 
 fn run_clear(corpus: &index::persist::Corpus, args: &ClearArgs) -> anyhow::Result<()> {
-    let cleared = index::persist::clear(corpus, args.all, args.dry_run)?;
+    let mut cleared = index::persist::clear(corpus, args.all, args.dry_run)?;
+    // A checkout keeps one snapshot per corpus variant — with its session logs,
+    // and code-only, because a query that cannot return session chunks is
+    // answered from the latter. Clearing "this checkout" has to remove both or
+    // it leaves behind the index the next `--filter code` search would use.
+    if !args.all && !corpus.sessions.is_empty() {
+        if let Some(code) = &corpus.code {
+            let code_only = index::persist::Corpus::code_only(code);
+            cleared.extend(index::persist::clear(&code_only, false, args.dry_run)?);
+        }
+    }
     if cleared.is_empty() {
         println!("no cached snapshot to clear");
         return Ok(());
@@ -441,10 +460,22 @@ fn main() -> anyhow::Result<()> {
         }
     };
     let repo_dir = cli.repo_dir.canonicalize()?;
-    let corpus = index::persist::Corpus::checkout_with(&repo_dir, cli.session_dir);
+    let filter = cli.filter.filter();
+    // A query that cannot return session chunks is answered from a code-only
+    // corpus: its own snapshot, keyed without the session directories. That
+    // keeps a session log being appended to — which is every log, during a
+    // session — from re-reading, re-embedding and rewriting the index under a
+    // `--filter code` question, and keeps session text out of the lexical
+    // statistics that rank code. `index` and `clear` still cover both, because
+    // they are about the cache itself rather than one query.
+    let indexing = matches!(cli.command, Command::Index | Command::Clear(_));
+    let corpus = if indexing || filter.needs_sessions() {
+        index::persist::Corpus::checkout_with(&repo_dir, cli.session_dir.clone())
+    } else {
+        index::persist::Corpus::code_only(&repo_dir)
+    };
     // `clear` is the one command that must not build the index it deletes, so it
     // is answered before the refresh every other command shares.
-    let filter = cli.filter.filter();
     let build_started = std::time::Instant::now();
     let (index, stats) = match &cli.command {
         Command::Clear(args) => return run_clear(&corpus, args),
@@ -544,10 +575,53 @@ mod tests {
         assert_eq!(folded[0].result.chunk.start_line, 1);
     }
 
+    /// A session chunk at `line`, so folding can be tested against a log.
+    fn session_result(path: &str, line: u32, score: f32) -> ExplainedResult {
+        let mut item = result(path, line, score);
+        item.result.chunk.source_type = SourceType::Session;
+        item.result.chunk.end_line = line;
+        item
+    }
+
+    #[test]
+    fn one_day_of_sessions_can_fill_more_than_one_slot() {
+        // Two turns of the same log answer two different questions; a whole day
+        // is one file, so folding by path would show only the first.
+        let folded = distinct_files(
+            vec![
+                session_result("day.jsonl", 12, 0.9),
+                session_result("day.jsonl", 40, 0.8),
+                // The same record twice is still one answer.
+                session_result("day.jsonl", 40, 0.7),
+                session_result("other.jsonl", 3, 0.6),
+            ],
+            3,
+        );
+        let kept: Vec<(String, u32)> = folded
+            .iter()
+            .map(|item| {
+                (
+                    item.result.chunk.file_path.clone(),
+                    item.result.chunk.start_line,
+                )
+            })
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("day.jsonl".to_owned(), 12),
+                ("day.jsonl".to_owned(), 40),
+                ("other.jsonl".to_owned(), 3),
+            ]
+        );
+    }
+
     #[test]
     fn folding_stops_at_the_requested_file_count() {
         let folded = distinct_files(
-            (0..10).map(|i| result(&format!("f{i}.ts"), 1, 0.5)).collect(),
+            (0..10)
+                .map(|i| result(&format!("f{i}.ts"), 1, 0.5))
+                .collect(),
             3,
         );
         assert_eq!(folded.len(), 3);
@@ -562,7 +636,11 @@ mod tests {
             ],
             3,
         );
-        assert_eq!(repeated.len(), 3, "prefetch {PER_FILE_PREFETCH} fills 3 slots");
+        assert_eq!(
+            repeated.len(),
+            3,
+            "prefetch {PER_FILE_PREFETCH} fills 3 slots"
+        );
     }
 
     #[test]
@@ -573,7 +651,10 @@ mod tests {
 
     #[test]
     fn a_chunk_of_only_comments_still_gets_a_label() {
-        assert_eq!(label("// only a comment\n// and another"), "// only a comment");
+        assert_eq!(
+            label("// only a comment\n// and another"),
+            "// only a comment"
+        );
         assert_eq!(label("   "), "");
     }
 

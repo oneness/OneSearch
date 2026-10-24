@@ -37,8 +37,21 @@ ranks, the fusion contributions and every multiplier behind a score — the scor
 is a ranking value, not a probability. `--json` emits one object per query
 instead.
 
-Sessions are read from `*.jsonl` in the session directory: user and assistant
-text only, tool calls and results skipped, original line numbers preserved.
+Text output keeps one hit per file, which is what a reader spends a slot on. A
+session log is the exception: one `.jsonl` file is a whole day, so its records
+are distinct hits and a single day can fill several slots.
+
+Sessions are read from `*.jsonl` in the session directory, original line numbers
+preserved, every record kind indexed — but not at the same resolution. `User` and
+`Assistant` prose is kept whole; `ToolCall` keeps the tool name and its target
+(`path`, `command`, `query`, `expression`, `name`) and drops bulk bodies like
+`write.content` and `edit.old_text`, which the code index already holds;
+`ToolResult` keeps the head and tail of the output, because a command's verdict
+lands at the end; a successful `read` result is skipped only when the file it
+names sits inside the code root, where the code corpus may already hold it — a
+read of a file outside the repository keeps its text, because nothing else has
+it.
+`Assistant.reasoning_content` is not indexed.
 **Session results can contain private conversation text** — review before
 sharing.
 
@@ -191,6 +204,15 @@ are re-chunked, re-embedded and reconciled; deleted files are dropped. `index`
 prints reused/rebuilt/deleted counts. The snapshot is keyed by the corpus *and*
 the configuration, so the same checkout measured with different session logs
 never reads the other's snapshot.
+
+A query that cannot return session chunks is answered from a **code-only**
+corpus with its own snapshot: `--filter code`, `docs` and `config` never walk,
+read or embed a session log. That is not only about latency — a session log is
+appended to while a session is running, so indexing one for a question that
+cannot see it would re-embed it under every keystroke — but also about ranking,
+since session text sharing a lexical index depresses the IDF of every identifier
+that was read or grepped in a past session. `--filter session` and `all` use the
+full corpus. `index` and `clear` cover both.
 
 The snapshot is a compact **binary** format (`codec`, magic `OSNAP001`, trailing
 BLAKE3 checksum), replaced atomically, with embeddings stored row-major in one

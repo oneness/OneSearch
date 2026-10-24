@@ -30,7 +30,7 @@ copies, so a suite keeps measuring the revision it was judged on.
 | `rust` | OneLoop | `d266763` | 20 | 15 symbol, 5 natural-language |
 | `swift-js` | OneSwitch | `fb00db9` | 23 | 17 symbol, 6 natural-language |
 | `cross-platform` | OneScribe | `80e3953` | 15 | 10 symbol, 5 natural-language |
-| `sessions` | written for these suites | — | 8 | 8 session |
+| `sessions` | written for these suites | — | 11 | 11 session |
 
 Each corpus is indexed on its own. Judgments in different corpora legitimately
 name the same query with different answers (`Config` is a different declaration
@@ -68,7 +68,7 @@ Recorded at `d018ea7`. Ranks are measured at depth 10.
 | rust | 16/20 | 18/20 | 18/20 | 20/20 | 0.950 |
 | swift-js | 19/23 | 22/23 | 20/23 | 23/23 | 0.928 |
 | cross-platform | 11/15 | 12/15 | 12/15 | 15/15 | 0.883 |
-| sessions | 8/8 | 8/8 | 8/8 | 8/8 | 1.000 |
+| sessions | 11/11 | 11/11 | 11/11 | 11/11 | 1.000 |
 | **code (73)** | **60/73** | **67/73** | **64/73** | **73/73** | |
 
 By kind: symbols are **55/55** at 1 across the four code corpora; the 18
@@ -133,7 +133,7 @@ per-query milliseconds for any checkout.
   judged. Go and Python quality is unmeasured.
 - **Any checkout not in the table.** There is deliberately no way to point a
   suite at an arbitrary repository.
-- **Latency and memory at scale**, and session logs beyond eight records.
+- **Latency and memory at scale**, and session logs beyond eleven records.
 
 ## Decisions behind the defaults
 
@@ -203,3 +203,34 @@ refuted.
   670 MB → 276 MB and a 61 s → 3.6 s warm load on the largest corpus measured.
   The cache key hashes the chunker, session chunker and embedder source
   (`build.rs`), so a change to any of them discards every snapshot.
+- **Sessions index every record kind, at three different resolutions.** Kept
+  whole: `User` and `Assistant` prose. Kept as a target only: `ToolCall`, which
+  records the tool name and the `path`/`command`/`query` it was aimed at;
+  `write.content` and `edit.old_text`/`new_text` are dropped because they are
+  file bodies the code index already holds with syntax boundaries, and indexing
+  them measured at 1.25 M characters — 2.4× the `User` + `Assistant` prose of the
+  same logs. Kept as head (400) and tail (400): `ToolResult`, because a command's
+  verdict is at the end of its output, and a head-only cap drops it. Skipped: a
+  successful `read` result, but only when the file it names sits inside the code
+  root — the read path comes from the call, which is remembered for the length of
+  the log, so a read of a file outside the repository keeps its text — and
+  `Assistant.reasoning_content` (a quarter of a log's bytes, and a
+  scratchpad rather than a record of what happened). Measured on one machine's
+  logs: prose alone was 1,611 chunks, indexing every byte was about 15× that
+  (24,408), and this rule is 4.8× (7,754) — so it keeps what a log can answer
+  without the log becoming the whole index. It is still the larger half of a
+  full snapshot, roughly six times the code corpus beside it (7,754 against
+  1,199), which is the other reason a query that cannot return sessions is
+  answered from a corpus that has none.
+  Text output folds one hit per file, except for a session log, where the record
+  is the unit: a day is one file, so folding by path would let a whole day answer
+  only one question in a result list.
+- **A query that cannot return session chunks is answered from a code-only
+  corpus.** `--filter code|docs|config` gets its own snapshot keyed without the
+  session directories. Beyond latency — an active session log is appended to
+  between queries, so re-embedding it for a question that cannot see it is pure
+  cost — the code and session chunks previously shared one BM25 index, where
+  `document_frequency` and `average` are computed before `Filter::allows` runs.
+  Session text therefore depressed the IDF of every identifier that had been
+  read or grepped in a past session, silently changing code ranking. Splitting
+  the corpus removes that coupling and the session vectors from the scan.
