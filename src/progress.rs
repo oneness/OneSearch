@@ -1,8 +1,14 @@
 //! One-line indexing progress on stderr.
 //!
 //! ```text
-//! Indexing:  91%|███████████████ | 723/793 [00:02<00:00, 118.2 files/s]
+//! Indexing code:  91%|███████████████ | 723/793 [00:02<00:00, 118.2 files/s]
 //! ```
+//!
+//! The label names the phase, so a refresh that rebuilds both a checkout and its
+//! session logs reads as two labelled lines — `Indexing code`, `Indexing
+//! sessions` — rather than a verb and a noun. Each bar closes before the next
+//! opens: one line is redrawn in place, so two open bars would overwrite each
+//! other and the later label would swallow the earlier one's final line.
 //!
 //! Three rules keep it out of the way:
 //!
@@ -193,15 +199,15 @@ mod tests {
 
     #[test]
     fn renders_counts_and_percentage() {
-        let line = render("Indexing", 50, 100, Duration::from_secs(2));
-        assert!(line.starts_with("Indexing:  50%|"), "{line}");
+        let line = render("Indexing code", 50, 100, Duration::from_secs(2));
+        assert!(line.starts_with("Indexing code:  50%|"), "{line}");
         assert!(line.contains("| 50/100 [00:02<00:02,"), "{line}");
     }
 
     #[test]
     fn an_empty_total_reports_complete() {
-        let line = render("Indexing", 0, 0, Duration::from_secs(1));
-        assert!(line.starts_with("Indexing: 100%|"), "{line}");
+        let line = render("Indexing code", 0, 0, Duration::from_secs(1));
+        assert!(line.starts_with("Indexing code: 100%|"), "{line}");
         assert!(line.contains("| 0/0 "), "{line}");
     }
 
@@ -209,8 +215,8 @@ mod tests {
     /// no longer means anything.
     #[test]
     fn the_finished_line_reports_the_duration() {
-        let line = finished("Indexing", 100, 100, Duration::from_millis(1420));
-        assert!(line.starts_with("Indexing: 100%|"), "{line}");
+        let line = finished("Indexing code", 100, 100, Duration::from_millis(1420));
+        assert!(line.starts_with("Indexing code: 100%|"), "{line}");
         assert!(line.contains("| 100/100 in 1.42 s ("), "{line}");
         assert!(!line.contains('<'), "no estimate once finished: {line}");
     }
@@ -220,7 +226,7 @@ mod tests {
     /// read as a broken meter rather than a guarded one.
     #[test]
     fn a_fast_finish_still_reports_a_rate() {
-        let line = finished("Sessions", 1, 1, Duration::from_millis(10));
+        let line = finished("Indexing sessions", 1, 1, Duration::from_millis(10));
         assert!(line.contains("| 1/1 in 0.01 s ("), "{line}");
         assert!(!line.contains("-- files/s"), "{line}");
     }
@@ -249,7 +255,7 @@ mod tests {
 
     #[test]
     fn a_disabled_bar_draws_nothing() {
-        let mut progress = Progress::new("Indexing", 10, false);
+        let mut progress = Progress::new("Indexing code", 10, false);
         progress.inc(10);
         progress.finish();
         assert!(!progress.enabled);
@@ -258,7 +264,7 @@ mod tests {
 
     #[test]
     fn counting_stops_at_the_total() {
-        let mut progress = Progress::new("Indexing", 3, false);
+        let mut progress = Progress::new("Indexing code", 3, false);
         progress.inc(5);
         assert_eq!(progress.done, 3);
     }

@@ -510,10 +510,6 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
         unreadable: 0,
     };
 
-    // Held past the file loops so the bar can report the whole refresh: the
-    // lexical build and the cache write are indexing too, and a bar that stopped
-    // before them would understate what the run cost.
-    let mut overall: Option<Mutex<Progress>> = None;
     if let Some(code_root) = &corpus.code {
         let tracked = walk_phase.time(|| code::tracked_paths(code_root))?;
 
@@ -547,7 +543,11 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
         // a run with nothing to rebuild has no progress to report, and a bar
         // that filled on reused files would announce a job it never did. A zero
         // total leaves `Progress` disabled, so a warm start prints no bar at all.
-        let progress = Mutex::new(Progress::new("Indexing", pending.len(), config.progress));
+        let progress = Mutex::new(Progress::new(
+            "Indexing code",
+            pending.len(),
+            config.progress,
+        ));
 
         // Reading and chunking are independent per file, so they run on every
         // core; chunking was the single largest serial cost of a cold index.
@@ -591,7 +591,15 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
             stats.rebuilt += 1;
         }
 
-        overall = Some(progress);
+        // Each bar covers its own phase and closes before the next one opens.
+        // One line is redrawn in place, so a bar held open across another phase
+        // is overwritten by it and then overwrites that phase's own final line —
+        // the two labels fight for one row and the later one swallows the
+        // earlier. The lexical build and the cache write follow both phases, so
+        // they are reported by the summary line and by `--timing`.
+        if let Ok(mut progress) = progress.into_inner() {
+            progress.finish();
+        }
     }
 
     for dir in &corpus.sessions {
@@ -624,7 +632,11 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
         // chunked on every core and embedded through the shared worker pool.
         // Sessions used to be a serial loop, which made one large log the
         // slowest thing a session refresh could do.
-        let progress = Mutex::new(Progress::new("Sessions", pending.len(), config.progress));
+        let progress = Mutex::new(Progress::new(
+            "Indexing sessions",
+            pending.len(),
+            config.progress,
+        ));
         let chunked =
             read_phase.time(|| chunk_sessions_together(&pending, corpus.code.as_deref()))?;
         let ready: Vec<(Pending, Vec<Chunk>)> = pending.into_iter().zip(chunked).collect();
@@ -704,11 +716,6 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
         }
     }
 
-    if let Some(progress) = overall {
-        if let Ok(mut progress) = progress.into_inner() {
-            progress.finish();
-        }
-    }
     Ok((index, stats))
 }
 
