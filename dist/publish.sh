@@ -2,8 +2,8 @@
 #
 # Publish a tested CI build to the public OneSearch-dist channel.
 #
-# Flow:  git tag v0.1.0 && git push origin v0.1.0   # CI builds (dist.yml)
-#        dist/publish.sh v0.1.0                     # this script
+# Flow:  git tag v0.1.1 && git push origin v0.1.1   # CI builds (dist.yml)
+#        dist/publish.sh v0.1.1                     # this script
 #
 # What it does:
 #   1. finds the passing `dist` run for the tag in the private repo
@@ -35,7 +35,7 @@ while [ $# -gt 0 ]; do
     *) echo "error: unknown arg '$1'" >&2; exit 1 ;;
   esac
 done
-[ -n "$TAG" ] || { echo "usage: dist/publish.sh v0.1.0 [--run-id ID] [--dist-dir DIR] [--skip-smoke] [--dry-run]" >&2; exit 1; }
+[ -n "$TAG" ] || { echo "usage: dist/publish.sh v0.1.1 [--run-id ID] [--dist-dir DIR] [--skip-smoke] [--dry-run]" >&2; exit 1; }
 case "$TAG" in v*) ;; *) TAG="v$TAG" ;; esac
 
 here="$(cd -P -- "$(dirname -- "$0")/.." && pwd)"

@@ -252,8 +252,8 @@ curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install
 To cut a release:
 
 ```sh
-git tag v0.1.0 && git push origin v0.1.0   # CI builds portable binaries (dist.yml)
-dist/publish.sh v0.1.0                     # verify, smoke-test, publish to OneSearch-dist
+git tag v0.1.1 && git push origin v0.1.1   # CI builds portable binaries (dist.yml)
+dist/publish.sh v0.1.1                     # verify, smoke-test, publish to OneSearch-dist
 ```
 
 `publish.sh --dry-run` verifies without pushing. The skill agents read ships
