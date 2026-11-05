@@ -10,6 +10,11 @@ than asserted to be good. The contract and the current numbers are in
 [`docs/baseline.md`](docs/baseline.md). It was inspired by Semble; it is not
 compared against it.
 
+How it works end to end — indexing, chunking, embeddings, ranking, sessions,
+and where the cost is — is one page in
+[`docs/mental-model.md`](docs/mental-model.md). Its numbers and module map are
+gated by `tests/mental_model.rs`, so they cannot drift from the code.
+
 ## Quick start
 
 ```sh

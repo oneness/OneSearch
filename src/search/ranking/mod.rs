@@ -1,6 +1,18 @@
 pub mod boosting;
 pub mod penalties;
 
+/// The reciprocal-rank-fusion constant both halves are scored with:
+/// `weight / (RRF_K + rank)`, ranks being 1-based.
+///
+/// 60 is the value from the original RRF paper and was never re-swept, so treat
+/// it as a fixed scale rather than a tuned parameter: it decides how quickly a
+/// deep rank stops contributing, not how the two halves are weighted (that is
+/// [`alpha`]). It is a named constant because `--explain` prints the resulting
+/// contributions, and a reader comparing them needs the same number the code
+/// uses. `docs/mental-model.md` states it, and `tests/mental_model.rs` checks
+/// the two agree.
+pub const RRF_K: f32 = 60.0;
+
 /// Semantic/lexical blend. Lexical retrieval is the stronger half on code —
 /// most judged answers are in its top ten — so both classes lean that way;
 /// the semantic share is what puts a paraphrase's answer first.

@@ -485,12 +485,12 @@ impl SearchIndex {
         for (index, (id, _)) in sem.iter().enumerate() {
             let breakdown = scores.entry(*id).or_insert_with(initial);
             breakdown.semantic_rank = Some(index + 1);
-            breakdown.semantic_rrf = alpha / (60.0 + index as f32 + 1.0);
+            breakdown.semantic_rrf = alpha / (ranking::RRF_K + index as f32 + 1.0);
         }
         for (index, (id, _)) in lex.iter().enumerate() {
             let breakdown = scores.entry(*id).or_insert_with(initial);
             breakdown.lexical_rank = Some(index + 1);
-            breakdown.lexical_rrf = (1.0 - alpha) / (60.0 + index as f32 + 1.0);
+            breakdown.lexical_rrf = (1.0 - alpha) / (ranking::RRF_K + index as f32 + 1.0);
         }
         // Exact declarations may fall outside both candidate lists, especially
         // for short names shared by many files. Admit them at the same
@@ -503,7 +503,7 @@ impl SearchIndex {
                     && !scores.contains_key(&id)
                 {
                     let mut breakdown = initial();
-                    breakdown.exact_definition_rrf = (1.0 - alpha) / 61.0;
+                    breakdown.exact_definition_rrf = (1.0 - alpha) / (ranking::RRF_K + 1.0);
                     breakdown.exact_definition = true;
                     scores.insert(id, breakdown);
                 }

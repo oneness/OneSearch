@@ -8,7 +8,7 @@ use std::{
     path::Path,
 };
 
-const MAX_CHARS: usize = 500;
+pub const MAX_CHARS: usize = 500;
 
 /// A tool result is stored as a head and a tail. A command's verdict — the
 /// failed assertion, the non-zero exit, the `no such file` — lands at the end

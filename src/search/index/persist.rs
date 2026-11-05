@@ -57,7 +57,7 @@ pub struct Stats {
 
 /// Files larger than this are skipped rather than chunked: a generated file of
 /// this size would dominate the index for no retrieval benefit.
-const MAX_FILE_BYTES: u64 = 1024 * 1024;
+pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
 /// How many threads drive the encoder. Past eight the wall clock stops
 /// improving and starts worse on a 24-core machine (628 ms at 8 against 733 ms
