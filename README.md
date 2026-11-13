@@ -255,12 +255,6 @@ it contains indexed source and session text.
 - Latency is reported, not gated, and measured on one machine.
 - A long-lived process exists as the `batch` command; there is no file watcher,
   so a running process does not see edits.
-- **Unreferenced code can outrank live code for a symbol query.** Nothing here
-  builds a call graph, so a `pub fn index` that no caller anywhere uses still
-  earns the exported-definition boost. Two dead functions in this repository did
-  exactly that until they were deleted. Recognising it in general needs call
-  analysis across nine languages, which is a different feature and would be
-  wrong often enough to mislead.
 - Ranking help for an inline test body is Rust and JS/TS only: `#[cfg(test)]`,
   `#[test]`, `#[tokio::test]` and `describe`/`it`/`test` calls are recognised;
   Python's `test_` naming is not, because the `inline-tests` corpus shows its
