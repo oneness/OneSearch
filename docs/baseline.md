@@ -253,6 +253,14 @@ refuted.
   cost of one rust alternative slipping 2→3 while its judged primary rose from
   unranked to 7. It fires rarely: on one of four spot-check queries.
 
+  It only fires from a **callable** declaration. Crediting a `struct`, `class` or
+  `interface` too was measured: neutral on all six corpora, and wrong in shape —
+  a type named like the question reached rank 1 for *"how is a summary row
+  formatted for the table"*, ahead of the function that formats it, purely
+  because it shared two exact nouns. Restricting the boost to callables left
+  every recorded rank untouched and moved that type from 2nd to 3rd on the
+  `inline-tests` fixture, widening the winner's margin from 4 points to 13.
+
 - **Query term-frequency weighting and the launch/config metadata penalty are
   on**, and the penalty extends to documentation extensions (`md`, `mdx`,
   `rst`, `adoc`, `txt`, `org`): documentation repeats a question's vocabulary

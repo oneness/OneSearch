@@ -221,8 +221,10 @@ to agree with the code.
    `exact_definition` in the breakdown.
 7. Multiply: `definition` (3.0 exported, 2.0 private, case-sensitive on the
    identifier, so `tool_result` is not `ToolResult`), `name` (a question that
-   names the declaration: `1 + 0.25 × matched/terms`, and only with at least two
-   topic terms), `noise` (0.3 for tests, fixtures, stories, examples, vendor and
+   names the declaration: `1 + 0.25 × matched/terms`, only with at least two
+   topic terms, and only from a *callable* declaration — a type or an extension
+   answers "what is it", not "how does it work", and a `struct` sharing two
+   nouns with a question was outranking the function that did the work), `noise` (0.3 for tests, fixtures, stories, examples, vendor and
    build output; a further ×0.5 for documentation and configuration extensions —
    the last two apply to multi-word questions only, never to symbol lookups and
    never to sessions).

@@ -642,19 +642,16 @@ fn diagnose(corpus: &Corpus, index: &SearchIndex, root: &Path) {
 /// Every judged target — primary and every reviewed alternative — must exist as
 /// an indexed chunk. A miss here is a chunking or file-selection failure, not a
 /// ranking one.
-fn check_targets_are_indexed(corpus: &Corpus, index: &SearchIndex) {
+fn check_targets_are_indexed(corpus: &Corpus, index: &SearchIndex, problems: &mut Vec<String>) {
     for judgment in judgments(corpus, corpus.root().as_path()) {
         let case = &judgment.case;
         for target in &judgment.acceptable {
-            assert!(
-                index.chunks.iter().any(|chunk| hit(chunk, target)),
-                "{} target not indexed: {}:{}-{} for query {:?}",
-                corpus.name,
-                target.file_path,
-                target.start,
-                target.end,
-                case.query
-            );
+            if !index.chunks.iter().any(|chunk| hit(chunk, target)) {
+                problems.push(format!(
+                    "{} target not indexed: {}:{}-{} for query {:?}",
+                    corpus.name, target.file_path, target.start, target.end, case.query
+                ));
+            }
         }
     }
 }
@@ -662,29 +659,29 @@ fn check_targets_are_indexed(corpus: &Corpus, index: &SearchIndex) {
 /// The floor every judgment must clear: the answer, or a reviewed alternative,
 /// is retrievable in the top five. Sessions additionally stay top-1, because
 /// their queries are exact phrases from the record.
-fn check_all_retrieved(corpus: &Corpus, index: &SearchIndex, root: &Path) {
+fn check_all_retrieved(
+    corpus: &Corpus,
+    index: &SearchIndex,
+    root: &Path,
+    problems: &mut Vec<String>,
+) {
     for judgment in judgments(corpus, root) {
         let case = &judgment.case;
         let results = index
             .search(&case.query, 5, source_filter(case))
             .expect("search succeeds");
         let rank = judgment.acceptable_rank(&results);
-        assert!(
-            rank.is_some_and(|rank| rank <= 5),
-            "{} query {:?} is not retrievable in the top 5 (rank {rank:?}); judged {}:{}",
-            corpus.name,
-            case.query,
-            case.expected_path,
-            case.line
-        );
-        if corpus.kind == Kind::Sessions {
-            assert_eq!(
-                judgment.primary_rank(&results),
-                Some(1),
+        if !rank.is_some_and(|rank| rank <= 5) {
+            problems.push(format!(
+                "{} query {:?} is not retrievable in the top 5 (rank {rank:?}); judged {}:{}",
+                corpus.name, case.query, case.expected_path, case.line
+            ));
+        }
+        if corpus.kind == Kind::Sessions && judgment.primary_rank(&results) != Some(1) {
+            problems.push(format!(
                 "{} session query {:?} is not top-1",
-                corpus.name,
-                case.query
-            );
+                corpus.name, case.query
+            ));
         }
     }
 }
@@ -771,33 +768,44 @@ fn better(current: Option<usize>, golden: Option<usize>) -> bool {
 /// The contract: no judgment may rank lower than its golden record. Better ranks
 /// pass and are printed, so a tuning change can be reviewed on its merits
 /// without regenerating the records first.
-fn check_no_regression(corpus: &Corpus, index: &SearchIndex, root: &Path) {
+fn check_no_regression(
+    corpus: &Corpus,
+    index: &SearchIndex,
+    root: &Path,
+    problems: &mut Vec<String>,
+) {
     let golden = read_golden(corpus);
-    assert_eq!(
-        golden.model,
-        model_identity(),
-        "{}: the embedding model identity changed since this baseline was recorded; \
-         review the change, then run `cargo test --test baseline -- --ignored update_baseline`",
-        corpus.name
-    );
-    assert_eq!(
-        golden.depth, BASELINE_DEPTH,
-        "{}: the baseline depth changed; regenerate the golden records",
-        corpus.name
-    );
+    if golden.model != model_identity() {
+        problems.push(format!(
+            "{}: the embedding model identity changed since this baseline was recorded; \
+             review the change, then run `cargo test --test baseline -- --ignored update_baseline`",
+            corpus.name
+        ));
+        return;
+    }
+    if golden.depth != BASELINE_DEPTH {
+        problems.push(format!(
+            "{}: the baseline depth changed; regenerate the golden records",
+            corpus.name
+        ));
+        return;
+    }
     let expected: BTreeMap<&str, &GoldenCase> = golden
         .cases
         .iter()
         .map(|case| (case.query.as_str(), case))
         .collect();
     let judgments = judgments(corpus, root);
-    assert_eq!(
-        judgments.len(),
-        golden.cases.len(),
-        "{}: the judgments and the golden records disagree on how many cases exist; \
-         run `cargo test --test baseline -- --ignored update_baseline`",
-        corpus.name
-    );
+    if judgments.len() != golden.cases.len() {
+        problems.push(format!(
+            "{}: the judgments and the golden records disagree on how many cases exist \
+             ({} against {}); run `cargo test --test baseline -- --ignored update_baseline`",
+            corpus.name,
+            judgments.len(),
+            golden.cases.len()
+        ));
+        return;
+    }
 
     let mut regressions = Vec::new();
     for judgment in &judgments {
@@ -837,21 +845,20 @@ fn check_no_regression(corpus: &Corpus, index: &SearchIndex, root: &Path) {
             );
         }
     }
-    assert!(
-        regressions.is_empty(),
-        "{}: {} judgment(s) rank worse than the golden baseline:\n{}\n\
-         If the loss is intended, regenerate the records and review the diff:\n  \
-         cargo test --test baseline -- --ignored update_baseline",
-        corpus.name,
-        regressions.len(),
-        regressions.join("\n")
-    );
+    if !regressions.is_empty() {
+        problems.push(format!(
+            "{}: {} judgment(s) rank worse than the golden baseline:\n{}",
+            corpus.name,
+            regressions.len(),
+            regressions.join("\n")
+        ));
+    }
 }
 
 /// Every non-blank line of every code fixture must be inside some chunk. A
 /// grammar that stops being recognised, or a file the walk stops finding, shows
 /// up here before it silently changes a rank.
-fn check_source_coverage(corpus: &Corpus, index: &SearchIndex) {
+fn check_source_coverage(corpus: &Corpus, index: &SearchIndex, problems: &mut Vec<String>) {
     let root = corpus.root();
     let mut covered: BTreeMap<&str, Vec<(u32, u32)>> = BTreeMap::new();
     for chunk in &index.chunks {
@@ -876,25 +883,28 @@ fn check_source_coverage(corpus: &Corpus, index: &SearchIndex) {
     for file in files {
         let relative = file.strip_prefix(&root).expect("file under corpus root");
         let key = relative.to_string_lossy();
-        let spans = covered.get(key.as_ref()).unwrap_or_else(|| {
-            panic!(
+        let Some(spans) = covered.get(key.as_ref()) else {
+            problems.push(format!(
                 "{}: {key} is in the corpus but produced no chunk",
                 corpus.name
-            )
-        });
+            ));
+            continue;
+        };
         let source = std::fs::read_to_string(&file).expect("fixture is text");
         for (offset, line) in source.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
             let number = offset as u32 + 1;
-            assert!(
-                spans
-                    .iter()
-                    .any(|(start, end)| *start <= number && number <= *end),
-                "{}: {key}:{number} is in no chunk: {line:?}",
-                corpus.name
-            );
+            if !spans
+                .iter()
+                .any(|(start, end)| *start <= number && number <= *end)
+            {
+                problems.push(format!(
+                    "{}: {key}:{number} is in no chunk: {line:?}",
+                    corpus.name
+                ));
+            }
         }
     }
 }
@@ -1000,36 +1010,54 @@ macro_rules! checks {
                 }
             }
 
+            /// Every corpus is checked before anything is reported. Asserting
+            /// inside the loop stopped at the first corpus that regressed, and a
+            /// second regression in a later corpus — the one that says whether a
+            /// change is a trade or a loss — never appeared.
             #[test]
             fn golden_baseline_is_met() {
+                let mut problems: Vec<String> = Vec::new();
                 for corpus in $corpora {
                     let (index, _) = build(corpus);
-                    check_no_regression(corpus, &index, corpus.root().as_path());
+                    check_no_regression(corpus, &index, corpus.root().as_path(), &mut problems);
                 }
+                assert!(
+                    problems.is_empty(),
+                    "{}\n\
+                     If the loss is intended, regenerate the records and review the diff:\n  \
+                     cargo test --test baseline -- --ignored update_baseline",
+                    problems.join("\n")
+                );
             }
 
             #[test]
             fn every_judgment_is_retrieved() {
+                let mut problems: Vec<String> = Vec::new();
                 for corpus in $corpora {
                     let (index, _) = build(corpus);
-                    check_all_retrieved(corpus, &index, corpus.root().as_path());
+                    check_all_retrieved(corpus, &index, corpus.root().as_path(), &mut problems);
                 }
+                assert!(problems.is_empty(), "{}", problems.join("\n"));
             }
 
             #[test]
             fn judged_answers_are_indexed() {
+                let mut problems: Vec<String> = Vec::new();
                 for corpus in $corpora {
                     let (index, _) = build(corpus);
-                    check_targets_are_indexed(corpus, &index);
+                    check_targets_are_indexed(corpus, &index, &mut problems);
                 }
+                assert!(problems.is_empty(), "{}", problems.join("\n"));
             }
 
             #[test]
             fn fixture_lines_are_all_indexed() {
+                let mut problems: Vec<String> = Vec::new();
                 for corpus in $corpora.iter().filter(|corpus| corpus.kind == Kind::Code) {
                     let (index, _) = build(corpus);
-                    check_source_coverage(corpus, &index);
+                    check_source_coverage(corpus, &index, &mut problems);
                 }
+                assert!(problems.is_empty(), "{}", problems.join("\n"));
             }
         }
     };

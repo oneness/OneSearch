@@ -87,11 +87,17 @@ pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
 
 /// The identifier a declaration line introduces, if it is one.
 fn declaration_name(line: &str) -> Option<&str> {
+    declaration(line).map(|(_, name)| name)
+}
+
+/// The keyword and identifier a declaration line introduces, if it is one.
+fn declaration(line: &str) -> Option<(&str, &str)> {
     let words: Vec<_> = line.split_whitespace().collect();
     for pair in words.windows(2) {
         // Lisp-family declarations are parenthesised: `(defmacro name`.
+        let keyword = pair[0].trim_start_matches('(');
         if !matches!(
-            pair[0].trim_start_matches('('),
+            keyword,
             "fn" | "def" | "class" | "struct" | "trait" | "interface" | "function" | "enum"
                 // Elisp
                 | "defmacro" | "defun" | "defvar" | "defcustom"
@@ -105,10 +111,19 @@ fn declaration_name(line: &str) -> Option<&str> {
             .next()
             .unwrap_or("");
         if !name.is_empty() {
-            return Some(name);
+            return Some((keyword, name));
         }
     }
     None
+}
+
+/// Whether a declaration keyword introduces something callable, as opposed to a
+/// type, an extension or a variable.
+fn is_callable(keyword: &str) -> bool {
+    matches!(
+        keyword,
+        "fn" | "def" | "function" | "func" | "defmacro" | "defun"
+    )
 }
 
 /// Words that carry no topic, so a match on one is not evidence.
@@ -154,9 +169,12 @@ pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {
     // best match among all of them and measured worse: a chunk that happens to
     // contain a later declaration — a `test_...` function, most often — then
     // lends its name to code that has nothing to do with the question.
-    let Some(name) = chunk.content.lines().find_map(declaration_name) else {
+    let Some((keyword, name)) = chunk.content.lines().find_map(declaration) else {
         return 1.0;
     };
+    if !is_callable(keyword) {
+        return 1.0;
+    }
     let matched = matched_terms(&terms, name);
     if matched < 2 {
         return 1.0;
@@ -334,6 +352,35 @@ mod name_tests {
                 &chunk("def parse_sections(document):\n    pass\n")
             ) > 1.0
         );
+    }
+
+    /// A type answers "what is it", not "how does it work": it must not take the
+    /// boost a *callable* whose name says what the question asks.
+    #[test]
+    fn a_type_does_not_take_the_name_boost_from_a_function() {
+        let question = "how is a summary row formatted for the table";
+        let callable = chunk(
+            "src/report.ts",
+            "/** Formats one summary row. */\nexport function formatSummary(row) {\n  ...\n}",
+        );
+        let type_only = chunk(
+            "src/report.ts",
+            "export interface SummaryRow {\n  label: string;\n}",
+        );
+        let type_first = chunk(
+            "src/report.ts",
+            "export interface SummaryRow {\n  label: string;\n}\nexport function formatSummary(row) {\n  ...\n}",
+        );
+        assert!(name_match_multiplier(question, &callable) > 1.0);
+        assert_eq!(name_match_multiplier(question, &type_only), 1.0);
+        // The first declaration answers for the chunk, and here it is the type.
+        assert_eq!(name_match_multiplier(question, &type_first), 1.0);
+        // A callable-led chunk with the same names still earns it.
+        let callable_first = chunk(
+            "src/report.ts",
+            "export function formatSummary(row) {\n  ...\n}",
+        );
+        assert!(name_match_multiplier(question, &callable_first) > 1.0);
     }
 
     #[test]

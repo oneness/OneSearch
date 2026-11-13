@@ -38,7 +38,9 @@ struct Cli {
 struct SearchArgs {
     /// Text to search for; a bare identifier is treated as a symbol lookup.
     query: String,
-    /// Maximum number of results to print.
+    /// Maximum results to print. Text output keeps one hit per file, so a
+    /// corpus with fewer distinct files among its top candidates prints fewer
+    /// than this rather than reaching further down the ranking.
     #[arg(long, short = 'k', default_value_t = 10)]
     top_k: usize,
     /// Show semantic/lexical ranks and every score multiplier.
@@ -57,7 +59,8 @@ struct SearchArgs {
 
 #[derive(Args)]
 struct BatchArgs {
-    /// Maximum number of results to print per query.
+    /// Maximum results to print per query. As for `search`, one hit per file,
+    /// so fewer are printed when the corpus has fewer distinct files.
     #[arg(long, short = 'k', default_value_t = 10)]
     top_k: usize,
     /// Which chunks to search.

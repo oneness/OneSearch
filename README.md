@@ -48,6 +48,11 @@ session log is the exception: one `.jsonl` file holds a whole run — dozens of
 turns, and several files per day — so its records
 are distinct hits and a single day can fill several slots.
 
+`-k` is a cap, not a promise. Because a file spends one slot, asking for 20
+prints fewer than 20 when the ranked candidates name fewer than 20 distinct
+files; the header reports how many were printed, and the tool does not reach
+further down the ranking to fill the count with worse answers.
+
 Sessions are read from `*.jsonl` in the session directory, original line numbers
 preserved, every record kind indexed — but not at the same resolution. `User` and
 `Assistant` prose is kept whole; `ToolCall` keeps the tool name and its target
@@ -250,6 +255,16 @@ it contains indexed source and session text.
 - Latency is reported, not gated, and measured on one machine.
 - A long-lived process exists as the `batch` command; there is no file watcher,
   so a running process does not see edits.
+- **Unreferenced code can outrank live code for a symbol query.** Nothing here
+  builds a call graph, so a `pub fn index` that no caller anywhere uses still
+  earns the exported-definition boost. Two dead functions in this repository did
+  exactly that until they were deleted. Recognising it in general needs call
+  analysis across nine languages, which is a different feature and would be
+  wrong often enough to mislead.
+- Ranking help for an inline test body is Rust and JS/TS only: `#[cfg(test)]`,
+  `#[test]`, `#[tokio::test]` and `describe`/`it`/`test` calls are recognised;
+  Python's `test_` naming is not, because the `inline-tests` corpus shows its
+  declarations already outrank those neighbours.
 - No OneLoop tool integration yet.
 
 ## Trial builds (repo stays private)
