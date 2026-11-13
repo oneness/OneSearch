@@ -4,7 +4,7 @@
 //! ASCII (the common case in this corpus) and are interned to numeric ids, so
 //! indexing a repository does not create one heap `String` per token.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Emit each token of `input`, lowercased, in the same order and with the same
 /// content as [`tokenize`]. `emit` must not retain the slice it is given.
@@ -358,6 +358,15 @@ impl Bm25Index {
         if starts.windows(2).any(|pair| pair[0] > pair[1]) {
             return Err("posting ranges are not monotonic".to_owned());
         }
+        // `search` indexes `lengths` by the document id in a posting, so an id
+        // past the end is a panic waiting for the first query. A checksum proves
+        // the bytes were not corrupted; it says nothing about what they mean.
+        if postings
+            .iter()
+            .any(|(document, _)| *document as usize >= lengths.len())
+        {
+            return Err("a posting names a document with no length".to_owned());
+        }
         let mut term_ids = HashMap::with_capacity(terms.len());
         for (id, term) in terms.iter().enumerate() {
             term_ids.insert(term.clone(), id as u32);
@@ -382,21 +391,27 @@ impl Bm25Index {
             return vec![];
         }
         let params = self.params();
-        let mut query_terms: HashMap<u32, f32> = HashMap::new();
+        // Query terms are scored in term-id order, not in a hash map's
+        // iteration order. f32 addition is order dependent, so summing in map
+        // order left the last bits of a score — and therefore the order of two
+        // near-equal results — varying between runs of the same binary. The
+        // baseline is a frozen rank, so the arithmetic has to be reproducible.
+        let mut query_terms: Vec<(u32, f32)> = Vec::new();
         tokenize_with_emphasis(query, params.plain_emphasis, &mut |token| {
-            if let Some(term) = self.terms.get(token) {
-                let entry = query_terms.entry(*term).or_insert(0.0);
-                *entry += if params.query_tf { 1.0 } else { 0.0 };
+            let Some(term) = self.terms.get(token).copied() else {
+                return;
+            };
+            match query_terms.binary_search_by_key(&term, |(id, _)| *id) {
+                Ok(at) => {
+                    // A repeated query term counts again only when query
+                    // frequency is on; either way it is one entry, not two.
+                    if params.query_tf {
+                        query_terms[at].1 += 1.0;
+                    }
+                }
+                Err(at) => query_terms.insert(at, (term, 1.0)),
             }
         });
-        if !params.query_tf {
-            for weight in query_terms.values_mut() {
-                *weight = 1.0;
-            }
-            // A query term seen more than once must still count once.
-            let unique: HashSet<u32> = query_terms.keys().copied().collect();
-            query_terms.retain(|term, _| unique.contains(term));
-        }
 
         let documents = self.lengths.len() as f32;
         let average = (self.total_length as f32 / documents).max(1.0);
@@ -497,6 +512,15 @@ mod tests {
         let mut snapshot = Bm25Index::default().snapshot();
         snapshot.starts = vec![0, 3];
         assert!(Bm25Index::restore(snapshot, Bm25Params::default()).is_err());
+
+        // A posting that names a document with no length would panic `search`
+        // on `self.lengths[document]`, so it is refused when the snapshot is
+        // read rather than when it is queried.
+        let mut index = Bm25Index::default();
+        index.add(0, "alpha beta");
+        let mut snapshot = index.snapshot();
+        snapshot.postings[0].0 = 7;
+        assert!(Bm25Index::restore(snapshot, Bm25Params::default()).is_err());
     }
 
     #[test]
@@ -541,6 +565,41 @@ mod tests {
             let mut collected = Vec::new();
             tokenize_into(input, &mut |token| collected.push(token.to_owned()));
             assert_eq!(collected, tokenize(input), "{input:?}");
+        }
+    }
+
+    #[test]
+    fn a_query_scores_identically_every_time_it_is_asked() {
+        // Query terms are summed in f32, and f32 addition is order dependent.
+        // Summing in a hash map's iteration order made the last bit of a score
+        // depend on the map's per-instance seed, so two calls in one process
+        // could disagree — and a rank decided by that bit would flip between
+        // runs of a frozen baseline.
+        let mut index = Bm25Index::default();
+        for (id, text) in [
+            "fn load_messages(path: &str) -> usize",
+            "pub struct ToolRegistry",
+            "convert a snake_case name to camelCase",
+            "fn search(query: &str) -> Result",
+            "how are messages loaded from the log",
+        ]
+        .iter()
+        .enumerate()
+        {
+            index.add(id, text);
+        }
+        let first: Vec<(usize, u32)> = index
+            .search("how are messages loaded", 5)
+            .iter()
+            .map(|(id, score)| (*id, score.to_bits()))
+            .collect();
+        for _ in 0..50 {
+            let again: Vec<(usize, u32)> = index
+                .search("how are messages loaded", 5)
+                .iter()
+                .map(|(id, score)| (*id, score.to_bits()))
+                .collect();
+            assert_eq!(first, again, "the same query must score bit-identically");
         }
     }
 

@@ -1,13 +1,15 @@
-use super::{line_fallback, lines};
+use super::{line_at, line_fallback, lines};
 use crate::search::types::Chunk;
 use anyhow::Result;
 use tree_sitter::{Language, Parser};
 
 pub fn language(ext: &str) -> Option<Language> {
-    Some(match ext {
+    Some(match ext.to_ascii_lowercase().as_str() {
         "rs" => tree_sitter_rust::LANGUAGE.into(),
         "py" => tree_sitter_python::LANGUAGE.into(),
-        "js" | "mjs" | "cjs" => tree_sitter_javascript::LANGUAGE.into(),
+        // The JavaScript grammar parses JSX, and TSX has its own because the
+        // TypeScript grammar does not.
+        "js" | "mjs" | "cjs" | "jsx" => tree_sitter_javascript::LANGUAGE.into(),
         "ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
         "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
         "go" => tree_sitter_go::LANGUAGE.into(),
@@ -66,61 +68,125 @@ pub fn chunk_with(
         return Ok(line_fallback::chunk(content, path, Some(ext), limit));
     };
     let root = tree.root_node();
-    let mut offsets = vec![0];
+    let line_starts = super::line_starts(content);
+    // Where the previous boundary node ended, as the first line start after it.
+    // A grammar may keep a trailing comment *inside* the node it follows
+    // (Python's `function_definition` swallows the comment under it), and the
+    // header walk above the next declaration would otherwise pull that chunk
+    // back over the previous one.
+    let mut floor = 0;
     let mut cursor = root.walk();
+    let mut boundaries: Vec<(usize, bool)> = vec![(0, false)];
     for node in root.children(&mut cursor) {
         if is_boundary(node.kind()) {
-            offsets.push(node.start_byte());
+            let start = super::header_start(&line_starts, content, node.start_byte()).max(floor);
+            // A `#[cfg(test)]` attribute belongs to the header block above the
+            // declaration, which is exactly the block just walked.
+            let is_test = declares_test(&content[start..node.start_byte()]);
+            boundaries.push((start, is_test));
+            let next = line_starts.partition_point(|line| *line <= node.end_byte());
+            floor = line_starts.get(next).copied().unwrap_or(content.len());
         }
     }
-    offsets.sort_unstable();
-    offsets.dedup();
+    boundaries.sort_unstable_by_key(|(offset, _)| *offset);
+    // Two declarations can share one header block, and then they share a
+    // boundary. The merged chunk carries the flag only if both do.
+    let mut offsets: Vec<usize> = Vec::with_capacity(boundaries.len() + 1);
+    let mut test_at: Vec<bool> = Vec::with_capacity(boundaries.len() + 1);
+    for (offset, is_test) in boundaries {
+        match offsets.last() {
+            Some(last) if *last == offset => {
+                let at = test_at.len() - 1;
+                test_at[at] &= is_test;
+            }
+            _ => {
+                offsets.push(offset);
+                test_at.push(is_test);
+            }
+        }
+    }
     offsets.push(content.len());
+    test_at.push(false);
+
+    let source = Source {
+        content,
+        path,
+        ext,
+        line_starts,
+    };
     let mut out = Vec::new();
-    let mut pending: Option<(usize, usize)> = None;
-    for pair in offsets.windows(2) {
+    let mut pending: Option<(usize, usize, bool)> = None;
+    for (index, pair) in offsets.windows(2).enumerate() {
         let (start, end) = (pair[0], pair[1]);
         if start == end {
             continue;
         }
+        let is_test = test_at[index];
         if end - start > limit {
-            if let Some((a, b)) = pending.take() {
-                push(&mut out, content, path, ext, a, b);
+            if let Some((a, b, flag)) = pending.take() {
+                source.push(&mut out, a, b, flag);
             }
+            // Numbered once for the whole node, not once per fallback part.
+            let line_offset = line_at(&source.line_starts, start) - 1;
             for mut part in line_fallback::chunk(&content[start..end], path, Some(ext), limit) {
-                let line_offset = lines(content, start, start).0 - 1;
                 part.start_line += line_offset;
                 part.end_line += line_offset;
+                part.is_test = is_test;
                 out.push(part);
             }
-        } else if let Some((a, b)) = pending {
+        } else if let Some((a, b, flag)) = pending {
             if end - a <= limit {
-                pending = Some((a, end));
+                pending = Some((a, end, flag && is_test));
             } else {
-                push(&mut out, content, path, ext, a, b);
-                pending = Some((start, end));
+                source.push(&mut out, a, b, flag);
+                pending = Some((start, end, is_test));
             }
         } else {
-            pending = Some((start, end));
+            pending = Some((start, end, is_test));
         }
     }
-    if let Some((a, b)) = pending {
-        push(&mut out, content, path, ext, a, b);
+    if let Some((a, b, flag)) = pending {
+        source.push(&mut out, a, b, flag);
     }
     Ok(out)
 }
 
-fn push(out: &mut Vec<Chunk>, content: &str, path: &str, ext: &str, start: usize, end: usize) {
-    if content[start..end].trim().is_empty() {
-        return;
+/// Whether a header block declares the code below it to be tests.
+///
+/// Spacing is ignored, so `#[cfg(test)]` and `#[cfg( test )]` both count. A
+/// combined predicate — `#[cfg(all(test, feature = "x"))]` — does not, and is
+/// treated as ordinary code rather than guessing.
+fn declares_test(header: &str) -> bool {
+    header
+        .chars()
+        .filter(|character| !character.is_whitespace())
+        .collect::<String>()
+        .contains("#[cfg(test)]")
+}
+
+/// The file being chunked: everything that holds for every chunk of it.
+struct Source<'a> {
+    content: &'a str,
+    path: &'a str,
+    ext: &'a str,
+    line_starts: Vec<usize>,
+}
+
+impl Source<'_> {
+    /// One chunk, if the range holds anything but whitespace.
+    fn push(&self, out: &mut Vec<Chunk>, start: usize, end: usize, is_test: bool) {
+        if self.content[start..end].trim().is_empty() {
+            return;
+        }
+        let (start_line, end_line) = lines(&self.line_starts, self.content, start, end);
+        out.push(Chunk {
+            content: self.content[start..end].trim_end().to_owned(),
+            file_path: self.path.to_owned(),
+            source_type: crate::search::types::SourceType::Code,
+            start_line,
+            end_line,
+            language: Some(self.ext.to_owned()),
+            is_test,
+        });
     }
-    let (start_line, end_line) = lines(content, start, end);
-    out.push(Chunk {
-        content: content[start..end].trim_end().to_owned(),
-        file_path: path.to_owned(),
-        source_type: crate::search::types::SourceType::Code,
-        start_line,
-        end_line,
-        language: Some(ext.to_owned()),
-    });
 }

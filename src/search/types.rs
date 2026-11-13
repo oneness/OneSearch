@@ -8,6 +8,16 @@ pub struct Chunk {
     pub start_line: u32,
     pub end_line: u32,
     pub language: Option<String>,
+    /// Whether this chunk came from a `#[cfg(test)]` block.
+    ///
+    /// Rust keeps its tests inline, and an inline test body is written in the
+    /// same vocabulary as the code it tests, so it competes for the same
+    /// queries with no path for the ranking to recognise it by. The chunker
+    /// knows, because it is the thing that walked the module, so it says so
+    /// here. Omitted from `--json` when false, so existing consumers of that
+    /// output see no change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_test: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

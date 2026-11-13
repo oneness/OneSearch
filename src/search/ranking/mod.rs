@@ -25,45 +25,40 @@ pub const RRF_K: f32 = 60.0;
 pub const ALPHA_SYMBOL: f32 = 0.3;
 pub const ALPHA_NATURAL_LANGUAGE: f32 = 0.4;
 
-/// Whether the *whole* query is one identifier rather than a question.
-///
-/// Only a bare identifier counts: namespace-qualified (`Client::new`), leading
-/// underscore, starting uppercase, or containing an underscore. A sentence that
-/// merely mentions an acronym — "how are groq HTTP requests executed" — is a
-/// question, so the test is anchored instead of being applied per word. An
-/// earlier per-word version misread every acronym-bearing question.
-pub fn is_symbol_query(query: &str) -> bool {
-    let query = query.trim();
-    if query.is_empty() || query.split_whitespace().count() != 1 {
-        return false;
-    }
-    let mut characters = query.chars();
-    let Some(first) = characters.next() else {
-        return false;
-    };
-    let identifier =
-        |text: &str| !text.is_empty() && text.chars().all(|c| c.is_alphanumeric() || c == '_');
-    // Namespace-qualified: `a::b`, `a.b`, `a->b`.
-    for separator in ["::", "->", "."] {
-        if query.contains(separator) {
-            return query.split(separator).all(identifier);
-        }
-    }
-    if !identifier(query) {
-        return false;
-    }
-    first == '_'
-        || first.is_uppercase()
-        // Contains an underscore or an uppercase letter after the first.
-        || query.contains('_')
-        || query.chars().skip(1).any(char::is_uppercase)
+/// What kind of query this is. Decided once, then used for every ranking
+/// choice, so the four cannot disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryClass {
+    /// A bare identifier: `ToolRegistry`, `refresh`, `Client::new`.
+    Symbol,
+    /// Anything else, including any query with a space in it.
+    Question,
 }
 
-pub fn alpha(query: &str) -> f32 {
-    if is_symbol_query(query) {
-        ALPHA_SYMBOL
+/// A symbol query is a bare identifier, optionally namespace-qualified
+/// (`a::b`, `a.b`, `a->b`). Everything else is a question.
+///
+/// Casing is deliberately **not** part of the test. An earlier version also
+/// required a leading underscore, a leading capital, an inner capital or an
+/// underscore to call something an identifier, which read every lowercase
+/// Rust, Go and C name — `refresh`, `persist`, `index` — as prose. The class
+/// then decided four things at once, and those names got the shallow candidate
+/// pool of a symbol query with the blend of a question: the worst of both.
+/// Anchor on the shape of the whole query, not on a word inside it — a
+/// per-word version misread every acronym-bearing question
+/// ("how are groq HTTP requests executed").
+pub fn classify(query: &str) -> QueryClass {
+    if boosting::symbol_target(query).is_some() {
+        QueryClass::Symbol
     } else {
-        ALPHA_NATURAL_LANGUAGE
+        QueryClass::Question
+    }
+}
+
+pub fn alpha(class: QueryClass) -> f32 {
+    match class {
+        QueryClass::Symbol => ALPHA_SYMBOL,
+        QueryClass::Question => ALPHA_NATURAL_LANGUAGE,
     }
 }
 
@@ -84,12 +79,23 @@ mod tests {
             "module.field",
             "a->b",
         ] {
-            assert!(is_symbol_query(query), "{query} should be a symbol query");
+            assert_eq!(classify(query), QueryClass::Symbol, "{query}");
+        }
+    }
+
+    /// The regression: a lowercase name is an identifier, not prose. These are
+    /// ordinary declarations in Rust, Go and C, and they used to be classified
+    /// as questions for the blend while still being treated as symbols for the
+    /// candidate depth.
+    #[test]
+    fn lowercase_identifiers_are_symbol_queries() {
+        for query in ["refresh", "persist", "index", "search", "load", "v2"] {
+            assert_eq!(classify(query), QueryClass::Symbol, "{query}");
         }
     }
 
     #[test]
-    fn sentences_mentioning_identifiers_are_natural_language() {
+    fn sentences_mentioning_identifiers_are_questions() {
         for query in [
             "how are groq HTTP requests executed",
             "Tool Registry",
@@ -100,16 +106,13 @@ mod tests {
             "",
             "   ",
         ] {
-            assert!(
-                !is_symbol_query(query),
-                "{query:?} should not be a symbol query"
-            );
+            assert_eq!(classify(query), QueryClass::Question, "{query:?}");
         }
     }
 
     #[test]
     fn alpha_follows_the_query_class() {
-        assert_eq!(alpha("ToolRegistry"), ALPHA_SYMBOL);
-        assert_eq!(alpha("where is the config loaded"), ALPHA_NATURAL_LANGUAGE);
+        assert_eq!(alpha(QueryClass::Symbol), ALPHA_SYMBOL);
+        assert_eq!(alpha(QueryClass::Question), ALPHA_NATURAL_LANGUAGE);
     }
 }

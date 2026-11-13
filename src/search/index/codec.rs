@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 pub const MAGIC: &[u8; 8] = b"OSNAP001";
 /// Bump whenever the record layout or the meaning of a stored field changes.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 pub const EMBEDDING_DIM: usize = 256;
 const CHECKSUM_BYTES: usize = 32;
 
@@ -38,6 +38,8 @@ pub struct StoredChunk {
     pub start_line: u32,
     pub end_line: u32,
     pub language: Option<String>,
+    /// Set for a chunk that came from a `#[cfg(test)]` block; see [`crate::search::types::Chunk`].
+    pub is_test: bool,
 }
 
 #[derive(Debug, Default)]
@@ -210,6 +212,7 @@ pub fn encode(
             put_u32(out, chunk.start_line);
             put_u32(out, chunk.end_line);
             put_option_str(out, chunk.language.as_deref());
+            out.push(u8::from(chunk.is_test));
             put_str(out, &chunk.content);
         }
         put_u32(out, (entry.vectors.len() / EMBEDDING_DIM) as u32);
@@ -275,20 +278,23 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
         let size = cursor.u64()?;
         let mtime_ns = cursor.u128()?;
         let chunk_count = cursor.u32()? as usize;
-        // Each chunk requires two line numbers, an option tag, and an empty
-        // content-length prefix at minimum. Avoid reserving from unchecked data.
-        cursor.ensure_count_fits(chunk_count, 13)?;
+        // Each chunk requires two line numbers, an option tag, a flag, and an
+        // empty content-length prefix at minimum. Avoid reserving from unchecked
+        // data.
+        cursor.ensure_count_fits(chunk_count, 14)?;
         let mut chunks = Vec::with_capacity(chunk_count);
         for _ in 0..chunk_count {
             let start_line = cursor.u32()?;
             let end_line = cursor.u32()?;
             let language = cursor.option_string()?;
+            let is_test = cursor.u8()? != 0;
             let content = cursor.string()?;
             chunks.push(StoredChunk {
                 content,
                 start_line,
                 end_line,
                 language,
+                is_test,
             });
         }
         let vector_count = cursor.u32()? as usize;
@@ -309,15 +315,24 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
                 .map_err(|_| anyhow::anyhow!("invalid snapshot f32"))?;
             vectors.push(f32::from_le_bytes(value));
         }
-        files.insert(
-            key,
-            FileEntry {
-                size,
-                mtime_ns,
-                chunks,
-                vectors,
-            },
-        );
+        let entry = FileEntry {
+            size,
+            mtime_ns,
+            chunks,
+            vectors,
+        };
+        // The index is built by zipping chunks onto vector rows, so a stored
+        // count that disagrees with the chunk count silently misaligns every
+        // later chunk. `reusable` checks this too, but only for entries it is
+        // offered — the read path must not hand out an inconsistent entry at all.
+        if !entry.is_consistent() {
+            bail!(
+                "snapshot entry {key:?} has {} chunks but {} vectors",
+                entry.chunks.len(),
+                entry.vector_count()
+            );
+        }
+        files.insert(key, entry);
     }
     let lexical = match cursor.u32()? {
         0 => None,
@@ -430,6 +445,7 @@ mod tests {
                     start_line: 1,
                     end_line: 1,
                     language: Some("rs".into()),
+                    is_test: false,
                 }],
                 vectors: vec![0.5; EMBEDDING_DIM],
             },
@@ -444,6 +460,7 @@ mod tests {
                     start_line: 3,
                     end_line: 3,
                     language: None,
+                    is_test: false,
                 }],
                 vectors: vec![0.25; EMBEDDING_DIM],
             },
@@ -538,6 +555,34 @@ mod tests {
         assert!(session.chunks[0].language.is_none());
         assert_eq!(session.vector_count(), 1);
         assert!(session.is_consistent());
+    }
+
+    #[test]
+    fn rejects_an_entry_whose_vector_count_does_not_match_its_chunks() {
+        // Misaligned rows are not corruption the checksum can see: encode writes
+        // whatever counts it is given, and every later chunk would shift by one.
+        for vectors in [EMBEDDING_DIM * 2, EMBEDDING_DIM / 2] {
+            let (config_hash, root, _) = sample();
+            let mut files = BTreeMap::new();
+            files.insert(
+                "src/lib.rs".to_string(),
+                FileEntry {
+                    size: 1,
+                    mtime_ns: 1,
+                    chunks: vec![StoredChunk {
+                        content: "fn main() {}".into(),
+                        start_line: 1,
+                        end_line: 1,
+                        language: Some("rs".into()),
+                        is_test: false,
+                    }],
+                    vectors: vec![0.5; vectors],
+                },
+            );
+            let mut bytes = Vec::new();
+            encode(config_hash, &root, &files, None, &mut bytes);
+            assert!(decode(&bytes).is_err(), "{vectors} values for 1 chunk");
+        }
     }
 
     #[test]

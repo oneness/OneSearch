@@ -1,3 +1,4 @@
+use crate::search::index::codec::EMBEDDING_DIM;
 use anyhow::{ensure, Result};
 use model2vec_rs::model::StaticModel;
 use std::path::Path;
@@ -46,9 +47,12 @@ pub fn model() -> Result<&'static StaticModel> {
 pub fn encode(texts: &[String]) -> Result<Vec<Vec<f32>>> {
     let vectors = model()?.encode(texts);
     for vec in &vectors {
+        // The same constant the snapshot format stores rows by, so a model whose
+        // width changed fails here instead of writing rows the reader cannot
+        // align.
         ensure!(
-            vec.len() == 256,
-            "unexpected embedding dimension: {}",
+            vec.len() == EMBEDDING_DIM,
+            "unexpected embedding dimension: {} (snapshot rows are {EMBEDDING_DIM})",
             vec.len()
         );
     }

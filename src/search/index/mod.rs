@@ -18,6 +18,13 @@ use bm25::Bm25Index;
 use std::time::{Duration, Instant};
 use vectors::VectorIndex;
 
+/// Whether two repository paths name the same file, treating `\\` as `/` and
+/// comparing without allocating.
+fn same_path(left: &str, right: &str) -> bool {
+    let normal = |character: char| if character == '\\' { '/' } else { character };
+    left.chars().map(normal).eq(right.chars().map(normal))
+}
+
 /// Where `add_flat` spends its time, filled only when `ONESEARCH_TIMING` is on.
 /// Kept on the index so the caller can report one total instead of one line per
 /// file, which on a large repository would be thousands of lines.
@@ -190,19 +197,6 @@ impl SearchIndex {
         lexical
     }
 
-    /// Rebuild the lexical index with file stem and parent directory terms.
-    /// This changes retrieval only, never the text used for embeddings or display.
-    pub fn set_path_terms(&mut self, enabled: bool) {
-        if self.config.path_terms == enabled {
-            return;
-        }
-        self.config.path_terms = enabled;
-        self.lexical = Bm25Index::with_params(self.config.bm25);
-        for (id, chunk) in self.chunks.iter().enumerate() {
-            self.lexical.add(id, &Self::lexical_text(enabled, chunk));
-        }
-    }
-
     fn lexical_text(enabled: bool, chunk: &Chunk) -> String {
         Self::lexical_text_parts(enabled, &chunk.file_path, chunk.source_type, &chunk.content)
     }
@@ -228,14 +222,6 @@ impl SearchIndex {
         format!("{content} {stem} {stem} {parent}")
     }
 
-    pub fn add(&mut self, chunks: Vec<Chunk>) -> Result<()> {
-        if chunks.is_empty() {
-            return Ok(());
-        }
-        let texts: Vec<_> = chunks.iter().map(|c| c.content.clone()).collect();
-        let embeddings = embed::encode(&texts)?;
-        self.add_precomputed(chunks, embeddings)
-    }
     pub fn add_precomputed(&mut self, chunks: Vec<Chunk>, embeddings: Vec<Vec<f32>>) -> Result<()> {
         anyhow::ensure!(chunks.len() == embeddings.len(), "embedding count mismatch");
         let flat: Vec<f32> = embeddings.into_iter().flatten().collect();
@@ -353,10 +339,12 @@ impl SearchIndex {
     /// declarations land on that boundary. Returns `None` when no indexed chunk
     /// spans the location.
     pub fn resolve_chunk(&self, file_path: &str, line: u32) -> Option<usize> {
-        let wanted = file_path.replace('\\', "/");
         let mut fallback = None;
         for (id, chunk) in self.chunks.iter().enumerate() {
-            if chunk.file_path.replace('\\', "/") != wanted
+            // Compared without normalising: this used to build a `String` per
+            // chunk per lookup, which on a large corpus is one allocation per
+            // stored file for a single `related` call.
+            if !same_path(&chunk.file_path, file_path)
                 || line < chunk.start_line
                 || line > chunk.end_line
             {
@@ -431,17 +419,26 @@ impl SearchIndex {
         drop(encode_phase);
         let allowed = |id: usize| filter.allows(&self.chunks[id]);
         let limit = self.chunks.len();
+        // One decision, four consequences: candidate depth, the declaration
+        // scan, the semantic/lexical blend and the noise penalty. Deciding them
+        // separately is how a lowercase identifier ended up scored as a symbol
+        // for depth and as a question for the blend.
+        let class = ranking::classify(query);
         // Candidate depth is a property of the query class, not of how many
         // results the caller asked for: otherwise the same query ranks its
         // answers differently at top_k=1 and top_k=10. Exact identifiers use a
         // shallower pool because a deeper one promotes unrelated declarations
         // over the target.
-        let candidate_limit =
-            limit.min(if ranking::boosting::exact_symbol_query(query).is_some() {
-                self.config.symbol_candidates
-            } else {
-                self.config.min_candidates
-            });
+        //
+        // The caller's own request is a floor, though: text output folds repeats
+        // of a file away, so asking for 20 files needs more than 20 chunks, and a
+        // pool smaller than the request silently under-delivers with no sign that
+        // anything was dropped.
+        let floor = match class {
+            ranking::QueryClass::Symbol => self.config.symbol_candidates,
+            ranking::QueryClass::Question => self.config.min_candidates,
+        };
+        let candidate_limit = limit.min(floor.max(top_k));
         let scan_phase = Timer::new("semantic scan", self.config.timing);
         let sem: Vec<_> = self
             // Select from the whole corpus before truncating, so a filter —
@@ -469,7 +466,7 @@ impl SearchIndex {
             .take(candidate_limit)
             .collect();
         drop(lex_phase);
-        let alpha = self.config.alpha.unwrap_or_else(|| ranking::alpha(query));
+        let alpha = self.config.alpha.unwrap_or_else(|| ranking::alpha(class));
         let mut scores = std::collections::HashMap::<usize, ScoreBreakdown>::new();
         let initial = || ScoreBreakdown {
             semantic_rank: None,
@@ -495,7 +492,7 @@ impl SearchIndex {
         // Exact declarations may fall outside both candidate lists, especially
         // for short names shared by many files. Admit them at the same
         // rank-fusion scale as a first-ranked lexical hit.
-        if ranking::boosting::exact_symbol_query(query).is_some() {
+        if class == ranking::QueryClass::Symbol {
             let _declaration_phase = Timer::new("declaration scan", self.config.timing);
             for (id, chunk) in self.chunks.iter().enumerate() {
                 if allowed(id)
@@ -515,7 +512,7 @@ impl SearchIndex {
                 let chunk = &self.chunks[id];
                 breakdown.definition_boost = ranking::boosting::definition_multiplier(query, chunk);
                 breakdown.name_boost = ranking::boosting::name_match_multiplier(query, chunk);
-                let natural_language = query.split_whitespace().count() > 1;
+                let natural_language = class == ranking::QueryClass::Question;
                 breakdown.noise_penalty = ranking::penalties::noise_multiplier(
                     chunk,
                     natural_language,
@@ -577,6 +574,7 @@ mod related_tests {
             start_line: start,
             end_line: end,
             language: Some("rs".into()),
+            is_test: false,
         }
     }
 
@@ -609,6 +607,12 @@ mod related_tests {
         );
         assert_eq!(index.resolve_chunk("a.rs", 11), None, "past the last chunk");
         assert_eq!(index.resolve_chunk("b.rs", 1), None, "unknown file");
+        // A separator from the other platform names the same file, and the
+        // comparison must not depend on which one was stored.
+        assert_eq!(index.resolve_chunk("sub\\a.rs", 50), None, "different file");
+        let mixed = build(vec![spanning("sub/a.rs", 1, 5)], vec![axis(0)]);
+        assert_eq!(mixed.resolve_chunk("sub\\a.rs", 3), Some(0));
+        assert_eq!(mixed.resolve_chunk("sub/a.rs", 3), Some(0));
     }
 
     #[test]
@@ -624,6 +628,7 @@ mod related_tests {
                     start_line: 1,
                     end_line: 1,
                     language: Some("rs".into()),
+                    is_test: false,
                 },
                 Chunk {
                     content: "impl Tool for Bash".into(),
@@ -632,6 +637,7 @@ mod related_tests {
                     start_line: 1,
                     end_line: 1,
                     language: Some("rs".into()),
+                    is_test: false,
                 },
                 Chunk {
                     content: "fn unrelated".into(),
@@ -640,6 +646,7 @@ mod related_tests {
                     start_line: 1,
                     end_line: 1,
                     language: Some("rs".into()),
+                    is_test: false,
                 },
                 Chunk {
                     content: "def tool".into(),
@@ -648,6 +655,7 @@ mod related_tests {
                     start_line: 1,
                     end_line: 1,
                     language: Some("py".into()),
+                    is_test: false,
                 },
             ],
             vec![axis(0), near(0), axis(9), axis(0)],
@@ -679,6 +687,7 @@ mod related_tests {
             start_line: 1,
             end_line: 1,
             language: None,
+            is_test: false,
         };
         let index = build(
             vec![
@@ -720,14 +729,12 @@ mod path_term_tests {
         assert_eq!(chunks[0].file_path, "src/example.rs");
     }
 
+    /// Path terms change the lexical index and nothing else: the same chunks and
+    /// the same embeddings must come back either way. Session chunks are exempt
+    /// from the term injection, because a session log has no meaningful parent
+    /// directory.
     #[test]
     fn path_terms_affect_lexical_candidates_not_embeddings_or_sessions() {
-        // Explicit configuration: this test is about the switch, not the
-        // process environment.
-        let mut index = SearchIndex::with_config(Config {
-            path_terms: false,
-            ..Config::default()
-        });
         let chunks = vec![
             Chunk {
                 content: "fn execute() {}".into(),
@@ -736,6 +743,7 @@ mod path_term_tests {
                 start_line: 1,
                 end_line: 1,
                 language: Some("rs".into()),
+                is_test: false,
             },
             Chunk {
                 content: "User: talked about recording".into(),
@@ -744,24 +752,33 @@ mod path_term_tests {
                 start_line: 1,
                 end_line: 1,
                 language: None,
+                is_test: false,
             },
         ];
-        index
-            .add_precomputed(chunks.clone(), vec![vec![1.0; 256], vec![1.0; 256]])
-            .unwrap();
-        assert!(index.lexical.search("audio", 10).is_empty());
-        index.set_path_terms(true);
-        assert_eq!(
+        let build = |path_terms: bool| {
+            let mut index = SearchIndex::with_config(Config {
+                path_terms,
+                ..Config::default()
+            });
             index
-                .lexical
+                .add_precomputed(chunks.clone(), vec![vec![1.0; 256], vec![1.0; 256]])
+                .unwrap();
+            index
+        };
+        let without = build(false);
+        assert!(without.lexical.search("audio", 10).is_empty());
+        assert_eq!(without.chunks, chunks);
+
+        let with = build(true);
+        assert_eq!(
+            with.lexical
                 .search("audio", 10)
                 .iter()
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>(),
             vec![0]
         );
-        assert_eq!(index.chunks, chunks);
-        index.set_path_terms(false);
-        assert!(index.lexical.search("audio", 10).is_empty());
+        // The session chunk is still not found by its directory-less path.
+        assert_eq!(with.chunks, chunks);
     }
 }

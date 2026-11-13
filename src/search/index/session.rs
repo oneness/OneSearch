@@ -1,4 +1,3 @@
-use super::SearchIndex;
 use crate::search::types::{Chunk, SourceType};
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -113,6 +112,7 @@ fn message_chunks(
                 start_line: line_number,
                 end_line: line_number,
                 language: None,
+                is_test: false,
             });
         }
         start = end;
@@ -313,17 +313,6 @@ pub fn read_chunks(
         ));
     }
     Ok(chunks)
-}
-
-pub fn index(root: &Path, code_root: Option<&Path>, output: &mut SearchIndex) -> Result<()> {
-    for path in paths(root)? {
-        let Some(display_name) = path.file_name() else {
-            anyhow::bail!("session path has no filename: {}", path.display());
-        };
-        let display = display_name.to_string_lossy().to_string();
-        output.add(read_chunks(&path, &display, code_root)?)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

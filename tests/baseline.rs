@@ -896,6 +896,7 @@ fn hits_are_line_local_and_source_specific() {
             start_line: start,
             end_line: end,
             language: Some("rs".into()),
+            is_test: false,
         },
         score: 0.1,
         match_type: onesearch::search::types::MatchType::Lexical,

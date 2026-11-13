@@ -5,22 +5,13 @@
 //! to it — a search result that returns the documented declaration together
 //! with its documentation must count as a hit. Every suite (hand-built and
 //! mechanically derived) uses this one rule so numbers are comparable.
+//!
+//! "The documentation attached to it" is [`crate::search::chunking`]'s rule, not
+//! a second one written here: the chunker puts a declaration's comment block in
+//! the same chunk for the same reason, and the two must not drift apart.
 
+use crate::search::chunking::include_leading_header;
 use tree_sitter::{Node, Parser};
-
-/// Languages we can resolve spans for; others fall back to the judged line.
-fn language(ext: &str) -> Option<tree_sitter::Language> {
-    Some(match ext {
-        "rs" => tree_sitter_rust::LANGUAGE.into(),
-        "py" => tree_sitter_python::LANGUAGE.into(),
-        "ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
-        "js" | "mjs" | "cjs" => tree_sitter_javascript::LANGUAGE.into(),
-        "go" => tree_sitter_go::LANGUAGE.into(),
-        "swift" => tree_sitter_swift::LANGUAGE.into(),
-        _ => return None,
-    })
-}
 
 fn is_definition(kind: &str) -> bool {
     kind.ends_with("_item")
@@ -75,65 +66,14 @@ fn enclosing<'a>(
     best
 }
 
-/// True for lines that belong to a declaration's header: comments, attributes
-/// and decorators, and blank lines separating them.
-fn header_line(line: &str) -> bool {
-    let line = line.trim_start();
-    line.is_empty()
-        || line.starts_with("//")
-        || line.starts_with("/*")
-        || line.starts_with('*')
-        || line.starts_with("#[")
-        || line.starts_with("#!")
-        || line.starts_with('@')
-        || line.starts_with('#')
-}
-
-/// A line that is part of a comment, as opposed to an attribute or blank line.
-fn comment_line(line: &str) -> bool {
-    let line = line.trim_start();
-    line.starts_with("//")
-        || line.starts_with("/*")
-        || line.starts_with('*')
-        || line.starts_with('#')
-}
-
-/// Byte offset of the first line of the comment/attribute block immediately
-/// above `byte_start`, or `byte_start` when there is none.
-///
-/// A judged line resolves to the documented declaration, and the query is often
-/// a paraphrase of that documentation, so the answer span has to include it.
-pub fn include_leading_header(source: &str, byte_start: usize) -> usize {
-    // Line starts strictly above `byte_start`, nearest first. Offset 0 is a
-    // line start too: a declaration at the top of a file can be preceded by a
-    // comment block that begins on line 1, which has no newline before it.
-    let starts: Vec<usize> = std::iter::once(0)
-        .chain(
-            source[..byte_start]
-                .match_indices('\n')
-                .map(|(offset, _)| offset + 1),
-        )
-        .filter(|offset| *offset < byte_start)
-        .collect();
-    let mut start = byte_start;
-    for offset in starts.iter().rev() {
-        let line = source[*offset..].split('\n').next().unwrap_or("");
-        if !header_line(line) {
-            break;
-        }
-        if comment_line(line) {
-            start = *offset;
-        }
-    }
-    start
-}
-
 /// The line span a judgment refers to, as 1-based inclusive lines.
 ///
 /// `innermost` selects the smallest enclosing definition (a method rather than
 /// its class) instead of the largest. Returns `None` when the file cannot be
 /// read or parsed; callers then fall back to the judged line.
 pub fn span(source: &str, path: &str, line: usize, innermost: bool) -> Option<(usize, usize)> {
+    // The same grammar table the chunker uses, so a language it can chunk is a
+    // language a judgment can be resolved in.
     let ext = std::path::Path::new(path)
         .extension()
         .and_then(|ext| ext.to_str())
@@ -141,7 +81,7 @@ pub fn span(source: &str, path: &str, line: usize, innermost: bool) -> Option<(u
     if line == 0 || line > source.lines().count() {
         return None;
     }
-    let (start_line, end) = match language(ext) {
+    let (start_line, end) = match crate::search::chunking::tree_sitter::language(ext) {
         Some(language) => {
             let mut parser = Parser::new();
             parser.set_language(&language).ok()?;

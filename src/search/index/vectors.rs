@@ -9,10 +9,20 @@
 //! an approximate index, which was implemented (`arroy`, Annoy-style trees) and
 //! measured slower at the same quality — see `docs/baseline.md`.
 
+/// The Euclidean norm of a row. Cosine only needs it per row, and a row never
+/// changes once stored.
+fn norm(vector: &[f32]) -> f32 {
+    vector.iter().map(|x| x * x).sum::<f32>().sqrt()
+}
+
 #[derive(Default)]
 pub struct VectorIndex {
     dim: usize,
     data: Vec<f32>,
+    /// One norm per row, computed when the row is stored. A cosine scan needs
+    /// every stored norm, and they never change, so computing them per query
+    /// spent half the scan on arithmetic whose answer was already known.
+    norms: Vec<f32>,
 }
 
 impl VectorIndex {
@@ -20,12 +30,14 @@ impl VectorIndex {
         Self {
             dim,
             data: Vec::new(),
+            norms: Vec::new(),
         }
     }
 
     pub fn push(&mut self, vector: &[f32]) {
         assert_eq!(vector.len(), self.dim, "dimension mismatch");
         self.data.extend_from_slice(vector);
+        self.norms.push(norm(vector));
     }
 
     /// Adopt an entire row-major buffer (the snapshot's own storage).
@@ -35,6 +47,8 @@ impl VectorIndex {
             0,
             "flat vector buffer is not a whole number of rows"
         );
+        self.norms
+            .extend(flat.chunks_exact(self.dim.max(1)).map(norm));
         self.data.extend_from_slice(&flat);
     }
 
@@ -51,23 +65,28 @@ impl VectorIndex {
         if query.len() != self.dim || k == 0 {
             return Vec::new();
         }
-        let norm = |vector: &[f32]| vector.iter().map(|x| x * x).sum::<f32>().sqrt();
         let query_norm = norm(query);
         if query_norm == 0.0 {
             return Vec::new();
         }
         let mut results: Vec<(usize, f32)> = (0..self.len())
             .filter_map(|id| {
-                let vector = self.get(id);
-                let vector_norm = norm(vector);
+                let vector_norm = self.norms[id];
                 (vector_norm > 0.0).then(|| {
-                    let dot: f32 = vector.iter().zip(query).map(|(a, b)| a * b).sum();
+                    let dot: f32 = self.get(id).iter().zip(query).map(|(a, b)| a * b).sum();
                     (id, dot / (query_norm * vector_norm))
                 })
             })
             .collect();
-        results.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        results.truncate(k);
+        let order = |a: &(usize, f32), b: &(usize, f32)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
+        // Only the top k has to be in order, so partition first and sort what
+        // survives: a full sort of every candidate cost O(n log n) to throw
+        // almost all of it away. Ties break the same way either way.
+        if k < results.len() {
+            results.select_nth_unstable_by(k, order);
+            results.truncate(k);
+        }
+        results.sort_by(order);
         results
     }
 }

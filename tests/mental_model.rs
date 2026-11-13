@@ -131,6 +131,7 @@ fn the_documented_multipliers_are_the_ones_the_ranking_applies() {
             start_line: 1,
             end_line: 2,
             language: Some("rs".into()),
+            is_test: false,
         }
     }
 
@@ -187,6 +188,7 @@ fn every_grammar_the_chunker_has_is_one_the_document_names() {
         ("js", "JavaScript"),
         ("mjs", "JavaScript"),
         ("cjs", "JavaScript"),
+        ("jsx", "JavaScript"),
         ("ts", "TypeScript"),
         ("tsx", "TypeScript"),
         ("go", "Go"),

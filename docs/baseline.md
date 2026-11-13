@@ -30,6 +30,7 @@ copies, so a suite keeps measuring the revision it was judged on.
 | `rust` | OneLoop | `d266763` | 20 | 15 symbol, 5 natural-language |
 | `swift-js` | OneSwitch | `fb00db9` | 23 | 17 symbol, 6 natural-language |
 | `cross-platform` | OneScribe | `80e3953` | 15 | 10 symbol, 5 natural-language |
+| `scheduling` | written for these suites | — | 10 | 4 symbol, 6 natural-language |
 | `sessions` | written for these suites | — | 11 | 11 session |
 
 Each corpus is indexed on its own. Judgments in different corpora legitimately
@@ -60,27 +61,64 @@ Two ranks are recorded for each case: **primary** (the judged location) and
 
 ## Current numbers
 
-Recorded at `d018ea7`. Ranks are measured at depth 10.
+Recorded at `d018ea7`, regenerated after the changes described under *Changes
+to the records*. Ranks are measured at depth 10.
 
 | corpus | primary @1 | primary @5 | acceptable @1 | acceptable @5 | MRR |
 |---|---:|---:|---:|---:|---:|
 | hermetic | 14/15 | 15/15 | 14/15 | 15/15 | 0.956 |
-| rust | 16/20 | 18/20 | 18/20 | 20/20 | 0.950 |
-| swift-js | 19/23 | 22/23 | 20/23 | 23/23 | 0.928 |
-| cross-platform | 11/15 | 12/15 | 12/15 | 15/15 | 0.883 |
+| rust | 16/20 | 19/20 | 18/20 | 20/20 | 0.942 |
+| swift-js | 21/23 | 22/23 | 22/23 | 23/23 | 0.978 |
+| cross-platform | 11/15 | 13/15 | 13/15 | 15/15 | 0.933 |
+| scheduling | 8/10 | 9/10 | 9/10 | 10/10 | 0.950 |
 | sessions | 11/11 | 11/11 | 11/11 | 11/11 | 1.000 |
-| **code (73)** | **60/73** | **67/73** | **64/73** | **73/73** | |
+| **code (83)** | **70/83** | **77/83** | **76/83** | **83/83** | |
 
-By kind: symbols are **55/55** at 1 across the four code corpora; the 18
-natural-language cases are 5/18 primary at 1, 12/18 primary at 5, and 18/18
+By kind: symbols are **59/59** at 1 across the five code corpora; the 24
+natural-language cases are 11/24 primary at 1, 19/24 primary at 5, and 24/24
 acceptable at 5.
+
+### Changes to the records
+
+Three changes moved these numbers, and the per-case diff is in the golden files:
+
+- **One query classifier, not three.** Ranking read the query class from three
+  separate predicates: one for the candidate depth, one for the blend, one for
+  the noise penalty. They disagreed on lowercase identifiers — `refresh`,
+  `persist`, `index` are ordinary Rust, Go and C names, but only the depth
+  predicate called them symbols, so they got a symbol's shallow pool with a
+  question's blend. One function now decides, and casing is not part of it. No
+  judged case moved: none of them queries a lowercase bare identifier, which is
+  its own finding, and is why the class rule has a unit test.
+- **Inline `#[cfg(test)]` chunks are damped like test files.** Rust keeps its
+  tests inline, in the same vocabulary as the code they test, with no path for
+  the ranking to recognise them by — so a test body competed on equal terms
+  with the code a question was about. The chunker now marks the chunks it takes
+  from a `#[cfg(test)]` block (including every part of a module too large to
+  stay one chunk) and the noise penalty damps them at 0.3, the same weight as a
+  test path. Nothing regressed: `rust` gains primary 17→19 at 5 and MRR
+  0.938→0.942, `cross-platform` gains acceptable 12→13 at 1, primary 12→13 at 5
+  and MRR 0.878→0.933. A chunk that mixes a marked block with ordinary code is
+  not damped, because damping it would damp the code too. The snapshot format
+  version is now 3: a chunk carries one more byte.
+- **A declaration takes its documentation with it.** A doc comment used to
+  become its own chunk, so prose sat in the code corpus competing with the code
+  it describes. On this checkout that fell from 21 comment-only chunks to 6 (the
+  survivors are file-level `//!` module docs, which belong to the file, and doc
+  blocks longer than the chunk limit, where the cap has to win), and chunks
+  carrying their documentation rose from 45 to 116. The cost is real and small:
+  `where does the agent store tool registry` drops 2→6 on its primary line while
+  its acceptable rank stays at 1, and `how is system prompt built` 3→4
+  acceptable. It gains `how are sessions rotated` 3→2, `how are native host
+  messages framed` 3→2, and `where are browser favicons cached` from unretrieved
+  to 8.
 
 ## What is gated
 
 These fail the build:
 
-- **Symbols are top-1** in every code corpus (55/55).
-- **Every judgment is retrievable in the acceptable top 5** — 73/73 code, 8/8
+- **Symbols are top-1** in every code corpus (59/59).
+- **Every judgment is retrievable in the acceptable top 5** — 83/83 code, 11/11
   sessions. This is the floor; a corpus that cannot retrieve one of its own
   answers is broken, whatever the ranking.
 - **Every judged target is indexed**, primary and alternative.
@@ -223,7 +261,7 @@ refuted.
   1,199), which is the other reason a query that cannot return sessions is
   answered from a corpus that has none.
   Text output folds one hit per file, except for a session log, where the record
-  is the unit: a day is one file, so folding by path would let a whole day answer
+  is the unit: a run is one file, so folding by path would let a whole run answer
   only one question in a result list.
 - **A query that cannot return session chunks is answered from a code-only
   corpus.** `--filter code|docs|config` gets its own snapshot keyed without the

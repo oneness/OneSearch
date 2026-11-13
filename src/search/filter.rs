@@ -73,6 +73,7 @@ mod tests {
             start_line: 1,
             end_line: 1,
             language: None,
+            is_test: false,
         }
     }
 

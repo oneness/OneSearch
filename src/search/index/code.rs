@@ -1,5 +1,3 @@
-use super::SearchIndex;
-use crate::search::chunking;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -14,17 +12,6 @@ fn is_data_path(relative: &[u8]) -> bool {
     relative == prefix
         || (relative.starts_with(prefix)
             && matches!(relative.get(prefix.len()), Some(b'/') | Some(b'\\')))
-}
-
-pub fn paths(root: &Path) -> Result<Vec<PathBuf>> {
-    let mut paths = tracked_paths(root)?
-        .into_iter()
-        .filter(|path| path.is_file())
-        .filter(|path| path.metadata().is_ok_and(|meta| meta.len() <= 1024 * 1024))
-        .collect::<Vec<_>>();
-    paths.sort();
-    paths.dedup();
-    Ok(paths)
 }
 
 pub(super) fn tracked_paths(root: &Path) -> Result<Vec<PathBuf>> {
@@ -52,21 +39,12 @@ pub(super) fn tracked_paths(root: &Path) -> Result<Vec<PathBuf>> {
         .collect())
 }
 
-pub fn index(root: &Path, output: &mut SearchIndex) -> Result<()> {
-    for path in paths(root)? {
-        let content = std::fs::read_to_string(&path)?;
-        let relative = path.strip_prefix(root)?.to_string_lossy();
-        output.add(chunking::chunk(&content, &relative)?)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn indexes_hidden_tracked_source_despite_repository_ignore_rules() {
+    fn tracked_hidden_source_is_included_despite_ignore_rules() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join(".emacs.d")).unwrap();
         std::fs::write(root.path().join(".gitignore"), "/.emacs.d/\n").unwrap();
@@ -84,11 +62,11 @@ mod tests {
             .args(["add", "-f", ".emacs.d/oneloop.el"])
             .status()
             .unwrap();
-        assert!(paths(root.path()).unwrap().contains(&target));
+        assert!(tracked_paths(root.path()).unwrap().contains(&target));
     }
 
     #[test]
-    fn indexes_only_tracked_files() {
+    fn only_tracked_files_are_included() {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join(".hidden")).unwrap();
         let tracked = root.path().join("tracked.rs");
@@ -110,7 +88,7 @@ mod tests {
         std::fs::write(root.path().join(".gitignore"), "ignored.rs\n").unwrap();
         let ignored = root.path().join("ignored.rs");
         std::fs::write(&ignored, "fn ignored() {}\n").unwrap();
-        let indexed = paths(root.path()).unwrap();
+        let indexed = tracked_paths(root.path()).unwrap();
         assert!(indexed.contains(&tracked));
         assert!(!indexed.contains(&untracked));
         assert!(!indexed.contains(&ignored));
@@ -135,13 +113,13 @@ mod tests {
             .args(["add", "src/lib.rs"])
             .status()
             .unwrap();
-        assert_eq!(paths(&root).unwrap(), vec![target]);
+        assert_eq!(tracked_paths(&root).unwrap(), vec![target]);
     }
 
     #[test]
     fn non_git_root_returns_actionable_error() {
         let root = tempfile::tempdir().unwrap();
-        let error = paths(root.path()).unwrap_err().to_string();
+        let error = tracked_paths(root.path()).unwrap_err().to_string();
         assert!(error.contains("git ls-files failed"));
     }
 
@@ -177,7 +155,7 @@ mod tests {
             ])
             .status()
             .unwrap();
-        let indexed = paths(root.path()).unwrap();
+        let indexed = tracked_paths(root.path()).unwrap();
         assert!(!indexed.contains(&cache));
         assert!(!indexed.contains(&log));
         assert!(indexed.contains(&source));

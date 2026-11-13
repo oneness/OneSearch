@@ -24,7 +24,10 @@ pub fn multiplier(path: &str) -> f32 {
         // and they quote the domain's vocabulary closely enough to outrank the
         // code a question is actually about.
         || in_dir(&["stories", "storybook", "fixtures", "__fixtures__", "test-mocks"])
-        || is_test_file(file);
+        // The name test needs the original case: the class-based convention is
+        // `FooTest`, and a lowercased compare damped `Latest.swift` and
+        // `Contest.kt` as tests.
+        || is_test_file(path.replace('\\', "/").rsplit('/').next().unwrap_or(""));
 
     if peripheral || file.ends_with(".d.ts") {
         0.3
@@ -37,10 +40,11 @@ pub fn multiplier(path: &str) -> f32 {
 /// file name, so `contest.py` is not a test and `tests/` is handled by the
 /// directory check.
 fn is_test_file(file: &str) -> bool {
-    if file.starts_with("test_") || file.starts_with("tests_") {
+    let lower = file.to_ascii_lowercase();
+    if lower.starts_with("test_") || lower.starts_with("tests_") {
         return true;
     }
-    if file.contains(".test.") || file.contains(".spec.") || file.contains(".stories.") {
+    if lower.contains(".test.") || lower.contains(".spec.") || lower.contains(".stories.") {
         return true;
     }
     for suffix in [
@@ -55,24 +59,27 @@ fn is_test_file(file: &str) -> bool {
         "_spec.lua",
         "_spec.rs",
     ] {
-        if file.ends_with(suffix) {
+        if lower.ends_with(suffix) {
             return true;
         }
     }
     // Class-based test naming: FooTest.java, FooTests.kt/swift/cs/scala.
+    //
+    // Case sensitive, and anchored on a capital: every word that merely ends in
+    // "test" — `Latest`, `Contest`, `Attest` — was a test file under a
+    // lowercased compare, which damped ordinary source to 0.3.
     let Some((stem, extension)) = file.rsplit_once('.') else {
         return false;
     };
     if !matches!(
-        extension,
+        extension.to_ascii_lowercase().as_str(),
         "java" | "kt" | "swift" | "cs" | "scala" | "dart" | "php"
     ) {
         return false;
     }
-    stem.ends_with("test")
-        || stem.ends_with("tests")
-        || stem.ends_with("spec")
-        || stem.ends_with("suite")
+    ["Test", "Tests", "Spec", "Specs", "Suite", "Suites"]
+        .iter()
+        .any(|suffix| stem.ends_with(suffix))
 }
 
 /// Penalty for text that describes code rather than being it — launchers, build
@@ -82,19 +89,30 @@ fn is_test_file(file: &str) -> bool {
 /// note repeats the words a question uses. What the reader wants is the code
 /// being described. Symbol lookups and session messages are exempt.
 pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty: bool) -> f32 {
-    let base = multiplier(&chunk.file_path);
+    // A `#[cfg(test)]` block is a test whatever its file is called, and it is
+    // damped at the same weight as a test path so the two rules cannot disagree
+    // about what counts as a test. Applied before the question-only gate: a
+    // symbol lookup should not return a test body either.
+    let base = if chunk.is_test {
+        0.3
+    } else {
+        multiplier(&chunk.file_path)
+    };
     if !natural_language
         || !metadata_penalty
         || chunk.source_type == crate::search::types::SourceType::Session
     {
         return base;
     }
+    // Lowercased, as `content::kind` is: `README.MD` must not be documentation
+    // for one of them and source for the other.
     let ext = std::path::Path::new(&chunk.file_path)
         .extension()
         .and_then(|s| s.to_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_ascii_lowercase();
     if matches!(
-        ext,
+        ext.as_str(),
         "desktop"
             | "lock"
             | "toml"
@@ -134,6 +152,7 @@ mod tests {
             start_line: 1,
             end_line: 1,
             language: None,
+            is_test: false,
         }
     }
     #[test]
@@ -146,6 +165,20 @@ mod tests {
             "symbol lookups"
         );
         assert_eq!(noise_multiplier(&readme, true, false), 1.0, "ablated");
+    }
+
+    /// An inline test module is damped like a test file, and — unlike the
+    /// question-only metadata penalty — for symbol lookups too, because a test
+    /// body is not the declaration a symbol lookup is after.
+    #[test]
+    fn a_cfg_test_chunk_is_damped_like_a_test_file() {
+        let mut test = chunk(
+            "src/search/index/bm25.rs",
+            crate::search::types::SourceType::Code,
+        );
+        test.is_test = true;
+        assert_eq!(noise_multiplier(&test, false, true), 0.3);
+        assert_eq!(noise_multiplier(&test, true, true), 0.3);
     }
 
     #[test]
@@ -222,6 +255,26 @@ mod path_tests {
             "src/testing_utils.rs",
         ] {
             assert_eq!(multiplier(path), 1.0, "{path} should be untouched");
+        }
+    }
+
+    /// The class-based convention is `FooTest` with a capital. A lowercased
+    /// compare made every word ending in "test" a test file.
+    #[test]
+    fn a_word_ending_in_test_is_not_a_test_file() {
+        for path in [
+            "src/Latest.swift",
+            "src/Contest.kt",
+            "src/Attest.java",
+            "src/Manifest.cs",
+            "src/Greatest.scala",
+            "src/Request.php",
+        ] {
+            assert_eq!(multiplier(path), 1.0, "{path} should be untouched");
+        }
+        // The real convention still counts.
+        for path in ["FooTest.java", "src/LoginTests.kt", "AppSpec.swift"] {
+            assert_eq!(multiplier(path), 0.3, "{path} should be damped");
         }
     }
 }

@@ -1,8 +1,9 @@
 # OneSearch
 
 Code and session search in Rust: hybrid lexical + vector retrieval over a
-repository and over OneLoop's session logs, with no Python and no external
-processes.
+repository and over OneLoop's session logs, with no Python and no server. The
+only subprocess is `git ls-files`, once per index build; queries never leave the
+process.
 
 It exists to be a tool an agent can call directly — one process, a warm index,
 milliseconds per query — and it is measured by its own frozen baseline rather
@@ -43,7 +44,8 @@ is a ranking value, not a probability. `--json` emits one object per query
 instead.
 
 Text output keeps one hit per file, which is what a reader spends a slot on. A
-session log is the exception: one `.jsonl` file is a whole day, so its records
+session log is the exception: one `.jsonl` file holds a whole run — dozens of
+turns, and several files per day — so its records
 are distinct hits and a single day can fill several slots.
 
 Sessions are read from `*.jsonl` in the session directory, original line numbers
@@ -158,6 +160,7 @@ instead of mutating it.
 | `ONESEARCH_PLAIN_EMPHASIS` | 3 | times a plain identifier is counted |
 | `ONESEARCH_QUERY_TF` | on | weight query terms by their frequency |
 | `ONESEARCH_METADATA_PENALTY` | on | damp launchers, build metadata and documentation in NL search |
+| `ONESEARCH_PROGRESS` | on | draw an indexing progress line on stderr |
 | `ONESEARCH_TIMING` | off | print cache load/save phase timings |
 
 Booleans accept `1/true/yes` and `0/false/no`. Everything here is either a
@@ -191,13 +194,14 @@ cargo test --test baseline -- --ignored update_baseline
 |---|---:|---:|---:|
 | hermetic | 15 | 14 | 15 |
 | rust (OneLoop) | 20 | 16 | 20 |
-| swift-js (OneSwitch) | 23 | 19 | 23 |
+| swift-js (OneSwitch) | 23 | 21 | 23 |
 | cross-platform (OneScribe) | 15 | 11 | 15 |
-| sessions | 8 | 8 | 8 |
+| scheduling | 10 | 8 | 10 |
+| sessions | 11 | 11 | 11 |
 
-Symbols are 55/55 at 1 across the code corpora, and every judged answer is
+Symbols are 59/59 at 1 across the code corpora, and every judged answer is
 retrievable in the top five. The natural-language cases are the weakest axis —
-18 of them, 5 primary at 1. `--nocapture` prints each case's rank and, for a
+24 of them, 11 primary at 1. `--nocapture` prints each case's rank and, for a
 miss, where it sits in the raw semantic and lexical lists.
 
 ## Performance and the index cache
@@ -206,9 +210,11 @@ miss, where it sits in the raw semantic and lexical lists.
 session-log directories it is pointed at. Unchanged files keep their chunks and
 embeddings — matched on size and nanosecond mtime — and changed or deleted files
 are re-chunked, re-embedded and reconciled; deleted files are dropped. `index`
-prints reused/rebuilt/deleted counts. The snapshot is keyed by the corpus *and*
-the configuration, so the same checkout measured with different session logs
-never reads the other's snapshot.
+prints reused/rebuilt/deleted counts. The snapshot file is named by the
+**corpus** — the code root and the session directories — so the same checkout
+measured with different session logs gets its own file. The **configuration** is
+hashed into the header instead: a changed model, chunk size or tokenizer makes
+the next run discard and rebuild rather than read it.
 
 A query that cannot return session chunks is answered from a **code-only**
 corpus with its own snapshot: `--filter code`, `docs` and `config` never walk,

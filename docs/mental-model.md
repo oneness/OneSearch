@@ -13,7 +13,7 @@ change behaviour, update the sentence in the same commit.
 
 ## The shape
 
-One Rust binary, no external processes, no Python. Two corpora (code, sessions)
+One Rust binary and no Python, plus `git ls-files` at index time. Two corpora (code, sessions)
 feed two retrievers (BM25, exact cosine) whose ranks are fused by one ranker and
 multiplied by a few boosts. A **snapshot** on disk *is* the index; a process
 loads it, answers queries in milliseconds, and never re-walks the tree.
@@ -46,12 +46,12 @@ src/search/types.rs             Chunk, SearchResult, ScoreBreakdown, SourceType,
 src/search/config.rs            every tunable, read once at startup into one Config
 src/search/content.rs           path extension → Kind (code | docs | config)
 src/search/filter.rs            what a query may return, and whether sessions are needed at all
-src/search/chunking/mod.rs      chunk size, the reusable Chunker, line-span bookkeeping
+src/search/chunking/mod.rs      chunk size, the reusable Chunker, line spans, the documentation block
 src/search/chunking/tree_sitter.rs  grammar table and top-level-boundary chunking
 src/search/chunking/line_fallback.rs  byte-safe line chunking for everything else
 src/search/embed/mod.rs         Model2Vec wrapper: model name, revision pin, encode
 src/search/answer.rs            judged line → full answer span (test rule, not runtime)
-src/search/index/mod.rs         SearchIndex: add, candidate ranks, fusion, search_explained, find_related
+src/search/index/mod.rs         SearchIndex: add_flat, candidate ranks, fusion, search_explained, find_related
 src/search/index/bm25.rs        identifier-aware tokenizer, BM25, storable/mergeable index
 src/search/index/vectors.rs     flat row-major buffer, exact cosine scan
 src/search/index/codec.rs       the binary snapshot format (encode/decode/read/write)
@@ -77,7 +77,7 @@ session chunk chars 500
 embedding dimensions 256
 embedding model minishlab/potion-code-16M-v2
 snapshot magic OSNAP001
-snapshot format version 2
+snapshot format version 3
 rrf k 60
 alpha symbol 0.3
 alpha natural language 0.4
@@ -134,18 +134,34 @@ to agree with the code.
 ## Chunking and language support
 
 - tree-sitter, **top-level declarations only**. Child nodes whose kind is a
-  definition/declaration boundary cut the file; adjacent groups are merged while
+  definition/declaration boundary cut the file; a declaration also takes the
+  comment, attribute or decorator block immediately above it, so a doc comment
+  is read with the declaration it documents instead of ranking as prose in the
+  code corpus; adjacent groups are merged while
   they fit under the code chunk size; a single definition larger than the limit
   falls back to line chunks; an extension with no grammar goes straight to the
   line fallback. Line spans are exact in every path, and a non-blank line is
-  always inside some chunk (the baseline gates that).
-- **Grammars:** Rust, Python, JavaScript (`js`, `mjs`, `cjs`), TypeScript (`ts`,
-  `tsx`), Go, Swift. Everything else — Elisp, C, Java, Ruby, shell, Markdown — is
+  always inside some chunk (the baseline gates that). Two exceptions survive, by
+  design: a file-level `//!` block belongs to the file rather than to a
+  declaration, and a documentation block longer than the chunk size cannot be
+  kept whole.
+- A chunk taken from a `#[cfg(test)]` block is **marked as a test** (one byte in
+  the snapshot), because Rust keeps its tests inline and a test body is written
+  in the same words as the code it tests. The ranking damps a marked chunk at
+  0.3, the same weight as a test path, for questions and symbol lookups alike.
+  A chunk that mixes a marked block with ordinary code is not marked.
+- **Grammars:** Rust, Python, JavaScript (`js`, `mjs`, `cjs`, `jsx`), TypeScript
+  (`ts`, `tsx`), Go, Swift. The JavaScript grammar parses JSX; TSX needs its own
+  because the TypeScript grammar does not handle it. Everything else — Elisp, C, Java, Ruby, shell, Markdown — is
   line-chunked: searchable, but without declaration boundaries.
 - The declaration-name parser used by the boosts covers a wider extension list
   than the grammars, so an Elisp `defun` can still be recognised as a definition.
-- **Kind** (code / docs / config) comes from the extension alone, in
-  `content.rs`. It decides the `--filter`, nothing else.
+- **Kind** (code / docs / config) comes from the extension, in `content.rs`, or
+  from the name when a file has none — `LICENSE` is prose and a `Makefile` is
+  build metadata, while anything unnamed stays code because most extensionless
+  files that matter are scripts. It decides the `--filter`, nothing else. The
+  ranking has its own, deliberately different list: stylesheets and images are
+  code for filtering and noise for a question about behaviour.
 
 ## Embeddings
 
@@ -242,7 +258,7 @@ to agree with the code.
   code corpus may already hold. A read outside the root, a failed read, and a
   corpus with no code all keep their text.
 - Folding is per **file** for code but per **file:line** for sessions: a day is
-  one file, so folding by path would let a whole day answer only one question.
+  one file, so folding by path would let a whole run answer only one question.
 - Session text can contain private conversation. Review before sharing a result.
 
 ## The CLI

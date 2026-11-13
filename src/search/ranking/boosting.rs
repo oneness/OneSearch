@@ -1,19 +1,47 @@
 use crate::search::index::bm25;
 use crate::search::types::Chunk;
 
-/// For an explicit identifier query, consider declarations throughout the
-/// index, even when they did not reach the semantic/lexical candidate cutoff.
-/// Do not apply this to natural-language questions: otherwise short function
-/// names embedded in a sentence can overwhelm normal retrieval.
-pub fn exact_symbol_query(query: &str) -> Option<String> {
+/// The identifier a symbol query names, or `None` when the query is not a bare
+/// identifier at all.
+///
+/// Accepted: one token of letters, digits and underscores (`ToolRegistry`,
+/// `refresh`, `_private`), or a chain of them joined by `::`, `.` or `->`
+/// (`Client::new`), whose target is the last segment — the same qualifier drop
+/// [`definition_multiplier`] makes. A query with a space in it is a question:
+/// applying the declaration preference to a sentence lets short function names
+/// overwhelm normal retrieval.
+pub fn symbol_target(query: &str) -> Option<String> {
     let query = query.trim();
-    if query.is_empty()
-        || !query.chars().all(|c| c.is_alphanumeric() || c == '_')
-        || !query.chars().next()?.is_alphabetic() && !query.starts_with('_')
-    {
+    if query.is_empty() {
         return None;
     }
-    Some(normalize_identifier(query))
+    for separator in ["::", "->", "."] {
+        if query.contains(separator) {
+            let mut last = None;
+            for part in query.split(separator) {
+                // A leading or trailing separator leaves an empty segment, which
+                // is not a qualified name.
+                if !is_identifier(part) {
+                    return None;
+                }
+                last = Some(part);
+            }
+            return last.map(normalize_identifier);
+        }
+    }
+    is_identifier(query).then(|| normalize_identifier(query))
+}
+
+/// An identifier: letters, digits and underscores, not starting with a digit.
+fn is_identifier(text: &str) -> bool {
+    let mut characters = text.chars();
+    match characters.next() {
+        Some(first) => {
+            (first.is_alphabetic() || first == '_')
+                && characters.all(|c| c.is_alphanumeric() || c == '_')
+        }
+        None => false,
+    }
 }
 
 fn normalize_identifier(s: &str) -> String {
@@ -149,7 +177,9 @@ pub fn is_source_file(file_path: &str, source_type: crate::search::types::Source
         std::path::Path::new(file_path)
             .extension()
             .and_then(|ext| ext.to_str())
-            .unwrap_or(""),
+            .unwrap_or("")
+            .to_ascii_lowercase()
+            .as_str(),
         "rs" | "py"
             | "ts"
             | "tsx"
@@ -190,6 +220,7 @@ mod name_tests {
             start_line: 1,
             end_line: 2,
             language: Some("py".into()),
+            is_test: false,
         }
     }
 

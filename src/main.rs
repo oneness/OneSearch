@@ -182,7 +182,7 @@ fn label(content: &str) -> String {
 
 /// Keeps the best chunk of each file, in rank order, up to `k` files.
 ///
-/// A session log is the exception: one `.jsonl` file is a whole day, so two
+/// A session log is the exception: one `.jsonl` file is a whole run, so two
 /// matches in it can be different turns answering different questions. There the
 /// record — the line — is the unit, or a day's log can only ever fill one slot.
 fn distinct_files(results: Vec<ExplainedResult>, k: usize) -> Vec<ExplainedResult> {
@@ -535,6 +535,7 @@ mod tests {
                     start_line: start,
                     end_line: start + 4,
                     language: Some("ts".into()),
+                    is_test: false,
                 },
                 score,
                 match_type: MatchType::Semantic,
@@ -585,7 +586,7 @@ mod tests {
 
     #[test]
     fn one_day_of_sessions_can_fill_more_than_one_slot() {
-        // Two turns of the same log answer two different questions; a whole day
+        // Two turns of the same log answer two different questions; a whole run
         // is one file, so folding by path would show only the first.
         let folded = distinct_files(
             vec![

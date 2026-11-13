@@ -350,6 +350,10 @@ fn clear_in(dir: &Path, corpus: &Corpus, all: bool, dry_run: bool) -> Result<Vec
 }
 
 /// Every snapshot in `dir`, sorted so a listing is stable between runs.
+///
+/// Partial writes are included. A writer that dies between creating its
+/// temporary file and renaming it leaves a snapshot-sized file that nothing else
+/// will ever remove, so `clear --all` is the only thing that can.
 fn snapshots_in(dir: &Path) -> Result<Vec<PathBuf>> {
     if !dir.is_dir() {
         return Ok(Vec::new());
@@ -358,7 +362,10 @@ fn snapshots_in(dir: &Path) -> Result<Vec<PathBuf>> {
         .collect::<std::io::Result<Vec<_>>>()?
         .into_iter()
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "osb"))
+        .filter(|path| {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            path.extension().is_some_and(|extension| extension == "osb") || name.ends_with(".tmp")
+        })
         .collect();
     paths.sort();
     Ok(paths)
@@ -384,6 +391,7 @@ fn to_chunk(key: &str, stored: codec::StoredChunk) -> Chunk {
         start_line: stored.start_line,
         end_line: stored.end_line,
         language: stored.language,
+        is_test: stored.is_test,
     }
 }
 
@@ -464,6 +472,7 @@ fn stored(chunk: Chunk) -> codec::StoredChunk {
         start_line: chunk.start_line,
         end_line: chunk.end_line,
         language: chunk.language,
+        is_test: chunk.is_test,
     }
 }
 
@@ -1049,6 +1058,24 @@ mod tests {
         }
         let cleared = clear_in(cache.path(), &Corpus::checkout(one.path()), true, false).unwrap();
         assert_eq!(cleared.len(), 2);
+        assert!(snapshots_in(cache.path()).unwrap().is_empty());
+    }
+
+    /// A writer killed between creating its temporary file and renaming it
+    /// leaves a snapshot-sized file behind; `clear --all` is the only thing that
+    /// will ever remove it.
+    #[test]
+    fn clear_all_sweeps_a_partial_write() {
+        let cache = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let snapshot = cache_path_in(cache.path(), &Corpus::checkout(root.path()).absolute());
+        fs::write(&snapshot, b"x").unwrap();
+        let partial = snapshot.with_extension("4242.99.tmp");
+        fs::write(&partial, b"partial").unwrap();
+
+        let cleared = clear_in(cache.path(), &Corpus::checkout(root.path()), true, false).unwrap();
+        assert_eq!(cleared.len(), 2);
+        assert!(!partial.exists(), "the partial write is swept");
         assert!(snapshots_in(cache.path()).unwrap().is_empty());
     }
 
