@@ -263,6 +263,34 @@ mod tests {
         );
     }
 
+    /// A `describe(...)` block is a call, not a declaration, so nothing used to
+    /// cut the file there: the block's prose sat inside the production chunk
+    /// above it, diluting that chunk and competing for the same query.
+    #[test]
+    fn a_describe_block_gets_its_own_marked_chunk() {
+        let body = "  // a line of body so the block is worth chunking.\n".repeat(10);
+        let source = format!(
+            "export function format(row) {{\n{body}  return row;\n}}\n\ndescribe('format', () => {{\n{body}  it('pads', () => {{ expect(1).toBe(1); }});\n}});\n"
+        );
+        let chunks = chunk(&source, "src/a.ts").unwrap();
+        assert_eq!(chunks.len(), 2, "{}", chunks.len());
+        assert!(!chunks[0].is_test);
+        assert!(chunks[1].is_test);
+        assert!(
+            chunks[1].content.trim_start().starts_with("describe("),
+            "{:?}",
+            chunks[1].content
+        );
+
+        // A top-level call that is not a test runner is neither a boundary nor
+        // marked: `initialize(...)` stays part of the declaration above it.
+        let plain = "export function f() {}\n\ninitialize({ a: 1 });\n";
+        assert!(chunk(plain, "src/b.ts")
+            .unwrap()
+            .iter()
+            .all(|chunk| !chunk.is_test));
+    }
+
     /// A single test function is marked by its own attribute, with no
     /// `#[cfg(test)]` module around it — including a runner's qualified form.
     #[test]

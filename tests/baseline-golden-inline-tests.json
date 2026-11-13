@@ -17,8 +17,8 @@
     {
       "query": "how is a summary row formatted for the table",
       "primary": "src/report.ts:14-23",
-      "primary_rank": 2,
-      "acceptable_rank": 2
+      "primary_rank": 1,
+      "acceptable_rank": 1
     },
     {
       "query": "parse_header",

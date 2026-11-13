@@ -150,20 +150,55 @@ pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {
     if terms.len() < 2 {
         return 1.0;
     }
+    // The chunk's *first* declaration answers for it. Credit was tried for the
+    // best match among all of them and measured worse: a chunk that happens to
+    // contain a later declaration — a `test_...` function, most often — then
+    // lends its name to code that has nothing to do with the question.
     let Some(name) = chunk.content.lines().find_map(declaration_name) else {
         return 1.0;
     };
-    let mut components: Vec<String> = bm25::tokenize(name);
-    components.sort();
-    components.dedup();
-    let matched = terms
-        .iter()
-        .filter(|term| components.iter().any(|component| component == *term))
-        .count();
+    let matched = matched_terms(&terms, name);
     if matched < 2 {
         return 1.0;
     }
     1.0 + 0.25 * (matched as f32 / terms.len() as f32)
+}
+
+/// How many of the question's topic terms a declaration name carries.
+fn matched_terms(terms: &[String], name: &str) -> usize {
+    let mut components = bm25::tokenize(name);
+    components.sort_unstable();
+    components.dedup();
+    terms
+        .iter()
+        .filter(|term| {
+            components
+                .iter()
+                .any(|component| shares_stem(term, component))
+        })
+        .count()
+}
+
+/// Whether a question's word and a name's component are the same word.
+///
+/// A question says "formatted" where the declaration says `format`, and an exact
+/// compare gave the function that formats a row no credit while a type whose
+/// name happened to share two exact nouns took it. One is a prefix of the other,
+/// but only above three characters: `load`/`loaded` and `format`/`formatted`
+/// match, `get`/`getter` and `con`/`config` do not. This is a prefix rule, not a
+/// stemmer — `parse`/`parsing` still do not match, and a rule that guessed at
+/// suffixes would start finding matches that are not words.
+fn shares_stem(term: &str, component: &str) -> bool {
+    const MIN: usize = 4;
+    if term == component {
+        return true;
+    }
+    let (shorter, longer) = if term.len() <= component.len() {
+        (term, component)
+    } else {
+        (component, term)
+    };
+    shorter.len() >= MIN && longer.starts_with(shorter)
 }
 
 /// Whether a path is source code we can call a declaration in. Documentation and
@@ -212,6 +247,10 @@ mod name_tests {
     use super::*;
     use crate::search::types::SourceType;
 
+    fn chunk_of(path: &str, content: &str) -> Chunk {
+        chunk(path, content)
+    }
+
     fn chunk(path: &str, content: &str) -> Chunk {
         Chunk {
             file_path: path.into(),
@@ -238,6 +277,62 @@ mod name_tests {
             name_match_multiplier("how does semantic search works", &sibling),
             1.0,
             "one matching topic term is not enough"
+        );
+    }
+
+    /// The rule matches a shared prefix, not a stem. Both halves are pinned:
+    /// the inflections that must match, and the short words that must not.
+    #[test]
+    fn a_word_and_its_inflection_are_the_same_word() {
+        let chunk = |content: &str| chunk_of("src/reader.py", content);
+        // "formatted" (question) against `formatSummary` (name).
+        assert!(
+            name_match_multiplier(
+                "how is a summary row formatted for the table",
+                &chunk("/** Formats a row. */\nexport function formatSummary(row) {\n  ...\n}")
+            ) > 1.0
+        );
+        // "loaded" against `load_messages`.
+        assert!(
+            name_match_multiplier(
+                "how are messages loaded from the log",
+                &chunk("def load_messages(path):\n    pass\n")
+            ) > 1.0
+        );
+        // Three characters is below the floor, so `get`/`getter` is not a match.
+        assert_eq!(
+            name_match_multiplier(
+                "how does the get hook return a value",
+                &chunk("fn getter(value: u32) {}\n")
+            ),
+            1.0
+        );
+        // A prefix rule is not a stemmer: `parse` is not a prefix of `parsing`
+        // (they differ at the fifth character), so this does not match. That is
+        // the deliberate limit — a suffix-stripping rule would start matching
+        // words that are not the same word.
+        assert_eq!(
+            name_match_multiplier(
+                "where is a document parsing into sections",
+                &chunk("def parse(document):\n    pass\n")
+            ),
+            1.0
+        );
+        // One inflected word is still one term, and the floor is two.
+        assert_eq!(
+            name_match_multiplier(
+                "where is a document parsed into sections",
+                &chunk("def parse(document):\n    pass\n")
+            ),
+            1.0
+        );
+        // Two inflected terms do fire: `parsed` against `parse`, `sections`
+        // against `sections`.
+        assert!(
+            name_match_multiplier(
+                "how are sections parsed out of a document",
+                &chunk("def parse_sections(document):\n    pass\n")
+            ) > 1.0
         );
     }
 

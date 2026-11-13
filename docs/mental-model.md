@@ -148,9 +148,12 @@ to agree with the code.
 - A chunk taken from a `#[cfg(test)]` block — or from a function marked
   `#[test]` or `#[tokio::test]` — is **marked as a test** (one byte in the
   snapshot), because Rust keeps its tests inline and a test body is written in
-  the same words as the code it tests. The marker is Rust's convention; Python
-  names test functions and JavaScript calls `describe(...)`, and neither is a
-  header, so neither is recognised. The ranking damps a marked chunk at
+  the same words as the code it tests. A JavaScript or TypeScript
+  `describe(...)`/`it(...)`/`test(...)` call is a boundary of its own for the
+  same reason — an expression statement the declaration walk never cut at, so
+  the block's prose used to sit inside the production chunk above it. Python's
+  `test_` naming is not recognised: its declarations already outrank those
+  neighbours in the `inline-tests` corpus, so a name rule would be a guess. The ranking damps a marked chunk at
   0.3, the same weight as a test path, for questions and symbol lookups alike.
   A chunk that mixes a marked block with ordinary code is not marked.
 - **Grammars:** Rust, Python, JavaScript (`js`, `mjs`, `cjs`, `jsx`), TypeScript

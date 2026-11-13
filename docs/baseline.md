@@ -70,23 +70,44 @@ to the records*. Ranks are measured at depth 10.
 | hermetic | 14/15 | 15/15 | 14/15 | 15/15 | 0.956 |
 | rust | 16/20 | 19/20 | 18/20 | 20/20 | 0.942 |
 | swift-js | 21/23 | 22/23 | 22/23 | 23/23 | 0.978 |
-| cross-platform | 11/15 | 13/15 | 13/15 | 15/15 | 0.933 |
+| cross-platform | 11/15 | 14/15 | 13/15 | 15/15 | 0.933 |
 | scheduling | 8/10 | 9/10 | 9/10 | 10/10 | 0.950 |
-| inline-tests | 6/7 | 7/7 | 6/7 | 7/7 | 0.929 |
+| inline-tests | 7/7 | 7/7 | 7/7 | 7/7 | 1.000 |
 | sessions | 11/11 | 11/11 | 11/11 | 11/11 | 1.000 |
-| **code (90)** | **76/90** | **84/90** | **82/90** | **90/90** | |
+| **code (90)** | **77/90** | **86/90** | **83/90** | **90/90** | |
 
 By kind: symbols are **63/63** at 1 across the six code corpora; the 27
-natural-language cases are 13/27 primary at 1, 22/27 primary at 5, and 27/27
+natural-language cases are 14/27 primary at 1, 23/27 primary at 5, and 27/27
 acceptable at 5.
 
 `inline-tests` measures one thing — whether a test body written in the same
-words as the code it tests outranks that code. It is the only corpus built that
-way, and its one miss is the finding it was added for: *"how is a summary row
-formatted for the table"* ranks the `describe(...)` block above
-`formatSummary`, at 2 rather than 1. The Python half of the corpus does not
-miss: `parse_header` beats its `test_`-prefixed neighbours already, so no rule
-was added for that shape.
+words as the code it tests outranks that code. It now passes 7/7, and the case
+that took it from 6/7 is worth recording because two diagnoses of it were
+wrong before the third was right.
+
+The miss was *"how is a summary row formatted for the table"*, answered at 2 by
+`formatSummary` and at 1 by `interface SummaryRow`. It looked like a test-block
+problem, and then like a "first declaration in the chunk" problem (`const WIDTH`
+sits above the function). Neither: `name_match_multiplier` compared the
+question's words to the name's components for **exact equality**, so *"formatted"*
+never matched `format`, and the function earned nothing (1.000) while a type
+sharing two exact nouns earned 1.125. Matching a shared prefix above three
+characters — the same rule that makes `load`/`loaded` match — fixed it, and
+`matching-terms` is measured as a gain, not asserted: +1 primary@1 here and +1
+primary@5 on `cross-platform`, with no case worse anywhere.
+
+Two variants were measured and rejected first, and both are worth not repeating:
+
+- **Crediting the best-matching declaration in the chunk** rather than the first
+  one. It reads like an obvious improvement and it is not: a production chunk
+  that happens to *contain* a later `test_parse_header(...)` function lends that
+  name to code with nothing to do with the question, and two cases regressed.
+- **Relaxing the threshold** so one matching term is enough. Not tried against
+  the suites, because a single common word (`search`, `load`) is exactly what
+  the two-term floor exists to keep out.
+
+The Python half never missed: `parse_header` beat its `test_`-prefixed
+neighbours before any of this, so no name-prefix rule was added for it.
 
 ### Changes to the records
 
