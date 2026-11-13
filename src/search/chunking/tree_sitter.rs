@@ -153,15 +153,25 @@ pub fn chunk_with(
 
 /// Whether a header block declares the code below it to be tests.
 ///
-/// Spacing is ignored, so `#[cfg(test)]` and `#[cfg( test )]` both count. A
-/// combined predicate — `#[cfg(all(test, feature = "x"))]` — does not, and is
-/// treated as ordinary code rather than guessing.
+/// Three markers, all Rust attributes: `#[cfg(test)]` on a module or function,
+/// `#[test]` on a single function, and a qualified runner's — `#[tokio::test]`,
+/// `#[actix::test]`. Spacing is ignored, so `#[cfg( test )]` counts too.
+///
+/// Deliberately not guessed at: a combined predicate such as
+/// `#[cfg(all(test, feature = "x"))]` is treated as ordinary code, and a header
+/// that merely *mentions* an attribute in a comment will mark the chunk below
+/// it. The cost of a wrong mark is one chunk damped to 0.3, so the rule stays
+/// narrow and readable rather than clever.
+///
+/// Only Rust declares its tests this way, in a header. Python marks them by a
+/// function *name* and JavaScript by a `describe(...)` *call*, neither of which
+/// is a header, so neither is recognised here.
 fn declares_test(header: &str) -> bool {
-    header
+    let compact: String = header
         .chars()
         .filter(|character| !character.is_whitespace())
-        .collect::<String>()
-        .contains("#[cfg(test)]")
+        .collect();
+    compact.contains("#[cfg(test)]") || compact.contains("#[test]") || compact.contains("::test]")
 }
 
 /// The file being chunked: everything that holds for every chunk of it.

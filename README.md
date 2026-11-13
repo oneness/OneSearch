@@ -225,7 +225,7 @@ since session text sharing a lexical index depresses the IDF of every identifier
 that was read or grepped in a past session. `--filter session` and `all` use the
 full corpus. `index` and `clear` cover both.
 
-The snapshot is a compact **binary** format (`codec`, magic `OSNAP001`, trailing
+The snapshot is a compact **binary** format (`codec`, magic `ONSEARCH`, trailing
 BLAKE3 checksum), replaced atomically, with embeddings stored row-major in one
 buffer that the in-memory index adopts. On the largest corpus measured
 (169k chunks):

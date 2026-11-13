@@ -263,6 +263,23 @@ mod tests {
         );
     }
 
+    /// A single test function is marked by its own attribute, with no
+    /// `#[cfg(test)]` module around it — including a runner's qualified form.
+    #[test]
+    fn a_bare_test_attribute_marks_its_function() {
+        let padding = "    // padding out the body so the declarations stay apart.\n".repeat(12);
+        for marker in ["#[test]", "#[tokio::test]"] {
+            let source =
+                format!("fn plain() {{\n{padding}}}\n\n{marker}\nfn check() {{\n{padding}}}\n");
+            let marked: Vec<bool> = chunk(&source, "src/a.rs")
+                .unwrap()
+                .iter()
+                .map(|chunk| chunk.is_test)
+                .collect();
+            assert_eq!(marked, vec![false, true], "{marker}: {marked:?}");
+        }
+    }
+
     #[test]
     fn oversized_utf8_fallback_is_safe() {
         let source = "é".repeat(800);

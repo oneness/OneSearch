@@ -177,24 +177,27 @@ fn the_documented_multipliers_are_the_ones_the_ranking_applies() {
     }
 }
 
+/// Every extension the chunker parses, and the language name the document uses.
+/// One list, so the two gates below cannot drift from each other.
+const GRAMMARS: [(&str, &str); 10] = [
+    ("rs", "Rust"),
+    ("py", "Python"),
+    ("js", "JavaScript"),
+    ("mjs", "JavaScript"),
+    ("cjs", "JavaScript"),
+    ("jsx", "JavaScript"),
+    ("ts", "TypeScript"),
+    ("tsx", "TypeScript"),
+    ("go", "Go"),
+    ("swift", "Swift"),
+];
+
 #[test]
 fn every_grammar_the_chunker_has_is_one_the_document_names() {
     // Adding a grammar means adding it here *and* to the document, which is the
     // point: a language the chunker supports but the page denies is a bug the
     // reader cannot see.
-    let grammars = [
-        ("rs", "Rust"),
-        ("py", "Python"),
-        ("js", "JavaScript"),
-        ("mjs", "JavaScript"),
-        ("cjs", "JavaScript"),
-        ("jsx", "JavaScript"),
-        ("ts", "TypeScript"),
-        ("tsx", "TypeScript"),
-        ("go", "Go"),
-        ("swift", "Swift"),
-    ];
-    for (extension, name) in grammars {
+    for (extension, name) in GRAMMARS {
         assert!(
             chunking::tree_sitter::language(extension).is_some(),
             "{extension} should have a grammar"
@@ -202,6 +205,22 @@ fn every_grammar_the_chunker_has_is_one_the_document_names() {
         assert!(
             DOC.contains(name),
             "docs/mental-model.md must name the {name} grammar"
+        );
+    }
+}
+
+/// A language the chunker parses must be a language the declaration boosts
+/// recognise, or symbol lookups in it rank worse for no stated reason.
+///
+/// `boosting::is_source_file` is deliberately *wider* than the grammar table —
+/// a Ruby or Elisp declaration is found by splitting words, needing no
+/// tree-sitter boundaries — so only this direction is an invariant.
+#[test]
+fn every_grammar_the_chunker_has_is_boostable() {
+    for (extension, _) in GRAMMARS {
+        assert!(
+            boosting::is_source_file(&format!("src/example.{extension}"), SourceType::Code),
+            "{extension} is chunked but a declaration in it is never boosted:              add it to boosting::is_source_file"
         );
     }
 }

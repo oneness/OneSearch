@@ -16,7 +16,14 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-pub const MAGIC: &[u8; 8] = b"OSNAP001";
+/// The first eight bytes of every snapshot: a **signature, not a version**.
+///
+/// It answers "is this file one of ours?" for a person running `head -c 8` on a
+/// 276 MB blob, and for `decode` before it reads anything as a length. The
+/// format version is the separate `FORMAT_VERSION` field behind it, and is the
+/// only thing that decides compatibility — an earlier value ended in `001`,
+/// which read like a version beside a version field that said something else.
+pub const MAGIC: &[u8; 8] = b"ONSEARCH";
 /// Bump whenever the record layout or the meaning of a stored field changes.
 pub const FORMAT_VERSION: u32 = 3;
 pub const EMBEDDING_DIM: usize = 256;
@@ -254,14 +261,19 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
     if bytes.len() < CHECKSUM_BYTES + MAGIC.len() {
         bail!("snapshot is too small to be valid");
     }
+    // The signature is checked before the checksum so that a file which is not
+    // ours at all — a stray copy, a wrong format — is reported as exactly that.
+    // Checking the checksum first made every foreign file look corrupted, which
+    // sends a reader looking for the wrong problem.
+    if &bytes[..MAGIC.len()] != MAGIC {
+        bail!("not an OneSearch snapshot");
+    }
     let (body, checksum) = bytes.split_at(bytes.len() - CHECKSUM_BYTES);
     if blake3::hash(body).as_bytes() != checksum {
         bail!("snapshot checksum mismatch");
     }
     let mut cursor = Cursor::new(body);
-    if cursor.take(MAGIC.len())? != MAGIC {
-        bail!("not an OneSearch snapshot");
-    }
+    cursor.take(MAGIC.len())?;
     let version = cursor.u32()?;
     if version != FORMAT_VERSION {
         bail!("snapshot format version {version} != {FORMAT_VERSION}");
@@ -583,6 +595,32 @@ mod tests {
             encode(config_hash, &root, &files, None, &mut bytes);
             assert!(decode(&bytes).is_err(), "{vectors} values for 1 chunk");
         }
+    }
+
+    /// A file that is not ours should be reported as not ours. Checking the
+    /// checksum first made every foreign file look corrupted instead.
+    #[test]
+    fn a_foreign_file_is_named_as_such_rather_than_as_corruption() {
+        let foreign =
+            b"{\"version\":\"x\",\"note\":\"not a snapshot, but long enough to have a header\"}";
+        assert!(foreign.len() > CHECKSUM_BYTES + MAGIC.len());
+        let error = decode(foreign).unwrap_err().to_string();
+        assert!(error.contains("not an OneSearch snapshot"), "{error}");
+
+        let (config_hash, root, files) = sample();
+        let mut wrong_signature = Vec::new();
+        encode(config_hash, &root, &files, None, &mut wrong_signature);
+        wrong_signature[0] ^= 0xff;
+        let error = decode(&wrong_signature).unwrap_err().to_string();
+        assert!(error.contains("not an OneSearch snapshot"), "{error}");
+
+        // Corruption after the signature is still reported as corruption.
+        let mut corrupted = Vec::new();
+        encode(config_hash, &root, &files, None, &mut corrupted);
+        let middle = corrupted.len() / 2;
+        corrupted[middle] ^= 0xff;
+        let error = decode(&corrupted).unwrap_err().to_string();
+        assert!(error.contains("checksum mismatch"), "{error}");
     }
 
     #[test]

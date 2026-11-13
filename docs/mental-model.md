@@ -76,7 +76,7 @@ code chunk chars 750
 session chunk chars 500
 embedding dimensions 256
 embedding model minishlab/potion-code-16M-v2
-snapshot magic OSNAP001
+snapshot magic ONSEARCH
 snapshot format version 3
 rrf k 60
 alpha symbol 0.3
@@ -145,9 +145,12 @@ to agree with the code.
   design: a file-level `//!` block belongs to the file rather than to a
   declaration, and a documentation block longer than the chunk size cannot be
   kept whole.
-- A chunk taken from a `#[cfg(test)]` block is **marked as a test** (one byte in
-  the snapshot), because Rust keeps its tests inline and a test body is written
-  in the same words as the code it tests. The ranking damps a marked chunk at
+- A chunk taken from a `#[cfg(test)]` block — or from a function marked
+  `#[test]` or `#[tokio::test]` — is **marked as a test** (one byte in the
+  snapshot), because Rust keeps its tests inline and a test body is written in
+  the same words as the code it tests. The marker is Rust's convention; Python
+  names test functions and JavaScript calls `describe(...)`, and neither is a
+  header, so neither is recognised. The ranking damps a marked chunk at
   0.3, the same weight as a test path, for questions and symbol lookups alike.
   A chunk that mixes a marked block with ordinary code is not marked.
 - **Grammars:** Rust, Python, JavaScript (`js`, `mjs`, `cjs`, `jsx`), TypeScript
