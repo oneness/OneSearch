@@ -197,11 +197,12 @@ cargo test --test baseline -- --ignored update_baseline
 | swift-js (OneSwitch) | 23 | 21 | 23 |
 | cross-platform (OneScribe) | 15 | 11 | 15 |
 | scheduling | 10 | 8 | 10 |
+| inline-tests | 7 | 6 | 7 |
 | sessions | 11 | 11 | 11 |
 
-Symbols are 59/59 at 1 across the code corpora, and every judged answer is
+Symbols are 63/63 at 1 across the code corpora, and every judged answer is
 retrievable in the top five. The natural-language cases are the weakest axis —
-24 of them, 11 primary at 1. `--nocapture` prints each case's rank and, for a
+27 of them, 13 primary at 1. `--nocapture` prints each case's rank and, for a
 miss, where it sits in the raw semantic and lexical lists.
 
 ## Performance and the index cache

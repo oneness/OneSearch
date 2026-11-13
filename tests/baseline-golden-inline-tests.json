@@ -1,0 +1,48 @@
+{
+  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
+  "depth": 10,
+  "cases": [
+    {
+      "query": "formatSummary",
+      "primary": "src/report.ts:14-23",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "collapseRows",
+      "primary": "src/report.ts:25-41",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how is a summary row formatted for the table",
+      "primary": "src/report.ts:14-23",
+      "primary_rank": 2,
+      "acceptable_rank": 2
+    },
+    {
+      "query": "parse_header",
+      "primary": "src/reader.py:13-20",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "how does the reader parse a header line",
+      "primary": "src/reader.py:13-20",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "keepRow",
+      "primary": "src/filters.js:1-13",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    },
+    {
+      "query": "which rows survive the current filter",
+      "primary": "src/filters.js:1-13",
+      "primary_rank": 1,
+      "acceptable_rank": 1
+    }
+  ]
+}

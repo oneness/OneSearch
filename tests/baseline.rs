@@ -189,6 +189,18 @@ static SCHEDULING: Corpus = Corpus {
     kind: Kind::Code,
 };
 
+/// Written for this suite, and shaped for one question: does an inline test
+/// body outrank the code it tests? Each fixture keeps its tests *inside the
+/// source file* — a `describe(...)` block in TypeScript and JavaScript, a
+/// `test_`-prefixed function in Python — so the test body repeats the words a
+/// question about the code will use, in a file the path rules call code.
+static INLINE_TESTS: Corpus = Corpus {
+    name: "inline-tests",
+    root: "code/inline-tests",
+    judgments: include_str!("baseline-inline-tests.json"),
+    kind: Kind::Code,
+};
+
 static SESSIONS: Corpus = Corpus {
     name: "sessions",
     root: "sessions",
@@ -196,7 +208,14 @@ static SESSIONS: Corpus = Corpus {
     kind: Kind::Sessions,
 };
 
-static CODE_CORPORA: &[&Corpus] = &[&HERMETIC, &RUST, &SWIFT_JS, &CROSS_PLATFORM, &SCHEDULING];
+static CODE_CORPORA: &[&Corpus] = &[
+    &HERMETIC,
+    &RUST,
+    &SWIFT_JS,
+    &CROSS_PLATFORM,
+    &SCHEDULING,
+    &INLINE_TESTS,
+];
 static SESSION_CORPORA: &[&Corpus] = &[&SESSIONS];
 static ALL_CORPORA: &[&Corpus] = &[
     &HERMETIC,
@@ -204,6 +223,7 @@ static ALL_CORPORA: &[&Corpus] = &[
     &SWIFT_JS,
     &CROSS_PLATFORM,
     &SCHEDULING,
+    &INLINE_TESTS,
     &SESSIONS,
 ];
 

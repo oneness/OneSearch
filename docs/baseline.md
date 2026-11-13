@@ -31,6 +31,7 @@ copies, so a suite keeps measuring the revision it was judged on.
 | `swift-js` | OneSwitch | `fb00db9` | 23 | 17 symbol, 6 natural-language |
 | `cross-platform` | OneScribe | `80e3953` | 15 | 10 symbol, 5 natural-language |
 | `scheduling` | written for these suites | — | 10 | 4 symbol, 6 natural-language |
+| `inline-tests` | written for these suites | — | 7 | 4 symbol, 3 natural-language |
 | `sessions` | written for these suites | — | 11 | 11 session |
 
 Each corpus is indexed on its own. Judgments in different corpora legitimately
@@ -71,12 +72,21 @@ to the records*. Ranks are measured at depth 10.
 | swift-js | 21/23 | 22/23 | 22/23 | 23/23 | 0.978 |
 | cross-platform | 11/15 | 13/15 | 13/15 | 15/15 | 0.933 |
 | scheduling | 8/10 | 9/10 | 9/10 | 10/10 | 0.950 |
+| inline-tests | 6/7 | 7/7 | 6/7 | 7/7 | 0.929 |
 | sessions | 11/11 | 11/11 | 11/11 | 11/11 | 1.000 |
-| **code (83)** | **70/83** | **77/83** | **76/83** | **83/83** | |
+| **code (90)** | **76/90** | **84/90** | **82/90** | **90/90** | |
 
-By kind: symbols are **59/59** at 1 across the five code corpora; the 24
-natural-language cases are 11/24 primary at 1, 19/24 primary at 5, and 24/24
+By kind: symbols are **63/63** at 1 across the six code corpora; the 27
+natural-language cases are 13/27 primary at 1, 22/27 primary at 5, and 27/27
 acceptable at 5.
+
+`inline-tests` measures one thing — whether a test body written in the same
+words as the code it tests outranks that code. It is the only corpus built that
+way, and its one miss is the finding it was added for: *"how is a summary row
+formatted for the table"* ranks the `describe(...)` block above
+`formatSummary`, at 2 rather than 1. The Python half of the corpus does not
+miss: `parse_header` beats its `test_`-prefixed neighbours already, so no rule
+was added for that shape.
 
 ### Changes to the records
 
@@ -117,8 +127,8 @@ Three changes moved these numbers, and the per-case diff is in the golden files:
 
 These fail the build:
 
-- **Symbols are top-1** in every code corpus (59/59).
-- **Every judgment is retrievable in the acceptable top 5** — 83/83 code, 11/11
+- **Symbols are top-1** in every code corpus (63/63).
+- **Every judgment is retrievable in the acceptable top 5** — 90/90 code, 11/11
   sessions. This is the floor; a corpus that cannot retrieve one of its own
   answers is broken, whatever the ranking.
 - **Every judged target is indexed**, primary and alternative.

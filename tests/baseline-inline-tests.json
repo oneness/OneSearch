@@ -1,0 +1,61 @@
+[
+  {
+    "query": "formatSummary",
+    "source": "code",
+    "expected_path": "src/report.ts",
+    "line": 18,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "collapseRows",
+    "source": "code",
+    "expected_path": "src/report.ts",
+    "line": 29,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "how is a summary row formatted for the table",
+    "source": "code",
+    "expected_path": "src/report.ts",
+    "line": 18,
+    "anchor": "export function formatSummary(row: SummaryRow): string {",
+    "top_k": 5,
+    "kind": "natural-language"
+  },
+  {
+    "query": "parse_header",
+    "source": "code",
+    "expected_path": "src/reader.py",
+    "line": 13,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "how does the reader parse a header line",
+    "source": "code",
+    "expected_path": "src/reader.py",
+    "line": 13,
+    "anchor": "def parse_header(line):",
+    "top_k": 5,
+    "kind": "natural-language"
+  },
+  {
+    "query": "keepRow",
+    "source": "code",
+    "expected_path": "src/filters.js",
+    "line": 9,
+    "top_k": 1,
+    "kind": "symbol"
+  },
+  {
+    "query": "which rows survive the current filter",
+    "source": "code",
+    "expected_path": "src/filters.js",
+    "line": 9,
+    "anchor": "export function keepRow(row, query, threshold) {",
+    "top_k": 5,
+    "kind": "natural-language"
+  }
+]
