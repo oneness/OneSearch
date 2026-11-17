@@ -123,7 +123,8 @@ to agree with the code.
   document count matches the chunk count, and the stored *policy* string
   (`path_terms`, `plain_emphasis`) matches. Path terms and emphasis change which
   terms exist, so they cannot be recovered from the chunks; the rest of the BM25
-  parameters affect scoring only and may change freely.
+  parameters affect scoring only and may change freely. A rebuild is written
+  back, so changing a policy costs one start rather than every start.
 - **Parallelism.** Read+chunk on every core (one tree-sitter parser per thread);
   embedding on at most 8 threads, because the encoder is already parallel inside
   each call and the two pools contend; BM25 built as up to 8 contiguous,
@@ -204,9 +205,9 @@ to agree with the code.
 `SearchIndex::search_explained` is the whole of it:
 
 1. Encode the query once.
-2. Semantic candidates by cosine. If the filter restricts anything, the scan runs
-   over the whole corpus and is *then* filtered and truncated, so the filter
-   receives its own top candidates rather than the corpus's.
+2. Semantic candidates by cosine, with the filter applied **inside** the scan: a
+   rejected row costs a predicate call and not a dot product, and the filter
+   selects from its own candidates rather than spending slots on the corpus's.
 3. Lexical candidates the same way.
 4. Truncate both to the candidate depth: deeper for a question, shallower for an
    exact identifier, because a deep pool lets an unrelated declaration outrank
@@ -303,14 +304,23 @@ The list to start from when optimising, most expensive first:
 
 - **Cold start** is dominated by the snapshot read, then by restoring or
   rebuilding BM25, then by adopting the vectors. Warm queries never touch it.
-- **The cosine scan sorts the entire corpus per query** and then truncates, so
-  the sort is `O(n log n)` for a `k`-sized answer. A partial selection is the
-  obvious win, and it is the largest one available.
-- **A restricting filter widens the scan**: the semantic side runs over the whole
-  corpus before filtering. The corpus split removes session vectors from that
-  cost for code queries, but not the scan itself.
+- **The cosine scan is one dot product per allowed row**, 256 multiply-adds
+  each: that arithmetic *is* the 105 ms at 351k chunks, not the ranking around
+  it. The top `k` comes from a partial selection, so no query sorts the corpus.
+- **A filter is now cheaper than no filter**, not dearer: a rejected row skips
+  its dot product. Rejecting 90% of a 200k-row corpus measured 3.1 ms against
+  24.1 ms unfiltered. The corpus split still earns its keep — it keeps session
+  vectors out of the code corpus's scan and its IDF.
 - **Per-query allocations**: a `Vec` of every score in the vector scan, a
   `HashMap` of scores in BM25, and a `Chunk` clone per returned hit.
 - **No file watcher.** `batch` reuses one index and sees no edits; every fresh
   process re-stats every tracked file, so warm-start cost scales with file count,
   not with corpus size.
+- **A session log is re-embedded and re-tokenized whole when it grows.** Files are
+  the reuse unit, and appending a record changes the file, so one appended turn
+  re-embeds the whole log and invalidates the stored BM25 index for the entire
+  corpus (the restore requires that no file was rebuilt). On a 387 KB log that
+  measured 80 ms of embedding and 26 ms of re-tokenizing per appended line, in
+  release — which is why `--filter session` against a live log is not a warm
+  path, and why the `code` filter does not touch logs at all. Per-record reuse is
+  the fix, and it is a change to the cache format, not a tuning knob.

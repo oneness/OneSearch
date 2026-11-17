@@ -28,10 +28,10 @@ billed input tokens**, for the same answer or a better one. Everyone else
 benchmarks the retriever. I benchmark what the agent costs.
 
 **None of it is asserted.** Retrieval quality is a frozen baseline with gates:
-symbols 55/55 at rank 1, every judged answer retrievable in the top 5, and a
+symbols 63/63 at rank 1, every judged answer retrievable in the top 5, and a
 build that fails when a judged answer ranks lower than its record. Four reranking
 boosts and an ANN index were implemented, measured, found worse, and deleted
-rather than kept behind switches. Natural language is the weak axis — 5 of 18
+rather than kept behind switches. Natural language is the weak axis — 14 of 27
 primary at rank 1 — and the documents say so.
 
 **Where it goes is a bigger problem than search.** The context window is the only

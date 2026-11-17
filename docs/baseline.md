@@ -10,7 +10,7 @@ number here depends on another program being installed.
 
 ```sh
 cargo test --test baseline -- --nocapture   # every corpus, with per-case metrics
-cargo test --test baseline code             # the four code corpora
+cargo test --test baseline code             # the six code corpora
 cargo test --test baseline sessions         # the session-log corpus
 cargo test --test baseline                  # all three modules, gates only
 
@@ -62,21 +62,22 @@ Two ranks are recorded for each case: **primary** (the judged location) and
 
 ## Current numbers
 
-Recorded at `d018ea7`, regenerated after the changes described under *Changes
-to the records*. Ranks are measured at depth 10.
+Recorded at `d018ea7`, last regenerated at `ca26d7a`, and re-measured from the
+golden records by `tests/baseline.rs` (`the_documented_numbers_are_the_recorded_ones`)
+— this table and those records cannot disagree. Ranks are measured at depth 10.
 
 | corpus | primary @1 | primary @5 | acceptable @1 | acceptable @5 | MRR |
 |---|---:|---:|---:|---:|---:|
 | hermetic | 14/15 | 15/15 | 14/15 | 15/15 | 0.956 |
 | rust | 16/20 | 19/20 | 18/20 | 20/20 | 0.942 |
 | swift-js | 21/23 | 22/23 | 22/23 | 23/23 | 0.978 |
-| cross-platform | 11/15 | 14/15 | 13/15 | 15/15 | 0.933 |
+| cross-platform | 11/15 | 14/15 | 14/15 | 15/15 | 0.967 |
 | scheduling | 8/10 | 9/10 | 9/10 | 10/10 | 0.950 |
 | inline-tests | 7/7 | 7/7 | 7/7 | 7/7 | 1.000 |
 | sessions | 11/11 | 11/11 | 11/11 | 11/11 | 1.000 |
-| **code (90)** | **77/90** | **86/90** | **83/90** | **90/90** | |
+| **code (90)** | **77/90** | **86/90** | **84/90** | **90/90** | |
 
-By kind: symbols are **63/63** at 1 across the six code corpora; the 27
+By kind: symbols are **63/63** at 1 across the code corpora; the 27
 natural-language cases are 14/27 primary at 1, 23/27 primary at 5, and 27/27
 acceptable at 5.
 
@@ -179,24 +180,26 @@ lexical lists).
 ## Latency
 
 `tests/perf.rs` reports, it does not gate — wall-clock numbers are
-machine-dependent. On the OneSearch checkout itself (1086 chunks, release):
+machine-dependent. On the OneSearch checkout itself (1357 chunks, release):
 
 | phase | time |
 |---|---:|
-| model load + first encode | 78 ms |
-| snapshot reload (warm process) | 5 ms |
-| first search after build | 3.2 ms |
-| warm query, median | 0.8 ms |
-| warm query, p95 | 3.0 ms |
+| model load + first encode | 105 ms |
+| snapshot reload (warm process) | 6.4 ms |
+| first search after build | 2.6 ms |
+| warm query, median | 0.5 ms |
+| warm query, p95 | 2.0 ms |
 
-Measured on an AMD Ryzen AI 9 HX PRO 375, rustc 1.98.1, 2026-10-22. A larger
-checkout costs more, mostly in the snapshot load; `os batch --timing` prints
-per-query milliseconds for any checkout.
+Measured on an AMD Ryzen AI 9 HX 370 w/ Radeon 890M, rustc 1.98.1, 2026-11-17.
+The previous record — 78 ms / 5 ms / 3.2 ms / 0.8 ms / 3.0 ms at 1086 chunks —
+was taken on an HX PRO 375, so the two are not a before-and-after: the machine
+changed with the corpus. A larger checkout costs more, mostly in the snapshot
+load; `os batch --timing` prints per-query milliseconds for any checkout.
 
 ## What it does not measure
 
-- **Paraphrase breadth.** Eighteen natural-language cases is a small sample and
-  the axis I trust least.
+- **Paraphrase breadth.** Twenty-seven natural-language cases — 11 of them
+  written for these suites — is a small sample, and the axis I trust least.
 - **Language coverage.** Rust, Python, TypeScript/JavaScript, Go and Swift are
   chunked; only TypeScript/JavaScript, Rust and Swift-adjacent fixtures are
   judged. Go and Python quality is unmeasured.

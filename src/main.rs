@@ -63,9 +63,6 @@ struct BatchArgs {
     /// so fewer are printed when the corpus has fewer distinct files.
     #[arg(long, short = 'k', default_value_t = 10)]
     top_k: usize,
-    /// Which chunks to search.
-    #[arg(long, value_enum, default_value_t = Filter::Code)]
-    filter: Filter,
     /// Show semantic/lexical ranks and every score multiplier.
     #[arg(long)]
     explain: bool,
@@ -373,8 +370,39 @@ fn parse_target(target: &str) -> anyhow::Result<(String, u32)> {
     Ok((path.to_owned(), line))
 }
 
-fn run_related(index: &SearchIndex, args: RelatedArgs, filter: SearchFilter) -> anyhow::Result<()> {
+/// `FILE:LINE` as the index spells it.
+///
+/// The tool prints repository-relative paths, so those are what it resolves. A
+/// path pasted from an editor or a shell usually carries a leading `./`, and one
+/// from another tool is often absolute; neither names a different file, and
+/// refusing them turned a working location into "no indexed chunk contains …".
+fn normalize_target(path: &str, repo: &std::path::Path) -> String {
+    let mut rest = path;
+    // `./src/x.rs` and `.\src\x.rs` name the same file as `src/x.rs`.
+    while let Some(stripped) = rest.strip_prefix("./").or_else(|| rest.strip_prefix(".\\")) {
+        rest = stripped;
+    }
+    if let Some(root) = repo.to_str() {
+        // Only a path that really lands *inside* the repository. Matching the
+        // string alone would take `/repo-old/x.rs` for `old/x.rs` under
+        // `/repo`, and then report a file that was never asked for.
+        if let Some(stripped) = rest.strip_prefix(root) {
+            if stripped.is_empty() || stripped.starts_with(['/', '\\']) {
+                rest = stripped.trim_start_matches(['/', '\\']);
+            }
+        }
+    }
+    rest.to_owned()
+}
+
+fn run_related(
+    index: &SearchIndex,
+    args: RelatedArgs,
+    filter: SearchFilter,
+    repo: &std::path::Path,
+) -> anyhow::Result<()> {
     let (file_path, line) = parse_target(&args.target)?;
+    let file_path = normalize_target(&file_path, repo);
     let Some(seed) = index.resolve_chunk(&file_path, line) else {
         anyhow::bail!(
             "no indexed chunk contains {file_path}:{line}; use a path and line from a search result"
@@ -499,15 +527,22 @@ fn main() -> anyhow::Result<()> {
             } else {
                 format!(", unreadable {}", stats.unreadable)
             };
+            // Named, because the file it names is otherwise invisible: over the
+            // size cap means in no search, with nothing said about it.
+            let skipped = if stats.skipped == 0 {
+                String::new()
+            } else {
+                format!(", skipped {} over the size cap", stats.skipped)
+            };
             let cache = index::persist::cache_path(&corpus);
             let cache = cache.display();
             println!(
-                "Indexed {chunks} chunks in {seconds:.2}s (reused {reused} files, rebuilt {rebuilt}, deleted {deleted}{unreadable}); cache: {cache}"
+                "Indexed {chunks} chunks in {seconds:.2}s (reused {reused} files, rebuilt {rebuilt}, deleted {deleted}{unreadable}{skipped}); cache: {cache}"
             );
         }
         Command::Search(args) => run_search(&index, args, filter)?,
         Command::Batch(args) => run_batch(&index, args, filter)?,
-        Command::Related(args) => run_related(&index, args, filter)?,
+        Command::Related(args) => run_related(&index, args, filter, &repo_dir)?,
         // Answered above, before anything was built.
         Command::Clear(_) => unreachable!(),
     }
@@ -516,10 +551,33 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{distinct_files, human_bytes, label, parse_target, PER_FILE_PREFETCH};
+    use super::{
+        distinct_files, human_bytes, label, normalize_target, parse_target, PER_FILE_PREFETCH,
+    };
     use onesearch::search::types::{
         Chunk, ExplainedResult, MatchType, ScoreBreakdown, SearchResult, SourceType,
     };
+
+    /// `related` resolves the paths the tool itself prints. A location pasted
+    /// from an editor carries `./` and one from another tool is absolute; both
+    /// name the same file, and refusing them turned a working location into
+    /// "no indexed chunk contains …".
+    #[test]
+    fn a_pasted_location_resolves_to_the_indexed_path() {
+        let repo = std::path::Path::new("/repo");
+        assert_eq!(normalize_target("src/tools.rs", repo), "src/tools.rs");
+        assert_eq!(normalize_target("./src/tools.rs", repo), "src/tools.rs");
+        assert_eq!(normalize_target("/repo/src/tools.rs", repo), "src/tools.rs");
+        // A sibling directory that merely shares the prefix is a different file:
+        // stripping the string alone would silently look for `-old/src/tools.rs`.
+        assert_eq!(
+            normalize_target("/repo-old/src/tools.rs", repo),
+            "/repo-old/src/tools.rs"
+        );
+        // Outside the repository the path is left as given, so the error can
+        // name what was asked for.
+        assert_eq!(normalize_target("/elsewhere/a.rs", repo), "/elsewhere/a.rs");
+    }
 
     #[test]
     fn human_bytes_steps_up_by_1024() {

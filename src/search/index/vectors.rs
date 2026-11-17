@@ -61,7 +61,19 @@ impl VectorIndex {
         &self.data[start..start + self.dim]
     }
 
-    pub fn search(&self, query: &[f32], k: usize) -> Vec<(usize, f32)> {
+    /// The `k` highest-cosine rows, in order, among rows `allow` accepts.
+    ///
+    /// The predicate is applied *inside* the scan, before the selection, not to
+    /// its result. A filter that rejects most of the corpus then costs one dot
+    /// product per row plus a partial selection; filtering afterwards costs a
+    /// full sort of every row, which is what a `k` of "everything" degenerates
+    /// into — and the default `--filter code` is exactly such a filter.
+    pub fn search(
+        &self,
+        query: &[f32],
+        k: usize,
+        allow: impl Fn(usize) -> bool,
+    ) -> Vec<(usize, f32)> {
         if query.len() != self.dim || k == 0 {
             return Vec::new();
         }
@@ -70,6 +82,7 @@ impl VectorIndex {
             return Vec::new();
         }
         let mut results: Vec<(usize, f32)> = (0..self.len())
+            .filter(|id| allow(*id))
             .filter_map(|id| {
                 let vector_norm = self.norms[id];
                 (vector_norm > 0.0).then(|| {
@@ -108,9 +121,23 @@ mod tests {
         index.push(&unit(4, 1));
         index.push(&[0.5, 0.5, 0.0, 0.0]);
         assert_eq!(index.len(), 3);
-        let hits = index.search(&unit(4, 0), 2);
+        let hits = index.search(&unit(4, 0), 2, |_| true);
         assert_eq!(hits[0].0, 0);
         assert_eq!(hits[1].0, 2, "the diagonal ranks above the orthogonal axis");
+    }
+
+    /// A rejected row must not consume one of the `k` slots: the filter selects
+    /// from its own candidates, which is the point of applying it first.
+    #[test]
+    fn the_predicate_selects_from_the_allowed_rows() {
+        let mut index = VectorIndex::new(4);
+        index.push(&unit(4, 0));
+        index.push(&[0.5, 0.5, 0.0, 0.0]);
+        index.push(&[0.9, 0.1, 0.0, 0.0]);
+        // The two best rows are 0 and 2; excluding 0 still fills both slots.
+        let hits = index.search(&unit(4, 0), 2, |id| id != 0);
+        assert_eq!(hits.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [2, 1]);
+        assert!(index.search(&unit(4, 0), 2, |_| false).is_empty());
     }
 
     #[test]
@@ -125,8 +152,11 @@ mod tests {
     fn degenerate_queries_return_nothing() {
         let mut index = VectorIndex::new(4);
         index.push(&unit(4, 0));
-        assert!(index.search(&unit(4, 0), 0).is_empty());
-        assert!(index.search(&[0.0; 4], 5).is_empty());
-        assert!(index.search(&[1.0; 8], 5).is_empty(), "wrong dimension");
+        assert!(index.search(&unit(4, 0), 0, |_| true).is_empty());
+        assert!(index.search(&[0.0; 4], 5, |_| true).is_empty());
+        assert!(
+            index.search(&[1.0; 8], 5, |_| true).is_empty(),
+            "wrong dimension"
+        );
     }
 }

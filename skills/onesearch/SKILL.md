@@ -44,7 +44,7 @@ index confirms it.
 If `os` is not on PATH, install it (binary + this skill):
 
 ```sh
-curl -fsSL https://oneness.github.io/OneSearch/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash
 ```
 
 `os` is shorthand for `onesearch`. `--repo-dir` must be a Git checkout and

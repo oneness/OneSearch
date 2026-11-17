@@ -279,9 +279,14 @@ impl SearchIndex {
         self.build_timing
     }
 
-    /// Semantic candidates: a linear cosine scan over every chunk.
-    fn semantic_candidates(&self, query: &[f32], k: usize) -> Vec<(usize, f32)> {
-        self.vectors.search(query, k)
+    /// Semantic candidates: a linear cosine scan over every allowed chunk.
+    fn semantic_candidates(
+        &self,
+        query: &[f32],
+        k: usize,
+        allow: impl Fn(usize) -> bool,
+    ) -> Vec<(usize, f32)> {
+        self.vectors.search(query, k, allow)
     }
 
     /// Raw retrieval ranks before fusion and reranking. None means the chunk
@@ -297,18 +302,16 @@ impl SearchIndex {
         }
         let allowed = |id: usize| filter.allows(&self.chunks[id]);
         let vector = embed::encode(&[query.to_owned()])?.remove(0);
-        // Fetch all, then filter, so the ranks describe the selected source.
-        let semantic = self
-            .semantic_candidates(&vector, self.chunks.len())
-            .into_iter()
-            .filter(|(id, _)| allowed(*id));
+        // Fetch the filter's own top `depth` — the predicate is applied inside
+        // the scan — so the ranks describe the selected source.
+        let semantic = self.semantic_candidates(&vector, depth, allowed);
         let lexical = self
             .lexical
             .search(query, self.chunks.len())
             .into_iter()
             .filter(|(id, _)| allowed(*id));
         let mut ranks = std::collections::BTreeMap::new();
-        for (rank, (id, _)) in semantic.take(depth).enumerate() {
+        for (rank, (id, _)) in semantic.into_iter().enumerate() {
             ranks.insert(id, (Some(rank + 1), None));
         }
         for (rank, (id, _)) in lexical.take(depth).enumerate() {
@@ -380,21 +383,20 @@ impl SearchIndex {
         anyhow::ensure!(seed < self.chunks.len(), "seed chunk {seed} is not indexed");
         let target = &self.chunks[seed];
         let query = embed::encode(std::slice::from_ref(&target.content))?.remove(0);
+        // The seed is its own nearest neighbour at cosine 1.0, and a neighbour in
+        // another language is not a neighbour: both are rejected inside the scan,
+        // so they cannot consume one of the `top_k` slots.
         let allowed = |id: usize| {
             let same_language = target
                 .language
                 .as_deref()
                 .is_none_or(|language| self.chunks[id].language.as_deref() == Some(language));
-            filter.allows(&self.chunks[id]) && same_language
+            id != seed && filter.allows(&self.chunks[id]) && same_language
         };
         Ok(self
             .vectors
-            .search(&query, self.chunks.len())
+            .search(&query, top_k, allowed)
             .into_iter()
-            // Drop the seed: it is its own nearest neighbour at cosine 1.0.
-            .filter(|(id, _)| *id != seed)
-            .filter(|(id, _)| allowed(*id))
-            .take(top_k)
             .map(|(id, score)| SearchResult {
                 chunk: self.chunks[id].clone(),
                 score,
@@ -440,22 +442,10 @@ impl SearchIndex {
         };
         let candidate_limit = limit.min(floor.max(top_k));
         let scan_phase = Timer::new("semantic scan", self.config.timing);
-        let sem: Vec<_> = self
-            // Select from the whole corpus before truncating, so a filter —
-            // source or content — still receives its own top candidates (as
-            // BM25 does).
-            .semantic_candidates(
-                &query_vec,
-                if filter.restricts() {
-                    limit
-                } else {
-                    candidate_limit
-                },
-            )
-            .into_iter()
-            .filter(|(id, _)| allowed(*id))
-            .take(candidate_limit)
-            .collect();
+        // The filter is applied inside the scan, so a restricted query still
+        // receives its own top candidates *and* pays one partial selection
+        // rather than a full sort of the corpus.
+        let sem: Vec<_> = self.semantic_candidates(&query_vec, candidate_limit, allowed);
         drop(scan_phase);
         let lex_phase = Timer::new("lexical search", self.config.timing);
         let lex: Vec<_> = self

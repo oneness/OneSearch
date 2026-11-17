@@ -1,3 +1,4 @@
+use crate::search::chunking::is_comment_line;
 use crate::search::index::bm25;
 use crate::search::types::Chunk;
 
@@ -57,6 +58,13 @@ fn normalize_identifier(s: &str) -> String {
 /// (a test helper function) is not a definition of `ToolResult` (the type), and
 /// a case-insensitive match let such helpers outrank the real declaration.
 /// Namespace qualifiers are dropped, so `Client::new` looks for `new`.
+///
+/// Comment lines are skipped. The chunker keeps a declaration's documentation in
+/// the declaration's own chunk, so the comments are right there — and a comment
+/// that *mentions* a declaration (`/// Wraps fn load_messages for the tests.`)
+/// was read as one. That mattered more than the multiplier: for a symbol query
+/// the declaration scan admits every chunk above 1.0 as an exact definition, so
+/// prose about an identifier competed at first-rank weight for the answer.
 pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
     if !is_source_file(&chunk.file_path, chunk.source_type) {
         return 1.0;
@@ -71,6 +79,9 @@ pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
         return 1.0;
     }
     for line in chunk.content.lines() {
+        if is_comment_line(line) {
+            continue;
+        }
         let Some(name) = declaration_name(line) else {
             continue;
         };
@@ -165,11 +176,17 @@ pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {
     if terms.len() < 2 {
         return 1.0;
     }
-    // The chunk's *first* declaration answers for it. Credit was tried for the
-    // best match among all of them and measured worse: a chunk that happens to
-    // contain a later declaration — a `test_...` function, most often — then
-    // lends its name to code that has nothing to do with the question.
-    let Some((keyword, name)) = chunk.content.lines().find_map(declaration) else {
+    // The chunk's *first* declaration answers for it, and a comment that names
+    // one is not it. Credit was tried for the best match among all of them and
+    // measured worse: a chunk that happens to contain a later declaration — a
+    // `test_...` function, most often — then lends its name to code that has
+    // nothing to do with the question.
+    let Some((keyword, name)) = chunk
+        .content
+        .lines()
+        .filter(|line| !is_comment_line(line))
+        .find_map(declaration)
+    else {
         return 1.0;
     };
     if !is_callable(keyword) {
@@ -279,6 +296,37 @@ mod name_tests {
             language: Some("py".into()),
             is_test: false,
         }
+    }
+
+    #[test]
+    fn a_comment_that_mentions_a_name_is_not_its_declaration() {
+        // The chunker keeps a declaration's documentation in its own chunk, so a
+        // comment naming another declaration is the common case. Reading it as
+        // one gave prose the multiplier — and, for a symbol query, the
+        // declaration scan's rank-1 admission as an exact definition.
+        let mentioned = chunk(
+            "src/calls.rs",
+            "/// Wraps fn load_messages for the tests.\nfn wrapper() {}\n",
+        );
+        assert_eq!(definition_multiplier("load_messages", &mentioned), 1.0);
+        // The declaration, documented by the chunker, still is one.
+        let declared = chunk(
+            "src/session.rs",
+            "/// Loads them.\npub fn load_messages() {}\n",
+        );
+        assert_eq!(definition_multiplier("load_messages", &declared), 3.0);
+        // The same rule for the name boost: a comment naming a callable does not
+        // lend its name to the chunk's real, non-callable declaration.
+        assert_eq!(
+            name_match_multiplier(
+                "how is a summary row formatted for the table",
+                &chunk(
+                    "src/report.ts",
+                    "// this wraps function formatSummary for the table\nexport const WIDTH = 3;\n"
+                )
+            ),
+            1.0
+        );
     }
 
     #[test]

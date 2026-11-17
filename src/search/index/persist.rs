@@ -7,9 +7,9 @@
 //! binary format in [`codec`] rather than JSON, and its vector buffer is handed
 //! to the in-memory index without copying.
 //!
-//! Configuration is captured by `CONFIG`, which is hashed into the snapshot
-//! header: changing the model, chunk sizes or tokenization invalidates every
-//! stored embedding, so the snapshot is discarded and rebuilt.
+//! Configuration is captured by [`config_string`], which is hashed into the
+//! snapshot header: changing the model, chunk sizes or tokenization invalidates
+//! every stored embedding, so the snapshot is discarded and rebuilt.
 //!
 //! The [`Corpus`] a snapshot describes — its code root and its session logs —
 //! is part of the cache key, so the same checkout measured with different
@@ -53,6 +53,25 @@ pub struct Stats {
     /// empty entry: recording the version is what stops every later run from
     /// re-reading them.
     pub unreadable: usize,
+    /// Tracked files skipped for size — see [`MAX_FILE_BYTES`]. Reported because
+    /// the alternative is a file that is silently absent from every search.
+    pub skipped: usize,
+}
+
+/// Whether this run has to replace the snapshot on disk.
+///
+/// Anything rebuilt means the stored copy no longer describes the corpus. A
+/// rebuilt *lexical index* counts even when no file changed, because that is the
+/// only case where nothing changed and the stored one was still unusable — a
+/// policy the snapshot did not record, or a record `restore` refused. The header
+/// hash is unchanged in that case, so without this the snapshot would be read,
+/// its postings rejected and the corpus re-tokenized on every start.
+fn must_write(stats: &Stats, rebuilt_lexical: bool, snapshot_exists: bool) -> bool {
+    stats.rebuilt > 0
+        || stats.deleted > 0
+        || stats.unreadable > 0
+        || rebuilt_lexical
+        || !snapshot_exists
 }
 
 /// Files larger than this are skipped rather than chunked: a generated file of
@@ -372,14 +391,23 @@ fn snapshots_in(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 fn fingerprint(path: &Path) -> Result<(u64, u128)> {
-    stamp(&fs::metadata(path)?)
+    Ok(stamp(&fs::metadata(path)?))
 }
 
 /// Size and modification time: the two things that decide whether a file's
 /// chunks and embeddings can be reused.
-fn stamp(metadata: &fs::Metadata) -> Result<(u64, u128)> {
-    let modified = metadata.modified()?.duration_since(UNIX_EPOCH)?.as_nanos();
-    Ok((metadata.len(), modified))
+///
+/// Total, rather than fallible: a modification time the platform will not report,
+/// or one before the epoch (a tarball dated 1969), is stored as 0 and the entry
+/// is then reused by size alone. One odd file used to abort the whole build —
+/// which for a search tool means no search at all.
+fn stamp(metadata: &fs::Metadata) -> (u64, u128) {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    (metadata.len(), modified)
 }
 
 fn to_chunk(key: &str, stored: codec::StoredChunk) -> Chunk {
@@ -517,6 +545,7 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
         rebuilt: 0,
         deleted: 0,
         unreadable: 0,
+        skipped: 0,
     };
 
     if let Some(code_root) = &corpus.code {
@@ -530,11 +559,18 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
             let Ok(metadata) = fs::metadata(&file) else {
                 continue;
             };
-            if !metadata.is_file() || metadata.len() > MAX_FILE_BYTES {
+            if !metadata.is_file() {
+                continue;
+            }
+            // Counted, not just dropped: a tracked file that is over the cap is
+            // absent from every search, and silence is the one thing it must not
+            // be.
+            if metadata.len() > MAX_FILE_BYTES {
+                stats.skipped += 1;
                 continue;
             }
             let key = file.strip_prefix(code_root)?.to_string_lossy().into_owned();
-            let stamp = stamp(&metadata)?;
+            let stamp = stamp(&metadata);
             if let Some(entry) = reusable(&mut old, &key, stamp) {
                 files.insert(key, entry);
                 stats.reused += 1;
@@ -624,7 +660,11 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
                 continue;
             };
             let key = format!("{SESSION_PREFIX}{}", name.to_string_lossy());
-            let stamp = fingerprint(&file)?;
+            // A log can be rotated away between the listing and this `stat`; one
+            // that has gone is simply not indexed, not a failed run.
+            let Ok(stamp) = fingerprint(&file) else {
+                continue;
+            };
             if let Some(entry) = reusable(&mut old, &key, stamp) {
                 files.insert(key, entry);
                 stats.reused += 1;
@@ -672,7 +712,7 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
     // corpus was the single largest cost of a warm start.
     let policy = lexical_policy(&config);
     let chunk_count: usize = files.values().map(|entry| entry.chunks.len()).sum();
-    let lexical = {
+    let (lexical, restored) = {
         let _timer = Timer::new("lexical index", config.timing);
         let reusable = stats.rebuilt == 0
             && stats.deleted == 0
@@ -684,17 +724,27 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
         match stored_lexical {
             Some(record) if reusable => {
                 match Bm25Index::restore(record.index, config.bm25) {
-                    Ok(restored) => restored,
+                    Ok(index) => (index, true),
                     // A snapshot that cannot be trusted is rebuilt, not fatal.
-                    Err(_) => SearchIndex::build_lexical(&files, config),
+                    Err(_) => (SearchIndex::build_lexical(&files, config), false),
                 }
             }
-            _ => SearchIndex::build_lexical(&files, config),
+            _ => (SearchIndex::build_lexical(&files, config), false),
         }
     };
 
     // Write before building so the entries can then be moved into the index.
-    if stats.rebuilt > 0 || stats.deleted > 0 || stats.unreadable > 0 || !path.exists() {
+    //
+    // A lexical index that had to be *built* rather than restored is written
+    // even when no file changed, because that is the only way nothing changed
+    // and the stored one was still unusable: a policy that no longer matches
+    // what was stored (`ONESEARCH_PATH_TERMS`, `ONESEARCH_PLAIN_EMPHASIS`),
+    // or a record `restore` refused. Neither is in the configuration hash —
+    // the header is unchanged, so the snapshot is read and then thrown away —
+    // and without this the rebuild costs a full re-tokenization on every start,
+    // forever, which is the exact cost the restore exists to avoid.
+    let rebuilt_lexical = chunk_count > 0 && !restored;
+    if must_write(&stats, rebuilt_lexical, path.exists()) {
         let _timer = Timer::new("write cache", config.timing);
         let record = codec::LexicalRecord {
             policy,
@@ -1093,5 +1143,71 @@ mod tests {
         let absent = root.path().join("never-created");
         let cleared = clear_in(&absent, &Corpus::checkout(root.path()), true, false).unwrap();
         assert!(cleared.is_empty());
+    }
+
+    /// The snapshot is replaced when anything it describes moved — and when the
+    /// stored lexical index could not be used although no file changed, which
+    /// means the snapshot did not record the policy it was built under. That
+    /// case used to be rebuilt on every start, because it was never written back.
+    #[test]
+    fn a_rebuilt_lexical_index_is_written_back() {
+        let warm = Stats {
+            reused: 3,
+            rebuilt: 0,
+            deleted: 0,
+            unreadable: 0,
+            skipped: 0,
+        };
+        assert!(
+            !must_write(&warm, false, true),
+            "a warm start writes nothing"
+        );
+        assert!(
+            must_write(&warm, true, true),
+            "a policy the snapshot rejected must not be rejected again next start"
+        );
+        assert!(
+            must_write(&warm, false, false),
+            "a missing snapshot is written"
+        );
+        let changed = Stats { rebuilt: 1, ..warm };
+        assert!(must_write(&changed, true, true));
+    }
+
+    /// A tracked file over the cap is not indexed, and the run has to say so: a
+    /// file that is silently absent from every search is worse than one that is
+    /// named as skipped.
+    #[test]
+    fn an_oversized_file_is_skipped_and_counted() {
+        let root = tempdir().unwrap();
+        std::fs::write(root.path().join("demo.rs"), "pub struct KeptExample;\n").unwrap();
+        std::fs::write(
+            root.path().join("huge.rs"),
+            "x".repeat(MAX_FILE_BYTES as usize + 1),
+        )
+        .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap();
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(root.path())
+            .args(["add", "demo.rs", "huge.rs"])
+            .status()
+            .unwrap();
+        fs::create_dir_all(root.path().join(".oneloop/sessions")).unwrap();
+        let path = cache_path(&Corpus::checkout(root.path()));
+
+        let (index, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        assert_eq!(stats.skipped, 1, "the oversized file is counted");
+        assert_eq!((stats.rebuilt, stats.unreadable), (1, 0));
+        assert!(index
+            .chunks
+            .iter()
+            .all(|chunk| chunk.file_path != "huge.rs"));
+        let _ = fs::remove_file(path);
     }
 }

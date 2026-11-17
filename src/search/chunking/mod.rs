@@ -119,7 +119,11 @@ fn is_header_line(line: &str) -> bool {
 }
 
 /// A line that is part of a comment, as opposed to an attribute or blank line.
-fn is_comment_line(line: &str) -> bool {
+///
+/// Shared with the ranking: a comment is not code, and one rule for what a
+/// comment is keeps the chunker and the declaration boosts from disagreeing
+/// about it.
+pub(crate) fn is_comment_line(line: &str) -> bool {
     let line = line.trim_start();
     line.starts_with("//")
         || line.starts_with("/*")

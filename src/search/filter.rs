@@ -34,9 +34,12 @@ impl Filter {
         }
     }
 
-    /// Whether this filter can exclude anything. A restricting filter must be
-    /// applied before the candidate list is truncated, not after, or the
-    /// excluded chunks consume slots the search never gets back.
+    /// Whether this filter can exclude anything.
+    ///
+    /// The property, not a switch: the semantic scan applies the predicate to
+    /// each row before selecting, so a restricted query never spends candidate
+    /// slots — or dot products — on chunks it cannot return. Stated here so the
+    /// requirement is visible beside the type that has to meet it.
     pub fn restricts(self) -> bool {
         self != Filter::All
     }

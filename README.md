@@ -169,11 +169,14 @@ instead of mutating it.
 | `ONESEARCH_TIMING` | off | print cache load/save phase timings |
 
 Booleans accept `1/true/yes` and `0/false/no`. Everything here is either a
-default that measurement supports or a knob that changes index identity
-(`ONESEARCH_CHUNK_CHARS`). Four reranking boosts, an additive path boost and an
-approximate (`arroy`) vector index were measured, rejected and then **deleted**
-rather than kept behind switches; the reasoning is in
-[`docs/baseline.md`](docs/baseline.md).
+default that measurement supports or a knob that changes index identity:
+`ONESEARCH_CHUNK_CHARS` rebuilds the snapshot, while `ONESEARCH_PATH_TERMS` and
+`ONESEARCH_PLAIN_EMPHASIS` change which terms exist and so rebuild the stored
+lexical half — once, because the rebuilt index is written back.
+
+Four reranking boosts, an additive path boost and an approximate (`arroy`)
+vector index were measured, rejected and then **deleted** rather than kept
+behind switches; the reasoning is in [`docs/baseline.md`](docs/baseline.md).
 
 ## Quality, and how to check it
 
@@ -186,7 +189,7 @@ changing them, and what it does not measure are in
 ```sh
 # the suites: `code`, `sessions`, `all` — the module name is the test filter
 cargo test --test baseline -- --nocapture          # all three, with per-case metrics
-cargo test --test baseline code                    # the four code corpora
+cargo test --test baseline code                    # the six code corpora
 cargo test --test baseline sessions                # the session logs
 
 # regenerate the golden records after a deliberate ranking change
@@ -195,20 +198,17 @@ cargo test --test baseline -- --ignored update_baseline
 
 ### Where it stands
 
-| corpus | cases | primary @1 | acceptable @5 |
-|---|---:|---:|---:|
-| hermetic | 15 | 14 | 15 |
-| rust (OneLoop) | 20 | 16 | 20 |
-| swift-js (OneSwitch) | 23 | 21 | 23 |
-| cross-platform (OneScribe) | 15 | 11 | 15 |
-| scheduling | 10 | 8 | 10 |
-| inline-tests | 7 | 6 | 7 |
-| sessions | 11 | 11 | 11 |
+The numbers are in [`docs/baseline.md`](docs/baseline.md#current-numbers):
+per-corpus cases, primary and acceptable ranks at 1 and 5, MRR, and the
+symbol/natural-language split. They are computed from the golden records and
+checked against them by `tests/baseline.rs`, so that page cannot drift from the
+data — which is why this one points at it instead of repeating it. A second
+hand-typed copy is a second thing to forget, and the copy that was here had.
 
-Symbols are 63/63 at 1 across the code corpora, and every judged answer is
-retrievable in the top five. The natural-language cases are the weakest axis —
-27 of them, 13 primary at 1. `--nocapture` prints each case's rank and, for a
-miss, where it sits in the raw semantic and lexical lists.
+What survives the summary: every symbol lookup puts its declaration first, every
+judged answer is retrievable in the top five, and natural-language paraphrase is
+the weak axis. `--nocapture` prints each case's rank and, for a miss, where it
+sits in the raw semantic and lexical lists.
 
 ## Performance and the index cache
 
@@ -216,7 +216,9 @@ miss, where it sits in the raw semantic and lexical lists.
 session-log directories it is pointed at. Unchanged files keep their chunks and
 embeddings — matched on size and nanosecond mtime — and changed or deleted files
 are re-chunked, re-embedded and reconciled; deleted files are dropped. `index`
-prints reused/rebuilt/deleted counts. The snapshot file is named by the
+prints reused/rebuilt/deleted counts, and reports how many files it could not
+index — unreadable, or over the size cap — because a file that is silently
+absent from every search is the worst outcome of all. The snapshot file is named by the
 **corpus** — the code root and the session directories — so the same checkout
 measured with different session logs gets its own file. The **configuration** is
 hashed into the header instead: a changed model, chunk size or tokenizer makes
@@ -245,16 +247,22 @@ buffer that the in-memory index adopts. On the largest corpus measured
 `ONESEARCH_TIMING=1` prints those phases. The header stores a digest of the
 chunker, session chunker and embedder source (computed by `build.rs`), so a
 change to any of them discards the snapshot and rebuilds. Avoid sharing a cache:
-it contains indexed source and session text.
+it contains indexed source and session text — which is why it and its directory
+are created owner-only (`0600`/`0700`), so the rest of the machine cannot read
+the conversation a log showed to one person.
 
 ## Known limits
 
 - Language quality is measured for TypeScript/JavaScript and Rust only; Python
   and Go are chunked but unjudged.
-- Paraphrase questions are covered by 18 hand-authored cases.
+- Paraphrase questions are covered by 27 cases, 11 of them written for these
+  suites.
 - Latency is reported, not gated, and measured on one machine.
 - A long-lived process exists as the `batch` command; there is no file watcher,
-  so a running process does not see edits.
+  so a running process does not see edits. A *session* log is worse: it is one
+  file, so an appended turn re-embeds the whole log and invalidates the stored
+  lexical index — `--filter session` against a live log is not a warm path
+  (about 110 ms per appended line on a 387 KB log, in release).
 - Ranking help for an inline test body is Rust and JS/TS only: `#[cfg(test)]`,
   `#[test]`, `#[tokio::test]` and `describe`/`it`/`test` calls are recognised;
   Python's `test_` naming is not, because the `inline-tests` corpus shows its
