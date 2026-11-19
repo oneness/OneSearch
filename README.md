@@ -245,9 +245,9 @@ buffer that the in-memory index adopts. On the largest corpus measured
 | build in-memory index | 36.0 s | 3.2 s | 3.2 s |
 
 `ONESEARCH_TIMING=1` prints those phases. The header stores a digest of the
-chunker, session chunker and embedder source (computed by `build.rs`), so a
-change to any of them discards the snapshot and rebuilds. Avoid sharing a cache:
-it contains indexed source and session text — which is why it and its directory
+chunker, session chunker, tokenizer and embedder source (computed by
+`build.rs`), so a change to any of them discards the snapshot and rebuilds.
+Avoid sharing a cache: it contains indexed source and session text — which is why it and its directory
 are created owner-only (`0600`/`0700`), so the rest of the machine cannot read
 the conversation a log showed to one person.
 

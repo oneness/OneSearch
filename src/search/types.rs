@@ -56,6 +56,25 @@ pub struct ScoreBreakdown {
     pub exact_definition: bool,
 }
 
+impl Default for ScoreBreakdown {
+    /// A chunk that entered neither ranking half and took no boost. The
+    /// multipliers are 1.0, not 0.0: they multiply the score, so the identity is
+    /// "unchanged", and a zero here would silently zero every score built on it.
+    fn default() -> Self {
+        Self {
+            semantic_rank: None,
+            lexical_rank: None,
+            semantic_rrf: 0.0,
+            lexical_rrf: 0.0,
+            exact_definition_rrf: 0.0,
+            definition_boost: 1.0,
+            name_boost: 1.0,
+            noise_penalty: 1.0,
+            exact_definition: false,
+        }
+    }
+}
+
 impl ScoreBreakdown {
     pub fn score(&self) -> f32 {
         (self.semantic_rrf + self.lexical_rrf + self.exact_definition_rrf)

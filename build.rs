@@ -8,19 +8,27 @@
 //! into its configuration hash. Changing any of those files changes the digest
 //! and discards every existing snapshot.
 //!
-//! The scope is deliberately narrow: ranking, CLI, and query code can change
+//! The scope is deliberately narrow: ranking, the CLI and query code can change
 //! without invalidating caches, since none of it affects stored chunks or
-//! vectors.
+//! vectors. The tokenizer is in scope because it decides the stored postings:
+//! the snapshot records its *parameters*, not its behaviour.
 
 use std::{
     env, fs,
     path::{Path, PathBuf},
 };
 
-/// Files and directories that determine stored chunks or embeddings.
+/// Files and directories that determine stored chunks, postings or embeddings.
+///
+/// `index/bm25.rs` is here because the stored lexical index holds what its
+/// tokenizer produced: `lexical_policy` records the parameters (`path_terms`,
+/// `plain_emphasis`), but a change to the tokenizer *itself* — how a camelCase
+/// name splits — would otherwise keep postings built by the old rules and reuse
+/// them, while every query was tokenized by the new ones.
 const SOURCES: &[&str] = &[
     "src/search/chunking",
     "src/search/embed",
+    "src/search/index/bm25.rs",
     "src/search/index/session.rs",
 ];
 

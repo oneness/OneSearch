@@ -7,19 +7,15 @@ use std::path::Path;
 
 pub const MAX_CHARS: usize = 750;
 
-/// Chunk size for this process; `ONESEARCH_CHUNK_CHARS` overrides the default
-/// for measurement. Changing it changes every stored chunk, so it is part of
-/// the cache identity in `index::persist`.
-pub fn max_chars() -> usize {
-    std::env::var("ONESEARCH_CHUNK_CHARS")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .filter(|value| *value >= 200)
-        .unwrap_or(MAX_CHARS)
-}
-
+/// Chunk one file at the **default** size.
+///
+/// Deliberately not this process's chunk size: a caller that wants that is an
+/// index build, and it passes `Config::chunk_chars` to [`Chunker`]. Reading the
+/// environment here made a test's expectations depend on whoever ran it — with
+/// `ONESEARCH_CHUNK_CHARS=2000` exported, two tests asserting [`MAX_CHARS`]
+/// failed.
 pub fn chunk(content: &str, path: &str) -> Result<Vec<Chunk>> {
-    Chunker::new(max_chars()).chunk(content, path)
+    Chunker::new(MAX_CHARS).chunk(content, path)
 }
 
 /// A chunker that keeps its parser, for bulk indexing.
@@ -56,18 +52,6 @@ impl Chunker {
             self.language_for = Some(ext.to_owned());
         }
         tree_sitter::chunk_with(&mut self.parser, content, path, ext, self.limit)
-    }
-}
-
-pub fn chunk_with_limit(content: &str, path: &str, limit: usize) -> Result<Vec<Chunk>> {
-    let ext = Path::new(path)
-        .extension()
-        .and_then(|x| x.to_str())
-        .unwrap_or("");
-    if let Some(language) = tree_sitter::language(ext) {
-        tree_sitter::chunk(content, path, language, ext, limit)
-    } else {
-        Ok(line_fallback::chunk(content, path, None, limit))
     }
 }
 

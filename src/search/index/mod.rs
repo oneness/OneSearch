@@ -79,10 +79,20 @@ pub(crate) fn split_key(key: &str) -> (SourceType, &str) {
     }
 }
 
+/// One chunk's rank in each retrieval half, for the diagnostic that prints where
+/// a judged answer sat before fusion.
 pub struct CandidateRank {
     pub id: usize,
     pub semantic: Option<usize>,
     pub lexical: Option<usize>,
+}
+
+/// The two ranked halves a query is answered from, before fusion and reranking.
+/// Built in one place so the diagnostic view and the real query path cannot
+/// disagree about what retrieval returned.
+struct Candidates {
+    semantic: Vec<(usize, f32)>,
+    lexical: Vec<(usize, f32)>,
 }
 
 pub struct SearchIndex {
@@ -93,32 +103,15 @@ pub struct SearchIndex {
     build_timing: BuildTiming,
 }
 
-impl Default for SearchIndex {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl SearchIndex {
-    pub fn new() -> Self {
-        Self::with_config(Config::from_env())
-    }
-
-    /// Build with an explicit configuration; tests use this instead of
-    /// mutating the process environment.
-    pub fn with_config(config: Config) -> Self {
-        Self {
-            chunks: Vec::new(),
-            lexical: Bm25Index::with_params(config.bm25),
-            vectors: VectorIndex::new(codec::EMBEDDING_DIM),
-            config,
-            build_timing: BuildTiming::default(),
-        }
-    }
-    /// Build with a lexical index that already describes every chunk. The
+    /// Build over a lexical index that already describes every chunk. The
     /// caller is responsible for the ordering invariant: document `i` must be
     /// chunk `i` of the index built from the same entries.
-    pub fn with_config_and_lexical(config: Config, lexical: Bm25Index) -> Self {
+    ///
+    /// There is deliberately no constructor that leaves the lexical half empty:
+    /// an index whose halves disagree about which chunk is which ranks the
+    /// wrong chunk, and that is not a state worth being able to build.
+    pub fn new(config: Config, lexical: Bm25Index) -> Self {
         Self {
             chunks: Vec::new(),
             lexical,
@@ -134,7 +127,7 @@ impl SearchIndex {
     /// snapshot cannot reconstruct without re-tokenizing.
     pub fn build_lexical(
         files: &std::collections::BTreeMap<String, codec::FileEntry>,
-        config: Config,
+        config: &Config,
     ) -> Bm25Index {
         let plan: Vec<(&str, &[codec::StoredChunk])> = files
             .iter()
@@ -178,7 +171,7 @@ impl SearchIndex {
     }
 
     /// The serial build, and the unit every worker above builds.
-    fn build_lexical_serial(plan: &[(&str, &[codec::StoredChunk])], config: Config) -> Bm25Index {
+    fn build_lexical_serial(plan: &[(&str, &[codec::StoredChunk])], config: &Config) -> Bm25Index {
         let mut lexical = Bm25Index::with_params(config.bm25);
         let mut id = 0;
         for (key, chunks) in plan {
@@ -195,10 +188,6 @@ impl SearchIndex {
             }
         }
         lexical
-    }
-
-    fn lexical_text(enabled: bool, chunk: &Chunk) -> String {
-        Self::lexical_text_parts(enabled, &chunk.file_path, chunk.source_type, &chunk.content)
     }
 
     /// The same text, from the parts a stored chunk has, so a lexical index can
@@ -222,30 +211,15 @@ impl SearchIndex {
         format!("{content} {stem} {stem} {parent}")
     }
 
-    pub fn add_precomputed(&mut self, chunks: Vec<Chunk>, embeddings: Vec<Vec<f32>>) -> Result<()> {
-        anyhow::ensure!(chunks.len() == embeddings.len(), "embedding count mismatch");
-        let flat: Vec<f32> = embeddings.into_iter().flatten().collect();
-        self.add_flat(chunks, flat)
-    }
-
-    /// Fast path for a snapshot: the vectors arrive as one row-major buffer
-    /// and are adopted without a copy.
-    pub fn add_flat(&mut self, chunks: Vec<Chunk>, flat: Vec<f32>) -> Result<()> {
-        self.append(chunks, flat, true)
-    }
-
-    /// Add chunks whose postings are already in the lexical index — the path a
-    /// restored or freshly built lexical index takes, so the corpus is not
-    /// tokenized a second time.
-    pub fn add_flat_preserving_lexical(
-        &mut self,
-        chunks: Vec<Chunk>,
-        flat: Vec<f32>,
-    ) -> Result<()> {
-        self.append(chunks, flat, false)
-    }
-
-    fn append(&mut self, chunks: Vec<Chunk>, flat: Vec<f32>, retokenize: bool) -> Result<()> {
+    /// Add chunks whose postings are already in the lexical index.
+    ///
+    /// `flat` is one row-major buffer of `chunks.len() * EMBEDDING_DIM` values,
+    /// which is the snapshot's own storage: it is adopted rather than copied, so
+    /// a restored index pays one allocation and not one per chunk. The postings
+    /// are the caller's, which is what [`Self::new`] means by its ordering
+    /// invariant — this method appends to the chunks and the vectors and nothing
+    /// else, so an index whose lexical half was built elsewhere cannot drift.
+    pub fn add_chunks(&mut self, chunks: Vec<Chunk>, flat: Vec<f32>) -> Result<()> {
         let dim = codec::EMBEDDING_DIM;
         anyhow::ensure!(
             flat.len() == chunks.len() * dim,
@@ -255,20 +229,15 @@ impl SearchIndex {
             flat.len()
         );
         let chunk_count = chunks.len();
-        let lexical_started = Instant::now();
-        for chunk in chunks {
-            if retokenize {
-                let id = self.chunks.len();
-                self.lexical
-                    .add(id, &Self::lexical_text(self.config.path_terms, &chunk));
-            }
-            self.chunks.push(chunk);
-        }
-        let vector_started = Instant::now();
+        let staging_started = Instant::now();
+        self.chunks.extend(chunks);
+        let staging = staging_started.elapsed();
+        let vectors_started = Instant::now();
         self.vectors.extend_flat(flat);
+        let vectors = vectors_started.elapsed();
         if self.config.timing {
-            self.build_timing.lexical += vector_started.duration_since(lexical_started);
-            self.build_timing.vectors += vector_started.elapsed();
+            self.build_timing.lexical += staging;
+            self.build_timing.vectors += vectors;
             self.build_timing.calls += 1;
             self.build_timing.chunks += chunk_count;
         }
@@ -279,18 +248,62 @@ impl SearchIndex {
         self.build_timing
     }
 
-    /// Semantic candidates: a linear cosine scan over every allowed chunk.
-    fn semantic_candidates(
-        &self,
-        query: &[f32],
-        k: usize,
-        allow: impl Fn(usize) -> bool,
-    ) -> Vec<(usize, f32)> {
-        self.vectors.search(query, k, allow)
+    /// The two ranked halves a query is answered from, before fusion.
+    ///
+    /// `depth` is chosen by the caller — see [`Self::candidate_depth`] — so the
+    /// caller's query class and the depth it implies are decided in one place.
+    fn candidates(&self, query: &str, filter: Filter, depth: usize) -> Result<Candidates> {
+        let allowed = |id: usize| filter.allows(&self.chunks[id]);
+        // The first encode in a process also loads the model, so on a one-shot
+        // invocation this phase is model load plus one query embedding.
+        let encode_phase = Timer::new("encode query", self.config.timing);
+        let query_vec =
+            embed::encode(&[query.to_owned()], self.config.model_path.as_deref())?.remove(0);
+        drop(encode_phase);
+        // The filter is applied inside the scan, so a restricted query still
+        // receives its own top candidates *and* pays one partial selection
+        // rather than a full sort of the corpus.
+        let scan_phase = Timer::new("semantic scan", self.config.timing);
+        let semantic = self.vectors.search(&query_vec, depth, allowed);
+        drop(scan_phase);
+        let lex_phase = Timer::new("lexical search", self.config.timing);
+        let lexical: Vec<(usize, f32)> = self
+            .lexical
+            .search(query, self.chunks.len())
+            .into_iter()
+            .filter(|(id, _)| allowed(*id))
+            .take(depth)
+            .collect();
+        drop(lex_phase);
+        Ok(Candidates { semantic, lexical })
+    }
+
+    /// How deep each half is searched, from the query class and the caller's
+    /// request.
+    ///
+    /// Candidate depth is a property of the query class, not of how many results
+    /// the caller asked for: otherwise the same query ranks its answers
+    /// differently at `top_k=1` and `top_k=10`. Exact identifiers use a shallower
+    /// pool because a deeper one promotes unrelated declarations over the target.
+    ///
+    /// The caller's own request is a floor, though: text output folds repeats of
+    /// a file away, so asking for 20 files needs more than 20 chunks, and a pool
+    /// smaller than the request silently under-delivers with no sign that
+    /// anything was dropped.
+    fn candidate_depth(&self, class: ranking::QueryClass, top_k: usize) -> usize {
+        let floor = match class {
+            ranking::QueryClass::Symbol => self.config.symbol_candidates,
+            ranking::QueryClass::Question => self.config.min_candidates,
+        };
+        self.chunks.len().min(floor.max(top_k))
     }
 
     /// Raw retrieval ranks before fusion and reranking. None means the chunk
     /// was absent from the requested candidate depth, not absent from the index.
+    ///
+    /// This is the diagnostic view `--explain`-style tooling reads: it stops at
+    /// the two retrieval halves, so every boost and the declaration admission
+    /// that [`Self::search_explained`] applies are absent from it on purpose.
     pub fn candidate_ranks(
         &self,
         query: &str,
@@ -300,22 +313,13 @@ impl SearchIndex {
         if depth == 0 || self.chunks.is_empty() {
             return Ok(Vec::new());
         }
-        let allowed = |id: usize| filter.allows(&self.chunks[id]);
-        let vector = embed::encode(&[query.to_owned()])?.remove(0);
-        // Fetch the filter's own top `depth` — the predicate is applied inside
-        // the scan — so the ranks describe the selected source.
-        let semantic = self.semantic_candidates(&vector, depth, allowed);
-        let lexical = self
-            .lexical
-            .search(query, self.chunks.len())
-            .into_iter()
-            .filter(|(id, _)| allowed(*id));
+        let candidates = self.candidates(query, filter, depth)?;
         let mut ranks = std::collections::BTreeMap::new();
-        for (rank, (id, _)) in semantic.into_iter().enumerate() {
-            ranks.insert(id, (Some(rank + 1), None));
+        for (rank, (id, _)) in candidates.semantic.iter().enumerate() {
+            ranks.insert(*id, (Some(rank + 1), None));
         }
-        for (rank, (id, _)) in lexical.take(depth).enumerate() {
-            ranks.entry(id).or_insert((None, None)).1 = Some(rank + 1);
+        for (rank, (id, _)) in candidates.lexical.iter().enumerate() {
+            ranks.entry(*id).or_insert((None, None)).1 = Some(rank + 1);
         }
         Ok(ranks
             .into_iter()
@@ -382,7 +386,11 @@ impl SearchIndex {
         }
         anyhow::ensure!(seed < self.chunks.len(), "seed chunk {seed} is not indexed");
         let target = &self.chunks[seed];
-        let query = embed::encode(std::slice::from_ref(&target.content))?.remove(0);
+        let query = embed::encode(
+            std::slice::from_ref(&target.content),
+            self.config.model_path.as_deref(),
+        )?
+        .remove(0);
         // The seed is its own nearest neighbour at cosine 1.0, and a neighbour in
         // another language is not a neighbour: both are rejected inside the scan,
         // so they cannot consume one of the `top_k` slots.
@@ -414,67 +422,23 @@ impl SearchIndex {
         if top_k == 0 || self.chunks.is_empty() {
             return Ok(vec![]);
         }
-        // The first encode in a process also loads the model, so on a one-shot
-        // invocation this phase is model load plus one query embedding.
-        let encode_phase = Timer::new("encode query", self.config.timing);
-        let query_vec = embed::encode(&[query.to_owned()])?.remove(0);
-        drop(encode_phase);
         let allowed = |id: usize| filter.allows(&self.chunks[id]);
-        let limit = self.chunks.len();
         // One decision, four consequences: candidate depth, the declaration
         // scan, the semantic/lexical blend and the noise penalty. Deciding them
         // separately is how a lowercase identifier ended up scored as a symbol
-        // for depth and as a question for the blend.
+        // for depth and as a question for the blend. `candidates` carries it
+        // for the first three; this function is the fourth.
         let class = ranking::classify(query);
-        // Candidate depth is a property of the query class, not of how many
-        // results the caller asked for: otherwise the same query ranks its
-        // answers differently at top_k=1 and top_k=10. Exact identifiers use a
-        // shallower pool because a deeper one promotes unrelated declarations
-        // over the target.
-        //
-        // The caller's own request is a floor, though: text output folds repeats
-        // of a file away, so asking for 20 files needs more than 20 chunks, and a
-        // pool smaller than the request silently under-delivers with no sign that
-        // anything was dropped.
-        let floor = match class {
-            ranking::QueryClass::Symbol => self.config.symbol_candidates,
-            ranking::QueryClass::Question => self.config.min_candidates,
-        };
-        let candidate_limit = limit.min(floor.max(top_k));
-        let scan_phase = Timer::new("semantic scan", self.config.timing);
-        // The filter is applied inside the scan, so a restricted query still
-        // receives its own top candidates *and* pays one partial selection
-        // rather than a full sort of the corpus.
-        let sem: Vec<_> = self.semantic_candidates(&query_vec, candidate_limit, allowed);
-        drop(scan_phase);
-        let lex_phase = Timer::new("lexical search", self.config.timing);
-        let lex: Vec<_> = self
-            .lexical
-            .search(query, limit)
-            .into_iter()
-            .filter(|(id, _)| allowed(*id))
-            .take(candidate_limit)
-            .collect();
-        drop(lex_phase);
         let alpha = self.config.alpha.unwrap_or_else(|| ranking::alpha(class));
+        let candidates = self.candidates(query, filter, self.candidate_depth(class, top_k))?;
         let mut scores = std::collections::HashMap::<usize, ScoreBreakdown>::new();
-        let initial = || ScoreBreakdown {
-            semantic_rank: None,
-            lexical_rank: None,
-            semantic_rrf: 0.0,
-            lexical_rrf: 0.0,
-            exact_definition_rrf: 0.0,
-            definition_boost: 1.0,
-            name_boost: 1.0,
-            noise_penalty: 1.0,
-            exact_definition: false,
-        };
-        for (index, (id, _)) in sem.iter().enumerate() {
+        let initial = ScoreBreakdown::default;
+        for (index, (id, _)) in candidates.semantic.iter().enumerate() {
             let breakdown = scores.entry(*id).or_insert_with(initial);
             breakdown.semantic_rank = Some(index + 1);
             breakdown.semantic_rrf = alpha / (ranking::RRF_K + index as f32 + 1.0);
         }
-        for (index, (id, _)) in lex.iter().enumerate() {
+        for (index, (id, _)) in candidates.lexical.iter().enumerate() {
             let breakdown = scores.entry(*id).or_insert_with(initial);
             breakdown.lexical_rank = Some(index + 1);
             breakdown.lexical_rrf = (1.0 - alpha) / (ranking::RRF_K + index as f32 + 1.0);
@@ -569,9 +533,7 @@ mod related_tests {
     }
 
     fn build(chunks: Vec<Chunk>, embeddings: Vec<Vec<f32>>) -> SearchIndex {
-        let mut index = SearchIndex::with_config(Config::default());
-        index.add_precomputed(chunks, embeddings).unwrap();
-        index
+        super::fixtures::index_of(chunks, embeddings, Config::default())
     }
 
     #[test]
@@ -669,7 +631,7 @@ mod related_tests {
     #[test]
     fn find_related_respects_the_source_filter() {
         // A session seed has no language, so the language selector is inert and
-        // only the source filter separates codefrom session neighbours.
+        // only the source filter separates code from session neighbours.
         let chunk = |path: &str, source: SourceType| Chunk {
             content: path.into(),
             file_path: path.into(),
@@ -682,17 +644,20 @@ mod related_tests {
         let index = build(
             vec![
                 chunk("day.jsonl", SourceType::Session),
-                chunk("a.rs", SourceType::Code),
+                chunk("src/main.rs", SourceType::Code),
                 chunk("other.jsonl", SourceType::Session),
             ],
             vec![axis(0), near(0), near(1)],
         );
+        // Chunks are stored in key order, so the session log named `day.jsonl`
+        // is document 0 only because `session/day.jsonl` sorts first.
+        assert_eq!(index.chunks[0].file_path, "day.jsonl");
         let sessions = index.find_related(0, 10, Filter::Session).unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].chunk.file_path, "other.jsonl");
         let code = index.find_related(0, 10, Filter::Code).unwrap();
         assert_eq!(code.len(), 1);
-        assert_eq!(code[0].chunk.file_path, "a.rs");
+        assert_eq!(code[0].chunk.file_path, "src/main.rs");
     }
 
     #[test]
@@ -746,18 +711,29 @@ mod path_term_tests {
             },
         ];
         let build = |path_terms: bool| {
-            let mut index = SearchIndex::with_config(Config {
+            let config = Config {
                 path_terms,
                 ..Config::default()
-            });
-            index
-                .add_precomputed(chunks.clone(), vec![vec![1.0; 256], vec![1.0; 256]])
-                .unwrap();
-            index
+            };
+            super::fixtures::index_of(chunks.clone(), unit_embeddings(chunks.len()), config)
         };
+        // The chunks come back whole either way; only the postings differ. They
+        // arrive in key order, so `session/day.jsonl` is document 0 and the code
+        // chunk is 1.
+        let paths = |index: &SearchIndex| -> Vec<String> {
+            let mut paths: Vec<String> = index
+                .chunks
+                .iter()
+                .map(|chunk| chunk.file_path.clone())
+                .collect();
+            paths.sort();
+            paths
+        };
+        let expected = vec!["day.jsonl".to_owned(), "src/audio/player.rs".to_owned()];
+
         let without = build(false);
         assert!(without.lexical.search("audio", 10).is_empty());
-        assert_eq!(without.chunks, chunks);
+        assert_eq!(paths(&without), expected);
 
         let with = build(true);
         assert_eq!(
@@ -766,9 +742,82 @@ mod path_term_tests {
                 .iter()
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>(),
-            vec![0]
+            vec![1],
+            "the code chunk, found by its path terms"
         );
         // The session chunk is still not found by its directory-less path.
-        assert_eq!(with.chunks, chunks);
+        assert_eq!(paths(&with), expected);
+        assert!(with.lexical.search("session", 10).is_empty());
+    }
+
+    /// One all-ones vector per chunk: the cosine of any two of them is 1, so a
+    /// lexical assertion is not disturbed by the semantic half.
+    fn unit_embeddings(count: usize) -> Vec<Vec<f32>> {
+        vec![vec![1.0; crate::search::index::codec::EMBEDDING_DIM]; count]
+    }
+}
+
+#[cfg(test)]
+mod fixtures {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    /// The snapshot key a chunk is stored under: session chunks carry a prefix,
+    /// so one map can hold both sources.
+    fn key_of(chunk: &Chunk) -> String {
+        match chunk.source_type {
+            SourceType::Code => chunk.file_path.clone(),
+            SourceType::Session => format!("{}{}", persist::SESSION_PREFIX, chunk.file_path),
+        }
+    }
+
+    fn stored_of(chunk: &Chunk) -> codec::StoredChunk {
+        codec::StoredChunk {
+            content: chunk.content.clone(),
+            start_line: chunk.start_line,
+            end_line: chunk.end_line,
+            language: chunk.language.clone(),
+            is_test: chunk.is_test,
+        }
+    }
+
+    /// An index over `chunks`, built the way a real build builds one: the
+    /// lexical half comes from [`SearchIndex::build_lexical`], the same function
+    /// `persist` calls, so a test cannot exercise a way of making an index that
+    /// the shipped path never takes.
+    ///
+    /// Chunks are stored in **key order**, then in the order given, because that
+    /// is the order a snapshot has. A test that asserts a document id is
+    /// therefore asserting a position in that order, not in the list it passed.
+    pub(super) fn index_of(
+        chunks: Vec<Chunk>,
+        embeddings: Vec<Vec<f32>>,
+        config: Config,
+    ) -> SearchIndex {
+        assert_eq!(chunks.len(), embeddings.len(), "one vector per chunk");
+        let mut order: Vec<usize> = (0..chunks.len()).collect();
+        order.sort_by(|left, right| {
+            key_of(&chunks[*left])
+                .cmp(&key_of(&chunks[*right]))
+                .then(left.cmp(right))
+        });
+        let mut files: BTreeMap<String, codec::FileEntry> = BTreeMap::new();
+        let mut flat: Vec<f32> = Vec::with_capacity(chunks.len() * codec::EMBEDDING_DIM);
+        for &position in &order {
+            files
+                .entry(key_of(&chunks[position]))
+                .or_default()
+                .chunks
+                .push(stored_of(&chunks[position]));
+            flat.extend_from_slice(&embeddings[position]);
+        }
+        let lexical = SearchIndex::build_lexical(&files, &config);
+        let ordered: Vec<Chunk> = order
+            .into_iter()
+            .map(|position| chunks[position].clone())
+            .collect();
+        let mut index = SearchIndex::new(config, lexical);
+        index.add_chunks(ordered, flat).unwrap();
+        index
     }
 }

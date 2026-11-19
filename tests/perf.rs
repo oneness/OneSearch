@@ -15,6 +15,7 @@
 //! are comparable across runs but not to a large checkout.
 
 use onesearch::search::{
+    config::Config,
     embed,
     filter::Filter,
     index::{persist, SearchIndex},
@@ -64,7 +65,7 @@ fn warm_query_latency() {
 
     // Model load, before the index build hides it behind embedding.
     let started = Instant::now();
-    embed::encode(&["warm".to_owned()]).expect("model loads");
+    embed::encode(&["warm".to_owned()], None).expect("model loads");
     eprintln!(
         "model load + first encode: {:.1} ms",
         started.elapsed().as_secs_f64() * 1000.0
@@ -72,7 +73,8 @@ fn warm_query_latency() {
 
     // First build embeds every file; second reads the snapshot and rebuilds the
     // lexical index, which is what a warm process actually pays.
-    let (index, stats) = persist::refresh(&corpus).expect("corpus index builds");
+    let (index, stats) =
+        persist::refresh_with(&corpus, Config::default()).expect("corpus index builds");
     eprintln!(
         "index: {} chunks (rebuilt {}, reused {})",
         index.chunks.len(),
@@ -80,7 +82,8 @@ fn warm_query_latency() {
         stats.reused
     );
     let started = Instant::now();
-    let (_reloaded, warm_stats) = persist::refresh(&corpus).expect("warm reload builds");
+    let (_reloaded, warm_stats) =
+        persist::refresh_with(&corpus, Config::default()).expect("warm reload builds");
     eprintln!(
         "snapshot reload: {:.1} ms (reused {}, rebuilt {})",
         started.elapsed().as_secs_f64() * 1000.0,

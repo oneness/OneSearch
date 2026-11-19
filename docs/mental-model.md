@@ -51,11 +51,13 @@ src/search/chunking/tree_sitter.rs  grammar table and top-level-boundary chunkin
 src/search/chunking/line_fallback.rs  byte-safe line chunking for everything else
 src/search/embed/mod.rs         Model2Vec wrapper: model name, revision pin, encode
 src/search/answer.rs            judged line → full answer span (test rule, not runtime)
-src/search/index/mod.rs         SearchIndex: add_flat, candidate ranks, fusion, search_explained, find_related
+src/search/index/mod.rs         SearchIndex: add_chunks, candidates, fusion, search_explained, find_related
 src/search/index/bm25.rs        identifier-aware tokenizer, BM25, storable/mergeable index
 src/search/index/vectors.rs     flat row-major buffer, exact cosine scan
 src/search/index/codec.rs       the binary snapshot format (encode/decode/read/write)
-src/search/index/persist.rs     the Corpus, incremental refresh, cache identity, clear
+src/search/index/persist.rs     the refresh: reuse, rebuild, restore, write, search
+src/search/index/persist/corpus.rs    the Corpus a snapshot describes
+src/search/index/persist/snapshot.rs  cache identity, snapshot location, clear
 src/search/index/code.rs        `git ls-files` walk, `.oneloop` skip, the code corpus
 src/search/index/session.rs     OneLoop JSONL → session chunks, per-record-kind resolution
 src/search/ranking/mod.rs       RRF constant, alpha, symbol-vs-question classification
@@ -63,7 +65,9 @@ src/search/ranking/boosting.rs  exact-symbol scan, definition boost, name-match 
 src/search/ranking/penalties.rs path penalty, metadata penalty
 <!-- /gated:modules -->
 
-Outside `src/search/`: `src/main.rs` is the CLI and the one-hit-per-file fold,
+Outside `src/search/`: `src/main.rs` is the CLI and the command dispatch,
+`src/output.rs` the one-hit-per-file fold, the score scale and the text of a
+result, `src/location.rs` the `FILE:LINE` a `related` call starts from,
 `src/progress.rs` the indexing bar, `src/timing.rs` the `ONESEARCH_TIMING`
 phases, `build.rs` the digest of the sources that determine stored chunks and
 embeddings.
@@ -114,10 +118,12 @@ to agree with the code.
 - **Cache identity**, two layers. The *filename* is `blake3(corpus identity).osb`
   in `~/.cache/onesearch` (corpus = code root + session directories, absolute,
   sessions sorted). The *header* records a configuration hash: the digest of
-  `src/search/chunking`, `src/search/embed` and `src/search/index/session.rs`
-  computed at build time, plus the model identity, the model path, and the code
-  chunk size. Either mismatch discards the snapshot; neither is a failure, it is
-  a cold index.
+  `src/search/chunking`, `src/search/embed`, `src/search/index/bm25.rs` and
+  `src/search/index/session.rs` computed at build time, plus the model identity,
+  the model path, and the code chunk size. Either mismatch discards the
+  snapshot; neither is a failure, it is a cold index. The tokenizer is in the
+  digest because the stored postings *are* its output — the policy string
+  records its parameters, not its behaviour.
 - **Lexical reuse is stricter** than file reuse. The stored BM25 index is
   restored only when no file was rebuilt, deleted or unreadable, the stored
   document count matches the chunk count, and the stored *policy* string

@@ -34,12 +34,6 @@ impl VectorIndex {
         }
     }
 
-    pub fn push(&mut self, vector: &[f32]) {
-        assert_eq!(vector.len(), self.dim, "dimension mismatch");
-        self.data.extend_from_slice(vector);
-        self.norms.push(norm(vector));
-    }
-
     /// Adopt an entire row-major buffer (the snapshot's own storage).
     pub fn extend_flat(&mut self, flat: Vec<f32>) {
         assert_eq!(
@@ -114,12 +108,17 @@ mod tests {
         vector
     }
 
+    /// An index holding `rows`, adopted as one buffer — the only way a row gets
+    /// in, in a test as in a snapshot read.
+    fn index_of(dim: usize, rows: &[Vec<f32>]) -> VectorIndex {
+        let mut index = VectorIndex::new(dim);
+        index.extend_flat(rows.concat());
+        index
+    }
+
     #[test]
     fn ranks_by_cosine_similarity() {
-        let mut index = VectorIndex::new(4);
-        index.push(&unit(4, 0));
-        index.push(&unit(4, 1));
-        index.push(&[0.5, 0.5, 0.0, 0.0]);
+        let index = index_of(4, &[unit(4, 0), unit(4, 1), vec![0.5, 0.5, 0.0, 0.0]]);
         assert_eq!(index.len(), 3);
         let hits = index.search(&unit(4, 0), 2, |_| true);
         assert_eq!(hits[0].0, 0);
@@ -130,10 +129,14 @@ mod tests {
     /// from its own candidates, which is the point of applying it first.
     #[test]
     fn the_predicate_selects_from_the_allowed_rows() {
-        let mut index = VectorIndex::new(4);
-        index.push(&unit(4, 0));
-        index.push(&[0.5, 0.5, 0.0, 0.0]);
-        index.push(&[0.9, 0.1, 0.0, 0.0]);
+        let index = index_of(
+            4,
+            &[
+                unit(4, 0),
+                vec![0.5, 0.5, 0.0, 0.0],
+                vec![0.9, 0.1, 0.0, 0.0],
+            ],
+        );
         // The two best rows are 0 and 2; excluding 0 still fills both slots.
         let hits = index.search(&unit(4, 0), 2, |id| id != 0);
         assert_eq!(hits.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [2, 1]);
@@ -150,8 +153,7 @@ mod tests {
 
     #[test]
     fn degenerate_queries_return_nothing() {
-        let mut index = VectorIndex::new(4);
-        index.push(&unit(4, 0));
+        let index = index_of(4, &[unit(4, 0)]);
         assert!(index.search(&unit(4, 0), 0, |_| true).is_empty());
         assert!(index.search(&[0.0; 4], 5, |_| true).is_empty());
         assert!(

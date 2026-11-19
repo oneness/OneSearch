@@ -1,9 +1,7 @@
-use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use onesearch::search::{
-    filter::Filter as SearchFilter,
-    index,
-    index::SearchIndex,
-    types::{ExplainedResult, SearchResult, SourceType},
+use clap::{Args, CommandFactory, Parser, Subcommand};
+use onesearch::{
+    location, output,
+    search::{filter::Filter, index, index::SearchIndex},
 };
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -125,284 +123,66 @@ enum Command {
     Clear(ClearArgs),
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
-enum Filter {
-    /// Source files only (the default).
-    Code,
-    /// Documentation and prose.
-    Docs,
-    /// Configuration and data files.
-    Config,
-    /// OneLoop session logs only.
-    Session,
-    /// Everything the index holds.
-    All,
+/// Whether repeats of a file are folded away. Text output folds; `--json` and
+/// `--all-chunks` report the ranking itself.
+fn folding(json: bool, all_chunks: bool) -> bool {
+    !json && !all_chunks
 }
 
-impl Filter {
-    fn filter(self) -> SearchFilter {
-        match self {
-            Filter::Code => SearchFilter::Code,
-            Filter::Docs => SearchFilter::Docs,
-            Filter::Config => SearchFilter::Config,
-            Filter::Session => SearchFilter::Session,
-            Filter::All => SearchFilter::All,
-        }
-    }
+/// `--timing`: one line per query on stderr, so stdout stays the results. The
+/// query is clipped because a batch line can be a paragraph.
+fn report_timing(started: std::time::Instant, query: &str) {
+    eprintln!(
+        "{:.1}ms\t{}",
+        started.elapsed().as_secs_f64() * 1000.0,
+        query.chars().take(60).collect::<String>()
+    );
 }
 
-/// How many candidates to fetch per wanted file when repeats are folded away.
-///
-/// Distinct files are what a reader spends a slot on, and a file's second chunk
-/// is usually a sibling of its first. Three is enough headroom for the repeats
-/// seen in practice without asking the index for a materially different query.
-const PER_FILE_PREFETCH: usize = 3;
-
-/// The first line of a chunk that declares something, for the index: comments
-/// and blank lines describe a chunk, the declaration identifies it.
-fn label(content: &str) -> String {
-    let line = content
-        .lines()
-        .map(str::trim)
-        .find(|line| {
-            !line.is_empty()
-                && !line.starts_with("//")
-                && !line.starts_with('#')
-                && !line.starts_with("/*")
-                && !line.starts_with('*')
-        })
-        .or_else(|| content.lines().map(str::trim).find(|line| !line.is_empty()))
-        .unwrap_or("");
-    let mut out: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
-    if out.chars().count() > 72 {
-        out = out.chars().take(69).collect::<String>() + "...";
-    }
-    out
-}
-
-/// Keeps the best chunk of each file, in rank order, up to `k` files.
-///
-/// A session log is the exception: one `.jsonl` file is a whole run, so two
-/// matches in it can be different turns answering different questions. There the
-/// record — the line — is the unit, or a day's log can only ever fill one slot.
-fn distinct_files(results: Vec<ExplainedResult>, k: usize) -> Vec<ExplainedResult> {
-    let mut seen: Vec<String> = Vec::new();
-    let mut kept = Vec::new();
-    for item in results {
-        let chunk = &item.result.chunk;
-        let key = if chunk.source_type == SourceType::Session {
-            format!("{}:{}", chunk.file_path, chunk.start_line)
-        } else {
-            chunk.file_path.clone()
-        };
-        if seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
-        kept.push(item);
-        if kept.len() == k {
-            break;
-        }
-    }
-    kept
-}
-
-/// Prints the index, then the previews of the chunks it names.
-///
-/// The index comes first because a reader — most of all one piping through
-/// `head` — must be able to see where every hit is even when the previews are
-/// cut. Each hit costs one line here and a dozen below it, so the order decides
-/// whether ten hits are visible or four.
-fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
-    if json {
-        // Full breakdown so callers can audit ranking without re-running.
-        let payload = serde_json::json!({ "query": query, "results": results });
-        println!("{}", serde_json::to_string(&payload).unwrap_or_default());
-        return;
-    }
-    if results.is_empty() {
-        println!("no matches for {query}");
-        return;
-    }
-    // Scores are relative, not calibrated: the best hit is 100 and the rest are
-    // read against it. The raw values are ~0.01 and say nothing on their own.
-    let top = results
-        .iter()
-        .map(|item| item.result.score)
-        .fold(0.0_f32, f32::max);
-    let top = if top > 0.0 { top } else { 1.0 };
-
-    println!("{} hits for {query} (100 = best match):", results.len());
-    for (rank, item) in results.iter().enumerate() {
-        let result = &item.result;
-        let score = (result.score / top * 100.0).round() as i32;
-        println!(
-            "{:>2} {:>3}  {}:{}-{}  {}",
-            rank + 1,
-            score,
-            result.chunk.file_path,
-            result.chunk.start_line,
-            result.chunk.end_line,
-            label(&result.chunk.content)
-        );
-    }
-    println!();
-
-    for (rank, item) in results.iter().enumerate() {
-        let result = &item.result;
-        println!(
-            "-- {} {}:{}-{}\n{}\n",
-            rank + 1,
-            result.chunk.file_path,
-            result.chunk.start_line,
-            result.chunk.end_line,
-            result.chunk.content
-        );
-        if explain {
-            let b = &item.breakdown;
-            println!(
-                "  score = (semantic_rrf {:.6} [rank {:?}] + lexical_rrf {:.6} [rank {:?}] + exact_definition {:.6}) × definition {:.1} × name {:.2} × noise {:.1}\n",
-                b.semantic_rrf, b.semantic_rank, b.lexical_rrf, b.lexical_rank,
-                b.exact_definition_rrf, b.definition_boost, b.name_boost, b.noise_penalty,
-            );
-        }
-    }
-}
-
-fn run_search(index: &SearchIndex, args: SearchArgs, filter: SearchFilter) -> anyhow::Result<()> {
+fn run_search(index: &SearchIndex, args: SearchArgs, filter: Filter) -> anyhow::Result<()> {
     let query = args.query;
     let started = std::time::Instant::now();
-    // Text output folds repeats away, so it asks for headroom and trims to the
-    // requested file count. `--json` and `--all-chunks` report the ranking
-    // itself, so they ask for exactly what was asked for.
-    let folding = !args.json && !args.all_chunks;
-    let fetch = if folding {
-        args.top_k.saturating_mul(PER_FILE_PREFETCH)
-    } else {
-        args.top_k
-    };
-    let results = index.search_explained(&query, fetch, filter)?;
-    let results = if folding {
-        distinct_files(results, args.top_k)
-    } else {
-        results
-    };
+    let results = output::ranked(
+        index,
+        &query,
+        args.top_k,
+        filter,
+        folding(args.json, args.all_chunks),
+    )?;
     if args.timing {
-        eprintln!("{:.1}ms\t{query}", started.elapsed().as_secs_f64() * 1000.0);
+        report_timing(started, &query);
     }
-    print(&query, &results, args.explain, args.json);
+    output::print(&query, &results, args.explain, args.json);
     Ok(())
 }
 
-fn run_batch(index: &SearchIndex, args: BatchArgs, filter: SearchFilter) -> anyhow::Result<()> {
+fn run_batch(index: &SearchIndex, args: BatchArgs, filter: Filter) -> anyhow::Result<()> {
     // First query includes model warm-up; later queries are the in-process
     // steady state used for timing.
-    let folding = !args.json && !args.all_chunks;
-    let fetch = if folding {
-        args.top_k.saturating_mul(PER_FILE_PREFETCH)
-    } else {
-        args.top_k
-    };
+    let fold = folding(args.json, args.all_chunks);
     for line in std::io::stdin().lock().lines() {
         let query = line?;
         if query.trim().is_empty() {
             continue;
         }
         let started = std::time::Instant::now();
-        let results = index.search_explained(&query, fetch, filter)?;
-        let results = if folding {
-            distinct_files(results, args.top_k)
-        } else {
-            results
-        };
+        let results = output::ranked(index, &query, args.top_k, filter, fold)?;
         if args.timing {
-            eprintln!(
-                "{}ms\t{}",
-                started.elapsed().as_secs_f64() * 1000.0,
-                query.chars().take(60).collect::<String>()
-            );
+            report_timing(started, &query);
         }
-        print(&query, &results, args.explain, args.json);
+        output::print(&query, &results, args.explain, args.json);
     }
     Ok(())
-}
-
-fn print_related(file_path: &str, line: u32, results: &[SearchResult], json: bool) {
-    let label = format!("related to {file_path}:{line}");
-    if json {
-        let payload = serde_json::json!({ "query": label, "results": results });
-        println!("{}", serde_json::to_string(&payload).unwrap_or_default());
-        return;
-    }
-    if results.is_empty() {
-        println!("no related chunks for {file_path}:{line}");
-        return;
-    }
-    for result in results {
-        println!(
-            "{:.4} {}:{}-{}\n{}\n",
-            result.score,
-            result.chunk.file_path,
-            result.chunk.start_line,
-            result.chunk.end_line,
-            result.chunk.content
-        );
-    }
-}
-
-/// Split `FILE:LINE` (or the `FILE:START-END` span `search` prints) into the
-/// path and the line to resolve. The last colon separates the two, so paths
-/// that contain a colon still work.
-fn parse_target(target: &str) -> anyhow::Result<(String, u32)> {
-    let (path, tail) = target.rsplit_once(':').ok_or_else(|| {
-        anyhow::anyhow!("expected FILE:LINE, for example src/tools.rs:42; got {target:?}")
-    })?;
-    if path.is_empty() {
-        anyhow::bail!("expected a file path before ':' in {target:?}");
-    }
-    let line = tail.split('-').next().unwrap_or(tail);
-    let line: u32 = line.parse().map_err(|_| {
-        anyhow::anyhow!("expected a line number after the last ':' in {target:?}, got {tail:?}")
-    })?;
-    if line == 0 {
-        anyhow::bail!("line numbers start at 1, so {target:?} names no line");
-    }
-    Ok((path.to_owned(), line))
-}
-
-/// `FILE:LINE` as the index spells it.
-///
-/// The tool prints repository-relative paths, so those are what it resolves. A
-/// path pasted from an editor or a shell usually carries a leading `./`, and one
-/// from another tool is often absolute; neither names a different file, and
-/// refusing them turned a working location into "no indexed chunk contains …".
-fn normalize_target(path: &str, repo: &std::path::Path) -> String {
-    let mut rest = path;
-    // `./src/x.rs` and `.\src\x.rs` name the same file as `src/x.rs`.
-    while let Some(stripped) = rest.strip_prefix("./").or_else(|| rest.strip_prefix(".\\")) {
-        rest = stripped;
-    }
-    if let Some(root) = repo.to_str() {
-        // Only a path that really lands *inside* the repository. Matching the
-        // string alone would take `/repo-old/x.rs` for `old/x.rs` under
-        // `/repo`, and then report a file that was never asked for.
-        if let Some(stripped) = rest.strip_prefix(root) {
-            if stripped.is_empty() || stripped.starts_with(['/', '\\']) {
-                rest = stripped.trim_start_matches(['/', '\\']);
-            }
-        }
-    }
-    rest.to_owned()
 }
 
 fn run_related(
     index: &SearchIndex,
     args: RelatedArgs,
-    filter: SearchFilter,
+    filter: Filter,
     repo: &std::path::Path,
 ) -> anyhow::Result<()> {
-    let (file_path, line) = parse_target(&args.target)?;
-    let file_path = normalize_target(&file_path, repo);
+    let (file_path, line) = location::parse(&args.target)?;
+    let file_path = location::normalize(&file_path, repo);
     let Some(seed) = index.resolve_chunk(&file_path, line) else {
         anyhow::bail!(
             "no indexed chunk contains {file_path}:{line}; use a path and line from a search result"
@@ -411,12 +191,9 @@ fn run_related(
     let started = std::time::Instant::now();
     let results = index.find_related(seed, args.top_k, filter)?;
     if args.timing {
-        eprintln!(
-            "{:.1}ms\trelated to {file_path}:{line}",
-            started.elapsed().as_secs_f64() * 1000.0
-        );
+        report_timing(started, &format!("related to {file_path}:{line}"));
     }
-    print_related(&file_path, line, &results, args.json);
+    output::print_related(&file_path, line, &results, args.json);
     Ok(())
 }
 
@@ -438,7 +215,7 @@ fn run_clear(corpus: &index::persist::Corpus, args: &ClearArgs) -> anyhow::Resul
     }
     let count = cleared.len();
     let total: u64 = cleared.iter().map(|(_, size)| size).sum();
-    let total = human_bytes(total);
+    let total = output::human_bytes(total);
     let verb = if args.dry_run {
         "would remove"
     } else {
@@ -447,28 +224,10 @@ fn run_clear(corpus: &index::persist::Corpus, args: &ClearArgs) -> anyhow::Resul
     println!("{verb} {count} snapshot(s), {total}:");
     for (path, bytes) in &cleared {
         let path = path.display();
-        let size = human_bytes(*bytes);
+        let size = output::human_bytes(*bytes);
         println!("  {path} ({size})");
     }
     Ok(())
-}
-
-/// Sizes as a person reads them: the cache holds one file per corpus and they
-/// are tens of megabytes, so "27.0 MB" beats a byte count.
-fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        let name = UNITS[unit];
-        format!("{value:.1} {name}")
-    }
 }
 
 fn main() -> anyhow::Result<()> {
@@ -491,7 +250,7 @@ fn main() -> anyhow::Result<()> {
         }
     };
     let repo_dir = cli.repo_dir.canonicalize()?;
-    let filter = cli.filter.filter();
+    let filter = cli.filter;
     // A query that cannot return session chunks is answered from a code-only
     // corpus: its own snapshot, keyed without the session directories. That
     // keeps a session log being appended to — which is every log, during a
@@ -551,206 +310,12 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        distinct_files, human_bytes, label, normalize_target, parse_target, PER_FILE_PREFETCH,
-    };
-    use onesearch::search::types::{
-        Chunk, ExplainedResult, MatchType, ScoreBreakdown, SearchResult, SourceType,
-    };
-
-    /// `related` resolves the paths the tool itself prints. A location pasted
-    /// from an editor carries `./` and one from another tool is absolute; both
-    /// name the same file, and refusing them turned a working location into
-    /// "no indexed chunk contains …".
-    #[test]
-    fn a_pasted_location_resolves_to_the_indexed_path() {
-        let repo = std::path::Path::new("/repo");
-        assert_eq!(normalize_target("src/tools.rs", repo), "src/tools.rs");
-        assert_eq!(normalize_target("./src/tools.rs", repo), "src/tools.rs");
-        assert_eq!(normalize_target("/repo/src/tools.rs", repo), "src/tools.rs");
-        // A sibling directory that merely shares the prefix is a different file:
-        // stripping the string alone would silently look for `-old/src/tools.rs`.
-        assert_eq!(
-            normalize_target("/repo-old/src/tools.rs", repo),
-            "/repo-old/src/tools.rs"
-        );
-        // Outside the repository the path is left as given, so the error can
-        // name what was asked for.
-        assert_eq!(normalize_target("/elsewhere/a.rs", repo), "/elsewhere/a.rs");
-    }
-
-    #[test]
-    fn human_bytes_steps_up_by_1024() {
-        assert_eq!(human_bytes(512), "512 B");
-        assert_eq!(human_bytes(1024), "1.0 KB");
-        assert_eq!(human_bytes(27 * 1024 * 1024), "27.0 MB");
-    }
-
-    fn result(path: &str, start: u32, score: f32) -> ExplainedResult {
-        ExplainedResult {
-            result: SearchResult {
-                chunk: Chunk {
-                    content: String::new(),
-                    file_path: path.into(),
-                    source_type: SourceType::Code,
-                    start_line: start,
-                    end_line: start + 4,
-                    language: Some("ts".into()),
-                    is_test: false,
-                },
-                score,
-                match_type: MatchType::Semantic,
-            },
-            breakdown: ScoreBreakdown {
-                semantic_rank: Some(1),
-                lexical_rank: None,
-                semantic_rrf: score,
-                lexical_rrf: 0.0,
-                exact_definition_rrf: 0.0,
-                definition_boost: 1.0,
-                name_boost: 1.0,
-                noise_penalty: 1.0,
-                exact_definition: false,
-            },
-        }
-    }
-
-    /// A second chunk of a file already listed is a sibling, and spending one of
-    /// ten index lines on it costs a distinct file.
-    #[test]
-    fn folding_keeps_the_best_chunk_of_each_file() {
-        let folded = distinct_files(
-            vec![
-                result("a.ts", 1, 0.9),
-                result("b.ts", 1, 0.8),
-                result("a.ts", 40, 0.7),
-                result("c.ts", 1, 0.6),
-            ],
-            10,
-        );
-        let paths: Vec<&str> = folded
-            .iter()
-            .map(|item| item.result.chunk.file_path.as_str())
-            .collect();
-        assert_eq!(paths, ["a.ts", "b.ts", "c.ts"]);
-        // The kept chunk is the best-ranked one, not the first seen by line.
-        assert_eq!(folded[0].result.chunk.start_line, 1);
-    }
-
-    /// A session chunk at `line`, so folding can be tested against a log.
-    fn session_result(path: &str, line: u32, score: f32) -> ExplainedResult {
-        let mut item = result(path, line, score);
-        item.result.chunk.source_type = SourceType::Session;
-        item.result.chunk.end_line = line;
-        item
-    }
-
-    #[test]
-    fn one_day_of_sessions_can_fill_more_than_one_slot() {
-        // Two turns of the same log answer two different questions; a whole run
-        // is one file, so folding by path would show only the first.
-        let folded = distinct_files(
-            vec![
-                session_result("day.jsonl", 12, 0.9),
-                session_result("day.jsonl", 40, 0.8),
-                // The same record twice is still one answer.
-                session_result("day.jsonl", 40, 0.7),
-                session_result("other.jsonl", 3, 0.6),
-            ],
-            3,
-        );
-        let kept: Vec<(String, u32)> = folded
-            .iter()
-            .map(|item| {
-                (
-                    item.result.chunk.file_path.clone(),
-                    item.result.chunk.start_line,
-                )
-            })
-            .collect();
-        assert_eq!(
-            kept,
-            [
-                ("day.jsonl".to_owned(), 12),
-                ("day.jsonl".to_owned(), 40),
-                ("other.jsonl".to_owned(), 3),
-            ]
-        );
-    }
-
-    #[test]
-    fn folding_stops_at_the_requested_file_count() {
-        let folded = distinct_files(
-            (0..10)
-                .map(|i| result(&format!("f{i}.ts"), 1, 0.5))
-                .collect(),
-            3,
-        );
-        assert_eq!(folded.len(), 3);
-        // The prefetch has to exceed the file count, or a folded repeat would
-        // leave the last slot empty rather than filled by the next file.
-        let repeated = distinct_files(
-            vec![
-                result("a.ts", 1, 0.9),
-                result("a.ts", 40, 0.8),
-                result("b.ts", 1, 0.7),
-                result("c.ts", 1, 0.6),
-            ],
-            3,
-        );
-        assert_eq!(
-            repeated.len(),
-            3,
-            "prefetch {PER_FILE_PREFETCH} fills 3 slots"
-        );
-    }
-
-    #[test]
-    fn the_index_names_a_declaration_rather_than_the_licence_header() {
-        let content = "// SPDX-License-Identifier: Apache-2.0\n// A note.\n\n/**\n * Docs.\n */\nexport function resolveAvailability(\n  parameters: SchedulingParameters\n): Interval[] {";
-        assert_eq!(label(content), "export function resolveAvailability(");
-    }
-
-    #[test]
-    fn a_chunk_of_only_comments_still_gets_a_label() {
-        assert_eq!(
-            label("// only a comment\n// and another"),
-            "// only a comment"
-        );
-        assert_eq!(label("   "), "");
-    }
-
-    #[test]
-    fn parses_a_path_and_line() {
-        assert_eq!(
-            parse_target("src/agent/session.rs:29").unwrap(),
-            ("src/agent/session.rs".to_owned(), 29)
-        );
-    }
-
-    /// `search` prints `file:start-end`, so that form has to work too.
-    #[test]
-    fn accepts_the_span_search_prints() {
-        assert_eq!(
-            parse_target("src/tools.rs:21-36").unwrap(),
-            ("src/tools.rs".to_owned(), 21)
-        );
-    }
-
-    /// A path may contain colons; the last one is the separator.
-    #[test]
-    fn splits_on_the_last_colon() {
-        assert_eq!(
-            parse_target("odd:dir/a.rs:7").unwrap(),
-            ("odd:dir/a.rs".to_owned(), 7)
-        );
-    }
+    use super::Cli;
+    use clap::{CommandFactory, Parser};
+    use onesearch::search::filter::Filter;
 
     /// `Cli` deliberately has no `Debug`, so `unwrap_err` is unavailable.
     fn parse_error<const N: usize>(args: [&str; N]) -> clap::error::Error {
-        use super::Cli;
-        use clap::Parser;
-
         match Cli::try_parse_from(args) {
             Ok(_) => panic!("expected a usage error for {args:?}"),
             Err(err) => err,
@@ -779,8 +344,7 @@ mod tests {
     /// `clear` takes no query, and its scope flags must reach the handler.
     #[test]
     fn cli_dispatches_clear_with_its_scope_flags() {
-        use super::{Cli, Command};
-        use clap::Parser;
+        use super::Command;
 
         let cli = Cli::try_parse_from(["onesearch", "clear"]).unwrap();
         match cli.command {
@@ -797,8 +361,6 @@ mod tests {
 
     #[test]
     fn repo_and_session_dirs_default_and_override() {
-        use super::Cli;
-        use clap::Parser;
         use std::path::PathBuf;
 
         let cli = Cli::try_parse_from(["onesearch", "search", "query"]).unwrap();
@@ -826,8 +388,7 @@ mod tests {
 
     #[test]
     fn cli_dispatches_related_and_its_aliases() {
-        use super::{Cli, Command};
-        use clap::Parser;
+        use super::Command;
 
         for name in ["related", "rel", "find-related"] {
             let cli =
@@ -843,32 +404,21 @@ mod tests {
     }
 
     /// `--filter` is global, so it is listed in the top-level help and may
-    /// appear before or after the subcommand.
+    /// appear before or after the subcommand. The values are the library's own
+    /// enum, so the command line cannot vocabulary-drift from the filter.
     #[test]
     fn filter_is_global_and_defaults_to_code() {
-        use super::Cli;
-        use clap::{CommandFactory, Parser};
-        use onesearch::search::filter::Filter as SearchFilter;
-
         let help = Cli::command().render_help().to_string();
         assert!(help.contains("--filter"), "top-level help lists --filter");
 
         let cli = Cli::try_parse_from(["onesearch", "search", "q"]).unwrap();
-        assert_eq!(cli.filter.filter(), SearchFilter::Code);
+        assert_eq!(cli.filter, Filter::Code);
         let cli = Cli::try_parse_from(["onesearch", "--filter", "docs", "search", "q"]).unwrap();
-        assert_eq!(cli.filter.filter(), SearchFilter::Docs);
+        assert_eq!(cli.filter, Filter::Docs);
         let cli = Cli::try_parse_from(["onesearch", "search", "q", "--filter", "all"]).unwrap();
-        assert_eq!(cli.filter.filter(), SearchFilter::All);
+        assert_eq!(cli.filter, Filter::All);
         let cli =
             Cli::try_parse_from(["onesearch", "related", "a.rs:1", "--filter", "session"]).unwrap();
-        assert_eq!(cli.filter.filter(), SearchFilter::Session);
-    }
-
-    #[test]
-    fn rejects_a_target_without_a_line() {
-        assert!(parse_target("src/tools.rs").is_err());
-        assert!(parse_target(":12").is_err());
-        assert!(parse_target("src/tools.rs:0").is_err());
-        assert!(parse_target("src/tools.rs:abc").is_err());
+        assert_eq!(cli.filter, Filter::Session);
     }
 }

@@ -6,11 +6,13 @@
 
 use crate::search::content::{kind, Kind};
 use crate::search::types::{Chunk, SourceType};
+use clap::ValueEnum;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// The variants are the `--filter` values verbatim, so the command line has one
+/// vocabulary for this and not a copy that can drift from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
 pub enum Filter {
-    /// Source files only: the default, because a question about behaviour is
-    /// almost always a question about code.
+    /// Source files only (the default).
     #[default]
     Code,
     /// Documentation and prose.
@@ -32,16 +34,6 @@ impl Filter {
             Filter::Docs => repository(chunk, Kind::Docs),
             Filter::Config => repository(chunk, Kind::Config),
         }
-    }
-
-    /// Whether this filter can exclude anything.
-    ///
-    /// The property, not a switch: the semantic scan applies the predicate to
-    /// each row before selecting, so a restricted query never spends candidate
-    /// slots — or dot products — on chunks it cannot return. Stated here so the
-    /// requirement is visible beside the type that has to meet it.
-    pub fn restricts(self) -> bool {
-        self != Filter::All
     }
 
     /// Whether a query under this filter can return session chunks at all.
@@ -98,14 +90,6 @@ mod tests {
         assert!(Filter::Session.allows(&session));
         assert!(!Filter::Session.allows(&code));
         assert!(Filter::All.allows(&session) && Filter::All.allows(&docs));
-    }
-
-    #[test]
-    fn only_all_is_unrestricted() {
-        for filter in [Filter::Code, Filter::Docs, Filter::Config, Filter::Session] {
-            assert!(filter.restricts(), "{filter:?}");
-        }
-        assert!(!Filter::All.restricts());
     }
 
     #[test]

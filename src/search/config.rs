@@ -10,7 +10,9 @@
 //! | `ONELOOP_SEARCH_CACHE_DIR` | `~/.cache/onesearch` | where the snapshot lives |
 //! | `ONESEARCH_MODEL_PATH` | unset (Hub repository) | load a local model directory, e.g. a pinned revision |
 //! | `ONESEARCH_PATH_TERMS` | on | index file stem and parent directory too |
-//! | `ONESEARCH_MIN_CANDIDATES` | 50 | candidate depth (25 for exact identifiers) |
+//! | `ONESEARCH_CHUNK_CHARS` | 750 | code chunk size; part of the cache identity |
+//! | `ONESEARCH_MIN_CANDIDATES` | 50 | candidate depth for natural-language queries |
+//! | `ONESEARCH_SYMBOL_CANDIDATES` | 25 | candidate depth for exact identifiers |
 //! | `ONESEARCH_BM25_K1` / `ONESEARCH_BM25_B` | 1.2 / 0.9 | BM25 saturation and length norm |
 //! | `ONESEARCH_QUERY_TF` | on | weight query terms by their frequency |
 //! | `ONESEARCH_PLAIN_EMPHASIS` | 3 | times a plain identifier is counted |
@@ -29,10 +31,20 @@
 //! kept behind switches: measurement rejected them, file coherence most of all.
 //! The reasoning is recorded in `docs/baseline.md`.
 
+use crate::search::chunking;
 use crate::search::index::bm25::Bm25Params;
+use std::path::PathBuf;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Config {
+    /// Chunk size for code files, in characters. Part of the cache identity:
+    /// it changes every stored chunk, and the digest cannot see it because it is
+    /// a number rather than something in the source of the chunker.
+    pub chunk_chars: usize,
+    /// A local model directory instead of the Hub repository, which is the only
+    /// way to actually enforce the pinned revision. Part of the cache identity:
+    /// a checkout swapped in place would otherwise reuse the old model's vectors.
+    pub model_path: Option<PathBuf>,
     pub path_terms: bool,
     pub metadata_penalty: bool,
     pub timing: bool,
@@ -50,6 +62,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            chunk_chars: chunking::MAX_CHARS,
+            model_path: None,
             path_terms: true,
             // Re-measured under the current BM25 defaults: dampening launch
             // and config metadata now helps rather than being neutral.
@@ -81,10 +95,32 @@ fn number<T: std::str::FromStr>(name: &str, default: T) -> T {
         .unwrap_or(default)
 }
 
+/// A number that is only taken when it is at least `minimum`. A chunk size below
+/// it would cut source into fragments too small to rank or read, so a value that
+/// low is treated as a typo and the default stands.
+fn size(name: &str, default: usize, minimum: usize) -> usize {
+    let value = number(name, default);
+    if value >= minimum {
+        value
+    } else {
+        default
+    }
+}
+
+/// A path from the environment, with an empty value treated as unset — the same
+/// rule the cache directory follows.
+fn path(name: &str) -> Option<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
 impl Config {
     pub fn from_env() -> Self {
         let default = Self::default();
         Self {
+            chunk_chars: size("ONESEARCH_CHUNK_CHARS", default.chunk_chars, 200),
+            model_path: path("ONESEARCH_MODEL_PATH"),
             path_terms: flag("ONESEARCH_PATH_TERMS", default.path_terms),
             metadata_penalty: flag("ONESEARCH_METADATA_PENALTY", default.metadata_penalty),
             timing: flag("ONESEARCH_TIMING", default.timing),
@@ -114,6 +150,8 @@ mod tests {
     #[test]
     fn defaults_match_the_documented_table() {
         let config = Config::default();
+        assert_eq!(config.chunk_chars, crate::search::chunking::MAX_CHARS);
+        assert!(config.model_path.is_none());
         assert!(config.path_terms);
         assert!(config.metadata_penalty && config.bm25.query_tf);
         assert!(config.progress);

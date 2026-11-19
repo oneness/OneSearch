@@ -22,19 +22,22 @@ pub fn identity() -> String {
 
 static MODEL: OnceLock<StaticModel> = OnceLock::new();
 
-/// Where the model comes from: a local directory when `ONESEARCH_MODEL_PATH` is
-/// set, otherwise the Hub repository. An empty value is ignored, as for the
-/// cache directory.
-fn source() -> Option<std::ffi::OsString> {
-    std::env::var_os("ONESEARCH_MODEL_PATH").filter(|path| !path.is_empty())
-}
-
-pub fn model() -> Result<&'static StaticModel> {
+/// The model, loaded once per process.
+///
+/// `local` is `Config::model_path`: a directory to load instead of the Hub
+/// repository. It is a parameter rather than an environment read because the
+/// path is also part of the cache identity, and one knob read in two places is
+/// one place to get it wrong.
+///
+/// The **first** successful load wins for the life of the process, whatever a
+/// later call asks for: a static embedding model is a table lookup, and a
+/// process that re-loaded it per index would pay the model for every corpus.
+pub fn model(local: Option<&Path>) -> Result<&'static StaticModel> {
     if let Some(model) = MODEL.get() {
         return Ok(model);
     }
-    let loaded = match source() {
-        Some(path) => StaticModel::from_pretrained(Path::new(&path), None, None, None)?,
+    let loaded = match local {
+        Some(path) => StaticModel::from_pretrained(path, None, None, None)?,
         None => StaticModel::from_pretrained(MODEL_NAME, None, None, None)?,
     };
     let _ = MODEL.set(loaded);
@@ -44,8 +47,8 @@ pub fn model() -> Result<&'static StaticModel> {
     Ok(model)
 }
 
-pub fn encode(texts: &[String]) -> Result<Vec<Vec<f32>>> {
-    let vectors = model()?.encode(texts);
+pub fn encode(texts: &[String], local: Option<&Path>) -> Result<Vec<Vec<f32>>> {
+    let vectors = model(local)?.encode(texts);
     for vec in &vectors {
         // The same constant the snapshot format stores rows by, so a model whose
         // width changed fails here instead of writing rows the reader cannot
