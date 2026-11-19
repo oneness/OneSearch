@@ -1,5 +1,5 @@
 use super::lines;
-use crate::search::types::Chunk;
+use crate::search::types::{Chunk, SourceType};
 
 // Byte-safe: split oversized lines on UTF-8 character boundaries.
 pub fn chunk(content: &str, path: &str, language: Option<&str>, max_chars: usize) -> Vec<Chunk> {
@@ -46,7 +46,7 @@ pub fn chunk(content: &str, path: &str, language: Option<&str>, max_chars: usize
             out.push(Chunk {
                 content: text.trim_end().to_owned(),
                 file_path: path.to_owned(),
-                source_type: crate::search::types::SourceType::Code,
+                source_type: SourceType::Code,
                 start_line,
                 end_line,
                 language: language.map(str::to_owned),

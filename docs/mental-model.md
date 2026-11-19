@@ -51,19 +51,22 @@ src/search/chunking/tree_sitter.rs  grammar table and top-level-boundary chunkin
 src/search/chunking/line_fallback.rs  byte-safe line chunking for everything else
 src/search/embed/mod.rs         Model2Vec wrapper: model name, revision pin, encode
 src/search/answer.rs            judged line → full answer span (test rule, not runtime)
-src/search/index/mod.rs         SearchIndex: add_chunks, candidates, fusion, search_explained, find_related
+src/search/index/mod.rs         SearchIndex: add_chunks, candidates, search_explained, find_related
+src/search/index/lexical.rs     corpus to BM25: the parallel split, serial build, path terms
 src/search/index/bm25.rs        BM25 over interned terms, storable and mergeable
 src/search/index/bm25/tokenize.rs  identifier-aware tokenizer; its output is what a snapshot stores
 src/search/index/vectors.rs     flat row-major buffer, exact cosine scan
 src/search/index/parallel.rs    the one spawn-join over every core: worker count, ordered results
 src/search/index/codec.rs       the binary snapshot format: encode/decode
 src/search/index/codec/io.rs    the snapshot as a file: atomic write, owner-only mode
-src/search/index/persist.rs     the refresh: reuse, rebuild, restore, write, search
+src/search/index/persist/mod.rs      the refresh: reuse, rebuild, restore, write, search
+src/search/index/persist/build.rs    the per-file half: walk, reuse, read, chunk, embed
 src/search/index/persist/corpus.rs    the Corpus a snapshot describes
 src/search/index/persist/snapshot.rs  cache identity, snapshot location, clear
 src/search/index/code.rs        `git ls-files` walk, `.oneloop` skip, the code corpus
 src/search/index/session.rs     OneLoop JSONL → session chunks, per-record-kind resolution
 src/search/ranking/mod.rs       RRF constant, alpha, symbol-vs-question classification
+src/search/ranking/fusion.rs    RRF fusion of the two halves, boosts, and the final order
 src/search/ranking/boosting.rs  exact-symbol scan, definition boost, name-match boost
 src/search/ranking/penalties.rs path penalty, metadata penalty
 <!-- /gated:modules -->

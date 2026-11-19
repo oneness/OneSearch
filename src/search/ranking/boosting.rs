@@ -1,6 +1,6 @@
 use crate::search::chunking::is_comment_line;
 use crate::search::index::bm25;
-use crate::search::types::Chunk;
+use crate::search::types::{Chunk, SourceType};
 
 /// The identifier a symbol query names, or `None` when the query is not a bare
 /// identifier at all.
@@ -239,8 +239,8 @@ fn shares_stem(term: &str, component: &str) -> bool {
 /// Whether a path is source code we can call a declaration in. Documentation and
 /// configuration mention identifiers inside code fences and examples, and
 /// boosting those lets prose outrank the implementation it describes.
-pub fn is_source_file(file_path: &str, source_type: crate::search::types::SourceType) -> bool {
-    if source_type != crate::search::types::SourceType::Code {
+pub fn is_source_file(file_path: &str, source_type: SourceType) -> bool {
+    if source_type != SourceType::Code {
         return false;
     }
     matches!(

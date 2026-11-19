@@ -42,6 +42,7 @@ pub(super) fn tracked_paths(root: &Path) -> Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support;
 
     #[test]
     fn tracked_hidden_source_is_included_despite_ignore_rules() {
@@ -50,18 +51,8 @@ mod tests {
         std::fs::write(root.path().join(".gitignore"), "/.emacs.d/\n").unwrap();
         let target = root.path().join(".emacs.d/oneloop.el");
         std::fs::write(&target, "(define-minor-mode oneloop-comint-mode)\n").unwrap();
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(root.path())
-            .args(["init", "-q"])
-            .status()
-            .unwrap();
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(root.path())
-            .args(["add", "-f", ".emacs.d/oneloop.el"])
-            .status()
-            .unwrap();
+        test_support::git(root.path(), &["init", "-q"]);
+        test_support::git(root.path(), &["add", "-f", ".emacs.d/oneloop.el"]);
         assert!(tracked_paths(root.path()).unwrap().contains(&target));
     }
 
@@ -73,18 +64,7 @@ mod tests {
         let untracked = root.path().join(".hidden/untracked.rs");
         std::fs::write(&tracked, "fn tracked() {}\n").unwrap();
         std::fs::write(&untracked, "fn untracked() {}\n").unwrap();
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(root.path())
-            .args(["init", "-q"])
-            .status()
-            .unwrap();
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(root.path())
-            .args(["add", "tracked.rs"])
-            .status()
-            .unwrap();
+        test_support::repo_with(root.path(), &["tracked.rs"]);
         std::fs::write(root.path().join(".gitignore"), "ignored.rs\n").unwrap();
         let ignored = root.path().join("ignored.rs");
         std::fs::write(&ignored, "fn ignored() {}\n").unwrap();
@@ -101,18 +81,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let target = root.join("lib.rs");
         std::fs::write(&target, "pub fn subdirectory_target() {}\n").unwrap();
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo.path())
-            .args(["init", "-q"])
-            .status()
-            .unwrap();
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo.path())
-            .args(["add", "src/lib.rs"])
-            .status()
-            .unwrap();
+        test_support::repo_with(repo.path(), &["src/lib.rs"]);
         assert_eq!(tracked_paths(&root).unwrap(), vec![target]);
     }
 
@@ -137,24 +106,17 @@ mod tests {
         std::fs::write(&log, "{\"message\":{\"User\":{\"content\":\"hi\"}}}\n").unwrap();
         let source = root.path().join("src.rs");
         std::fs::write(&source, "pub fn kept() {}\n").unwrap();
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(root.path())
-            .args(["init", "-q"])
-            .status()
-            .unwrap();
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(root.path())
-            .args([
+        test_support::git(root.path(), &["init", "-q"]);
+        test_support::git(
+            root.path(),
+            &[
                 "add",
                 "-f",
                 ".oneloop/cache.txt",
                 ".oneloop/sessions/day.jsonl",
                 "src.rs",
-            ])
-            .status()
-            .unwrap();
+            ],
+        );
         let indexed = tracked_paths(root.path()).unwrap();
         assert!(!indexed.contains(&cache));
         assert!(!indexed.contains(&log));

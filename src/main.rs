@@ -197,6 +197,34 @@ fn run_related(
     Ok(())
 }
 
+/// The line `index` prints: what the build did, and where the snapshot is.
+///
+/// Separate from the command so the wording can be read and tested. It is also
+/// the only report of a file that was skipped — a tracked file over the size cap
+/// is in no search at all — so a build that quietly loses one must say so here.
+fn build_summary(
+    chunks: usize,
+    seconds: f64,
+    stats: &index::persist::Stats,
+    cache: &std::path::Path,
+) -> String {
+    let unreadable = if stats.unreadable == 0 {
+        String::new()
+    } else {
+        format!(", unreadable {}", stats.unreadable)
+    };
+    let skipped = if stats.skipped == 0 {
+        String::new()
+    } else {
+        format!(", skipped {} over the size cap", stats.skipped)
+    };
+    let cache = cache.display();
+    let (reused, rebuilt, deleted) = (stats.reused, stats.rebuilt, stats.deleted);
+    format!(
+        "Indexed {chunks} chunks in {seconds:.2}s (reused {reused} files, rebuilt {rebuilt}, deleted {deleted}{unreadable}{skipped}); cache: {cache}"
+    )
+}
+
 fn run_clear(corpus: &index::persist::Corpus, args: &ClearArgs) -> anyhow::Result<()> {
     let mut cleared = index::persist::clear(corpus, args.all, args.dry_run)?;
     // A checkout keeps one snapshot per corpus variant — with its session logs,
@@ -276,28 +304,13 @@ fn main() -> anyhow::Result<()> {
         Command::Index => {
             // Reported here as well as in the progress bar, because a bar is a
             // terminal affordance and a summary is not.
-            let chunks = index.chunks.len();
-            let seconds = build.as_secs_f64();
-            let reused = stats.reused;
-            let rebuilt = stats.rebuilt;
-            let deleted = stats.deleted;
-            let unreadable = if stats.unreadable == 0 {
-                String::new()
-            } else {
-                format!(", unreadable {}", stats.unreadable)
-            };
-            // Named, because the file it names is otherwise invisible: over the
-            // size cap means in no search, with nothing said about it.
-            let skipped = if stats.skipped == 0 {
-                String::new()
-            } else {
-                format!(", skipped {} over the size cap", stats.skipped)
-            };
-            let cache = index::persist::cache_path(&corpus);
-            let cache = cache.display();
-            println!(
-                "Indexed {chunks} chunks in {seconds:.2}s (reused {reused} files, rebuilt {rebuilt}, deleted {deleted}{unreadable}{skipped}); cache: {cache}"
+            let summary = build_summary(
+                index.chunks.len(),
+                build.as_secs_f64(),
+                &stats,
+                &index::persist::cache_path(&corpus),
             );
+            println!("{summary}");
         }
         Command::Search(args) => run_search(&index, args, filter)?,
         Command::Batch(args) => run_batch(&index, args, filter)?,
@@ -310,7 +323,8 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::Cli;
+    use super::{build_summary, Cli};
+    use crate::index;
     use clap::{CommandFactory, Parser};
     use onesearch::search::filter::Filter;
 
@@ -357,6 +371,33 @@ mod tests {
             Command::Clear(args) => assert!(args.all && args.dry_run),
             _ => panic!("`clear --all --dry-run` did not dispatch to Command::Clear"),
         }
+    }
+
+    /// The summary is the only place a skipped or unreadable file is named, so
+    /// both have to reach the line a user reads.
+    #[test]
+    fn the_index_summary_names_what_the_build_could_not_use() {
+        let quiet = index::persist::Stats {
+            reused: 3,
+            rebuilt: 1,
+            deleted: 2,
+            ..index::persist::Stats::default()
+        };
+        assert_eq!(
+            build_summary(10, 1.234, &quiet, std::path::Path::new("/cache/s.osb")),
+            "Indexed 10 chunks in 1.23s (reused 3 files, rebuilt 1, deleted 2); cache: /cache/s.osb"
+        );
+
+        let noisy = index::persist::Stats {
+            unreadable: 1,
+            skipped: 4,
+            ..quiet
+        };
+        assert_eq!(
+            build_summary(10, 1.234, &noisy, std::path::Path::new("/cache/s.osb")),
+            "Indexed 10 chunks in 1.23s (reused 3 files, rebuilt 1, deleted 2, unreadable 1, \
+             skipped 4 over the size cap); cache: /cache/s.osb"
+        );
     }
 
     #[test]

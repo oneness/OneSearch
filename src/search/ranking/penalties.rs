@@ -1,4 +1,4 @@
-use crate::search::types::Chunk;
+use crate::search::types::{Chunk, SourceType};
 
 pub fn multiplier(path: &str) -> f32 {
     let normalised = path.replace('\\', "/").to_lowercase();
@@ -98,10 +98,7 @@ pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty:
     } else {
         multiplier(&chunk.file_path)
     };
-    if !natural_language
-        || !metadata_penalty
-        || chunk.source_type == crate::search::types::SourceType::Session
-    {
+    if !natural_language || !metadata_penalty || chunk.source_type == SourceType::Session {
         return base;
     }
     // Lowercased, as `content::kind` is: `README.MD` must not be documentation
@@ -144,7 +141,7 @@ pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty:
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn chunk(path: &str, source_type: crate::search::types::SourceType) -> Chunk {
+    fn chunk(path: &str, source_type: SourceType) -> Chunk {
         Chunk {
             file_path: path.into(),
             source_type,
@@ -157,7 +154,7 @@ mod tests {
     }
     #[test]
     fn documentation_is_damped_for_questions_only() {
-        let readme = chunk("README.md", crate::search::types::SourceType::Code);
+        let readme = chunk("README.md", SourceType::Code);
         assert_eq!(noise_multiplier(&readme, true, true), 0.5);
         assert_eq!(
             noise_multiplier(&readme, false, true),
@@ -172,10 +169,7 @@ mod tests {
     /// body is not the declaration a symbol lookup is after.
     #[test]
     fn a_cfg_test_chunk_is_damped_like_a_test_file() {
-        let mut test = chunk(
-            "src/search/index/bm25.rs",
-            crate::search::types::SourceType::Code,
-        );
+        let mut test = chunk("src/search/index/bm25.rs", SourceType::Code);
         test.is_test = true;
         assert_eq!(noise_multiplier(&test, false, true), 0.3);
         assert_eq!(noise_multiplier(&test, true, true), 0.3);
@@ -183,24 +177,16 @@ mod tests {
 
     #[test]
     fn metadata_is_nl_only_and_ablatable() {
-        let desktop = chunk("project.desktop", crate::search::types::SourceType::Code);
+        let desktop = chunk("project.desktop", SourceType::Code);
         assert_eq!(noise_multiplier(&desktop, true, true), 0.5);
         assert_eq!(noise_multiplier(&desktop, true, false), 1.0);
         assert_eq!(noise_multiplier(&desktop, false, true), 1.0);
         assert_eq!(
-            noise_multiplier(
-                &chunk("src/main.rs", crate::search::types::SourceType::Code),
-                true,
-                true
-            ),
+            noise_multiplier(&chunk("src/main.rs", SourceType::Code), true, true),
             1.0
         );
         assert_eq!(
-            noise_multiplier(
-                &chunk("day.jsonl", crate::search::types::SourceType::Session),
-                true,
-                true
-            ),
+            noise_multiplier(&chunk("day.jsonl", SourceType::Session), true, true),
             1.0
         );
     }

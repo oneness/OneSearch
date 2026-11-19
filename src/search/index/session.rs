@@ -1,11 +1,8 @@
 use crate::search::types::{Chunk, SourceType};
 use anyhow::{Context, Result};
 use serde_json::Value;
-use std::{
-    fs::File,
-    io::{BufRead, BufReader},
-    path::Path,
-};
+use std::collections::HashMap;
+use std::path::Path;
 
 pub const MAX_CHARS: usize = 500;
 
@@ -28,6 +25,9 @@ const TARGET_KEYS: &[&str] = &["path", "command", "query", "target", "expression
 
 /// Parse OneLoop's `{ "message": { "User" | "Assistant" | "ToolCall" |
 /// "ToolResult": ... } }` JSONL format into chunks.
+///
+/// The one JSONL parser: [`read_chunks`] reads a file and calls this, so the
+/// function the tests drive is the function a refresh runs.
 ///
 /// Every record kind is indexed, but not at the same resolution: speech is
 /// kept whole, a tool call is reduced to its target, and a tool result is kept
@@ -56,7 +56,7 @@ pub fn chunk_jsonl(content: &str, path: &str, code_root: Option<&Path>) -> Vec<C
 #[derive(Default)]
 struct Cursor {
     /// `tool_call_id` → the path the call asked for.
-    paths: std::collections::HashMap<String, String>,
+    paths: HashMap<String, String>,
 }
 
 impl Cursor {
@@ -295,24 +295,20 @@ pub fn paths(root: &Path) -> Result<Vec<std::path::PathBuf>> {
     Ok(files)
 }
 
+/// Read a log from disk and chunk it.
+///
+/// The whole file is read and then handed to [`chunk_jsonl`], which is the one
+/// parser: a streaming loop here was a second copy of the same line walk, and the
+/// copy the tests exercised was this one's twin rather than itself. A log is a
+/// few megabytes and every one of its chunks is held in memory anyway.
 pub fn read_chunks(
     path: &Path,
     display_path: &str,
     code_root: Option<&Path>,
 ) -> Result<Vec<Chunk>> {
-    let mut chunks = Vec::new();
-    let mut cursor = Cursor::default();
-    for (line_index, line) in BufReader::new(File::open(path)?).lines().enumerate() {
-        let line = line.with_context(|| format!("reading {}", path.display()))?;
-        chunks.extend(message_chunks(
-            &line,
-            display_path,
-            line_index as u32 + 1,
-            code_root,
-            &mut cursor,
-        ));
-    }
-    Ok(chunks)
+    let content =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    Ok(chunk_jsonl(&content, display_path, code_root))
 }
 
 #[cfg(test)]

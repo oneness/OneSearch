@@ -1,5 +1,5 @@
 use super::{line_at, line_fallback, lines};
-use crate::search::types::Chunk;
+use crate::search::types::{Chunk, SourceType};
 use anyhow::Result;
 use tree_sitter::{Language, Node, Parser};
 
@@ -239,7 +239,7 @@ impl Source<'_> {
         out.push(Chunk {
             content: self.content[start..end].trim_end().to_owned(),
             file_path: self.path.to_owned(),
-            source_type: crate::search::types::SourceType::Code,
+            source_type: SourceType::Code,
             start_line,
             end_line,
             language: Some(self.ext.to_owned()),

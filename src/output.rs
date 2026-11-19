@@ -93,22 +93,16 @@ pub fn fold_to_files(results: Vec<ExplainedResult>, k: usize) -> Vec<ExplainedRe
     kept
 }
 
-/// Prints the index, then the previews of the chunks it names.
+/// The whole text of a result set, and the one thing the format is tested as.
 ///
-/// The index comes first because a reader — most of all one piping through
-/// `head` — must be able to see where every hit is even when the previews are
-/// cut. Each hit costs one line here and a dozen below it, so the order decides
-/// whether ten hits are visible or four.
-pub fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
-    if json {
-        // Full breakdown so callers can audit ranking without re-running.
-        let payload = serde_json::json!({ "query": query, "results": results });
-        println!("{}", serde_json::to_string(&payload).unwrap_or_default());
-        return;
-    }
+/// Pure, so the shape a reader and an agent sees is a value a test can assert
+/// rather than something only a terminal can show. The index comes first because
+/// a reader — most of all one piping through `head` — must be able to see where
+/// every hit is even when the previews are cut: each hit costs one line here and
+/// a dozen below it, so the order decides whether ten hits are visible or four.
+pub fn render(query: &str, results: &[ExplainedResult], explain: bool) -> String {
     if results.is_empty() {
-        println!("no matches for {query}");
-        return;
+        return format!("no matches for {query}\n");
     }
     // Scores are relative, not calibrated: the best hit is 100 and the rest are
     // read against it. The raw values are ~0.01 and say nothing on their own.
@@ -118,66 +112,102 @@ pub fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool
         .fold(0.0_f32, f32::max);
     let top = if top > 0.0 { top } else { 1.0 };
 
-    println!("{} hits for {query} (100 = best match):", results.len());
+    let mut out = String::new();
+    out.push_str(&format!(
+        "{} hits for {query} (100 = best match):\n",
+        results.len()
+    ));
     for (rank, item) in results.iter().enumerate() {
         let result = &item.result;
         let score = (result.score / top * 100.0).round() as i32;
-        println!(
-            "{:>2} {:>3}  {}:{}-{}  {}",
+        out.push_str(&format!(
+            "{:>2} {:>3}  {}:{}-{}  {}\n",
             rank + 1,
             score,
             result.chunk.file_path,
             result.chunk.start_line,
             result.chunk.end_line,
             label(&result.chunk.content)
-        );
+        ));
     }
-    println!();
+    out.push('\n');
 
     for (rank, item) in results.iter().enumerate() {
         let result = &item.result;
-        println!(
-            "-- {} {}:{}-{}\n{}\n",
+        out.push_str(&format!(
+            "-- {} {}:{}-{}\n{}\n\n",
             rank + 1,
             result.chunk.file_path,
             result.chunk.start_line,
             result.chunk.end_line,
             result.chunk.content
-        );
+        ));
         if explain {
             let b = &item.breakdown;
-            println!(
-                "  score = (semantic_rrf {:.6} [rank {:?}] + lexical_rrf {:.6} [rank {:?}] + exact_definition {:.6}) × definition {:.1} × name {:.2} × noise {:.1}\n",
+            out.push_str(&format!(
+                "  score = (semantic_rrf {:.6} [rank {:?}] + lexical_rrf {:.6} [rank {:?}] + exact_definition {:.6}) × definition {:.1} × name {:.2} × noise {:.1}\n\n",
                 b.semantic_rrf, b.semantic_rank, b.lexical_rrf, b.lexical_rank,
                 b.exact_definition_rrf, b.definition_boost, b.name_boost, b.noise_penalty,
-            );
+            ));
         }
     }
+    out
 }
 
-/// The `related` output: raw cosine similarity, and no score scale, because
-/// every hit is compared with the seed rather than with each other.
-pub fn print_related(file_path: &str, line: u32, results: &[SearchResult], json: bool) {
-    let label = format!("related to {file_path}:{line}");
+/// The `--json` object for a search: one object per query, carrying the full
+/// breakdown so a caller can audit ranking without re-running it.
+///
+/// A value rather than a `println!`, for the same reason as [`render`]: the keys
+/// are a contract for whatever parses them.
+pub fn json(query: &str, results: &[ExplainedResult]) -> String {
+    object(query, results)
+}
+
+/// The `--json` object for `related`, whose results carry no breakdown.
+pub fn json_related(file_path: &str, line: u32, results: &[SearchResult]) -> String {
+    object(&format!("related to {file_path}:{line}"), results)
+}
+
+fn object<T: serde::Serialize + ?Sized>(query: &str, results: &T) -> String {
+    serde_json::json!({ "query": query, "results": results }).to_string()
+}
+
+/// Print what [`render`] rendered, or the JSON object when `json` is set.
+pub fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
     if json {
-        let payload = serde_json::json!({ "query": label, "results": results });
-        println!("{}", serde_json::to_string(&payload).unwrap_or_default());
+        println!("{}", self::json(query, results));
         return;
     }
+    print!("{}", render(query, results, explain));
+}
+
+/// The `related` output: raw cosine similarity, and no score scale, because every
+/// hit is compared with the seed rather than with each other.
+pub fn render_related(file_path: &str, line: u32, results: &[SearchResult]) -> String {
     if results.is_empty() {
-        println!("no related chunks for {file_path}:{line}");
-        return;
+        return format!("no related chunks for {file_path}:{line}\n");
     }
+    let mut out = String::new();
     for result in results {
-        println!(
-            "{:.4} {}:{}-{}\n{}\n",
+        out.push_str(&format!(
+            "{:.4} {}:{}-{}\n{}\n\n",
             result.score,
             result.chunk.file_path,
             result.chunk.start_line,
             result.chunk.end_line,
             result.chunk.content
-        );
+        ));
     }
+    out
+}
+
+/// Print what [`render_related`] rendered, or the JSON object when `json` is set.
+pub fn print_related(file_path: &str, line: u32, results: &[SearchResult], json: bool) {
+    if json {
+        println!("{}", json_related(file_path, line, results));
+        return;
+    }
+    print!("{}", render_related(file_path, line, results));
 }
 
 /// Sizes as a person reads them: the cache holds one file per corpus and they
@@ -329,6 +359,100 @@ mod tests {
             "// only a comment"
         );
         assert_eq!(label("   "), "");
+    }
+
+    /// The text a reader sees is the tool's other contract — the JSON one has
+    /// `--json` — so its shape is asserted, not eyeballed. This pins the order
+    /// (every hit once, then every preview), the score scale, and the label.
+    #[test]
+    fn text_output_lists_every_hit_once_and_then_previews_it() {
+        let mut top = result("src/a.ts", 3, 0.02);
+        top.result.chunk.end_line = 9;
+        top.result.chunk.content = "export function alpha() {}".into();
+        let mut second = result("src/b.ts", 1, 0.01);
+        second.result.chunk.content = "const beta = 1;".into();
+
+        assert_eq!(
+            render("alpha", &[top, second], false),
+            concat!(
+                "2 hits for alpha (100 = best match):\n",
+                " 1 100  src/a.ts:3-9  export function alpha() {}\n",
+                " 2  50  src/b.ts:1-5  const beta = 1;\n",
+                "\n",
+                "-- 1 src/a.ts:3-9\nexport function alpha() {}\n\n",
+                "-- 2 src/b.ts:1-5\nconst beta = 1;\n\n",
+            )
+        );
+    }
+
+    #[test]
+    fn an_empty_result_set_says_so_rather_than_printing_a_header() {
+        assert_eq!(render("nothing", &[], false), "no matches for nothing\n");
+        assert_eq!(
+            render_related("src/a.ts", 3, &[]),
+            "no related chunks for src/a.ts:3\n"
+        );
+    }
+
+    /// `--explain` prints every term that made a score, because the score alone
+    /// means nothing on its own.
+    #[test]
+    fn explain_prints_the_multipliers() {
+        let text = render("alpha", &[result("src/a.ts", 1, 0.02)], true);
+        assert!(
+            text.contains("× definition 1.0 × name 1.00 × noise 1.0"),
+            "{text}"
+        );
+    }
+
+    /// A single hit is the best hit: the scale is relative, so one result is
+    /// always 100 rather than its raw ~0.01.
+    #[test]
+    fn one_hit_is_scaled_to_one_hundred() {
+        let text = render("alpha", &[result("src/a.ts", 1, 0.0123)], false);
+        assert!(text.contains(" 1 100  src/a.ts:1-5"), "{text}");
+    }
+
+    /// `related` prints raw cosine similarity and no header: every hit is
+    /// compared with the seed, not with each other, so there is no scale to fix.
+    #[test]
+    fn related_output_is_raw_similarity_without_a_scale() {
+        let mut one = result("src/a.ts", 1, 0.0);
+        one.result.chunk.content = "pub fn alpha() {}".into();
+        let related = SearchResult {
+            chunk: one.result.chunk,
+            score: 0.9123,
+            match_type: MatchType::Related,
+        };
+        assert_eq!(
+            render_related("src/a.ts", 1, &[related]),
+            "0.9123 src/a.ts:1-5\npub fn alpha() {}\n\n"
+        );
+    }
+
+    /// The JSON shape is the machine contract: a caller parses these keys, so
+    /// they are asserted rather than assumed from the derived `Serialize`.
+    #[test]
+    fn the_json_object_carries_the_query_and_the_breakdown() {
+        let payload: serde_json::Value =
+            serde_json::from_str(&json("alpha", &[result("src/a.ts", 1, 0.02)])).unwrap();
+        assert_eq!(payload["query"], "alpha");
+        let hit = &payload["results"][0];
+        assert_eq!(hit["result"]["chunk"]["file_path"], "src/a.ts");
+        assert_eq!(hit["result"]["chunk"]["start_line"], 1);
+        assert!(hit["breakdown"]["semantic_rrf"].is_number());
+        assert!(hit["result"]["score"].is_number());
+        // `is_test` is omitted when false, so a consumer of the old output sees
+        // no change; see `Chunk::is_test`.
+        assert!(hit["result"]["chunk"].get("is_test").is_none());
+    }
+
+    #[test]
+    fn the_related_json_names_its_seed() {
+        let payload: serde_json::Value =
+            serde_json::from_str(&json_related("src/a.ts", 7, &[])).unwrap();
+        assert_eq!(payload["query"], "related to src/a.ts:7");
+        assert!(payload["results"].as_array().is_some_and(Vec::is_empty));
     }
 
     #[test]

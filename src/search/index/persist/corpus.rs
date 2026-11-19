@@ -4,7 +4,7 @@
 //! checkout pointed at different session logs gets a different snapshot rather
 //! than one that silently mixes the two.
 
-use super::code;
+use crate::search::index::code;
 use std::fs;
 use std::path::{Path, PathBuf};
 

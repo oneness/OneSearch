@@ -95,7 +95,7 @@ Everything in section 5 is one of these six rows. Everything already in
   which is rare and is the thing that keeps this honest.
 - `related` — genuine near-duplicate detection: embed a record, get its
   neighbours. This is the dedup primitive.
-- The snapshot's per-file **size + mtime manifest** (`index/persist.rs`) — the
+- The snapshot's per-file **size + mtime manifest** (`index/persist/`) — the
   hook for "the file this memory cites has changed".
 - `ranking::boosting::exact_symbol_query` — a ready-made test for "does the
   symbol this memory names still exist".

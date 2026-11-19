@@ -1,4 +1,5 @@
 pub mod boosting;
+pub mod fusion;
 pub mod penalties;
 
 /// The reciprocal-rank-fusion constant both halves are scored with:
