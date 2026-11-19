@@ -135,6 +135,10 @@ Every command is explicit, so `clear` does not shadow the word: to search for it
 ## Layout
 
 ```
+src/
+  main.rs         the CLI and command dispatch
+  output.rs       the text of a result, and the one-hit-per-file fold
+  location.rs     the FILE:LINE a `related` call starts from
 src/search/
   types.rs        Chunk, SearchResult, ScoreBreakdown, SourceType
   config.rs       every tunable, read once at startup

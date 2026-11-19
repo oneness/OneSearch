@@ -52,9 +52,12 @@ src/search/chunking/line_fallback.rs  byte-safe line chunking for everything els
 src/search/embed/mod.rs         Model2Vec wrapper: model name, revision pin, encode
 src/search/answer.rs            judged line → full answer span (test rule, not runtime)
 src/search/index/mod.rs         SearchIndex: add_chunks, candidates, fusion, search_explained, find_related
-src/search/index/bm25.rs        identifier-aware tokenizer, BM25, storable/mergeable index
+src/search/index/bm25.rs        BM25 over interned terms, storable and mergeable
+src/search/index/bm25/tokenize.rs  identifier-aware tokenizer; its output is what a snapshot stores
 src/search/index/vectors.rs     flat row-major buffer, exact cosine scan
-src/search/index/codec.rs       the binary snapshot format (encode/decode/read/write)
+src/search/index/parallel.rs    the one spawn-join over every core: worker count, ordered results
+src/search/index/codec.rs       the binary snapshot format: encode/decode
+src/search/index/codec/io.rs    the snapshot as a file: atomic write, owner-only mode
 src/search/index/persist.rs     the refresh: reuse, rebuild, restore, write, search
 src/search/index/persist/corpus.rs    the Corpus a snapshot describes
 src/search/index/persist/snapshot.rs  cache identity, snapshot location, clear
@@ -118,7 +121,7 @@ to agree with the code.
 - **Cache identity**, two layers. The *filename* is `blake3(corpus identity).osb`
   in `~/.cache/onesearch` (corpus = code root + session directories, absolute,
   sessions sorted). The *header* records a configuration hash: the digest of
-  `src/search/chunking`, `src/search/embed`, `src/search/index/bm25.rs` and
+  `src/search/chunking`, `src/search/embed`, `src/search/index/bm25` and
   `src/search/index/session.rs` computed at build time, plus the model identity,
   the model path, and the code chunk size. Either mismatch discards the
   snapshot; neither is a failure, it is a cold index. The tokenizer is in the
@@ -131,12 +134,15 @@ to agree with the code.
   terms exist, so they cannot be recovered from the chunks; the rest of the BM25
   parameters affect scoring only and may change freely. A rebuild is written
   back, so changing a policy costs one start rather than every start.
-- **Parallelism.** Read+chunk on every core (one tree-sitter parser per thread);
-  embedding on at most 8 threads, because the encoder is already parallel inside
-  each call and the two pools contend; BM25 built as up to 8 contiguous,
-  chunk-count-balanced ranges and merged with term ids remapped, which keeps byte
-  output deterministic. Contiguity matters: document ids are offset by the parts
-  before them.
+- **Parallelism** goes through one helper, `index/parallel.rs`, which spawns every
+  worker before joining any (spawning and joining in one step runs them one at a
+  time, measured three times slower than a single thread) and returns results in
+  the order given. A panicking worker is an error, not a silent serial retry.
+  Read+chunk uses every core (one tree-sitter parser per thread); embedding at
+  most 8, because the encoder is already parallel inside each call and the two
+  pools contend; BM25 is built as up to 8 contiguous, chunk-count-balanced ranges
+  and merged with term ids remapped, which keeps byte output deterministic.
+  Contiguity matters: document ids are offset by the parts before them.
 
 ## Chunking and language support
 
@@ -208,16 +214,21 @@ to agree with the code.
 
 ## The query path
 
-`SearchIndex::search_explained` is the whole of it:
+Two functions: `SearchIndex::candidates` fetches the two ranked halves, and
+`SearchIndex::search_explained` fuses them into a ranking. Steps 1–4 are the
+first, 5–8 the second — one implementation of each, so the diagnostic that
+prints raw ranks reads the same halves a query does.
 
 1. Encode the query once.
 2. Semantic candidates by cosine, with the filter applied **inside** the scan: a
    rejected row costs a predicate call and not a dot product, and the filter
    selects from its own candidates rather than spending slots on the corpus's.
 3. Lexical candidates the same way.
-4. Truncate both to the candidate depth: deeper for a question, shallower for an
-   exact identifier, because a deep pool lets an unrelated declaration outrank
-   the definition.
+4. Truncate both to the candidate depth, from `candidate_depth`: deeper for a
+   question, shallower for an exact identifier, because a deep pool lets an
+   unrelated declaration outrank the definition — and never shallower than the
+   caller asked for, because text output folds repeats of a file away and a pool
+   smaller than the request under-delivers silently.
 5. Fuse by reciprocal rank: `weight / (RRF_K + rank)`, with `alpha` as the
    semantic share and `1 - alpha` the lexical share. The two halves are weighted
    per query class, not per query.

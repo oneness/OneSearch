@@ -7,7 +7,7 @@
 //! binary format in [`codec`] rather than JSON, and its vector buffer is handed
 //! to the in-memory index without copying.
 //!
-//! Configuration is captured by [`snapshot::config_string`], which is hashed
+//! Configuration is captured by `snapshot::config_string`, which is hashed
 //! into the snapshot header: changing the model, chunk sizes or tokenization
 //! invalidates every stored embedding, so the snapshot is discarded and rebuilt.
 //!
@@ -22,12 +22,13 @@ pub use corpus::Corpus;
 pub use snapshot::{cache_path, clear};
 
 use super::bm25::Bm25Index;
-use super::{code, codec, session, worker_count, SearchIndex};
+use super::parallel::worker_count;
+use super::{code, codec, parallel, session, SearchIndex};
 use crate::progress::Progress;
 use crate::search::config::Config;
 use crate::search::{chunking, embed, types::Chunk};
 use crate::timing::{Accrue, Timer};
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use snapshot::SnapshotId;
 use std::{collections::BTreeMap, fs, path::Path, path::PathBuf, sync::Mutex, time::UNIX_EPOCH};
 
@@ -87,62 +88,6 @@ fn advance(progress: &Mutex<Progress>) {
     if let Ok(mut progress) = progress.lock() {
         progress.inc(1);
     }
-}
-
-/// Read and chunk `pending` across every core.
-///
-/// One slot per file comes back, in the order given: `None` means the file could
-/// not be read as text, which the caller accounts for in its own way. Results
-/// come back by position rather than by path so a worker owns nothing the caller
-/// needs to clone.
-///
-/// `worker` builds the state one thread needs once — a code worker keeps its
-/// parser, so the language is set per run of extensions rather than per file —
-/// and `read` turns one file into chunks with it. A progress bar is deliberately
-/// not touched here: chunking finishes far too quickly to drive one, and the
-/// caller advances the bar while embedding instead.
-fn chunk_parallel<State, Read>(
-    pending: &[Pending],
-    worker: impl Fn() -> State + Sync,
-    read: Read,
-) -> Result<Vec<Option<Vec<Chunk>>>>
-where
-    State: Send,
-    Read: Fn(&mut State, &Pending) -> Result<Option<Vec<Chunk>>> + Sync,
-{
-    let mut out: Vec<Option<Vec<Chunk>>> = pending.iter().map(|_| None).collect();
-    if pending.is_empty() {
-        return Ok(out);
-    }
-    let workers = worker_count(pending.len());
-    let per = pending.len().div_ceil(workers);
-    let (worker, read) = (&worker, &read);
-    std::thread::scope(|scope| -> Result<()> {
-        let mut handles = Vec::with_capacity(workers);
-        for (index, slice) in pending.chunks(per).enumerate() {
-            let base = index * per;
-            handles.push(
-                scope.spawn(move || -> Result<Vec<(usize, Option<Vec<Chunk>>)>> {
-                    let mut state = worker();
-                    let mut produced = Vec::with_capacity(slice.len());
-                    for (offset, item) in slice.iter().enumerate() {
-                        produced.push((base + offset, read(&mut state, item)?));
-                    }
-                    Ok(produced)
-                }),
-            );
-        }
-        for handle in handles {
-            let produced = handle
-                .join()
-                .map_err(|_| anyhow!("a chunking worker panicked"))??;
-            for (index, chunks) in produced {
-                out[index] = chunks;
-            }
-        }
-        Ok(())
-    })?;
-    Ok(out)
 }
 
 fn fingerprint(path: &Path) -> Result<(u64, u128)> {
@@ -218,37 +163,19 @@ fn embed_together(
     progress: &Mutex<Progress>,
     model_path: Option<&Path>,
 ) -> Result<Vec<Vec<f32>>> {
-    let mut out: Vec<Vec<f32>> = vec![Vec::new(); files.len()];
-    if files.is_empty() {
-        return Ok(out);
-    }
+    // The bar moves as each file finishes, not when the phase does: a bar that
+    // only moved at the end would report the whole corpus at once.
     let workers = worker_count(files.len()).min(EMBED_WORKERS);
-    let per = files.len().div_ceil(workers);
-    std::thread::scope(|scope| -> Result<()> {
-        let mut handles = Vec::with_capacity(workers);
-        for (slice_index, slice) in files.chunks(per).enumerate() {
-            let base = slice_index * per;
-            handles.push(scope.spawn(move || -> Result<Vec<(usize, Vec<f32>)>> {
-                let mut produced = Vec::with_capacity(slice.len());
-                for (offset, (_, chunks)) in slice.iter().enumerate() {
-                    let vectors = embed_chunks(chunks, model_path)?;
-                    advance(progress);
-                    produced.push((base + offset, vectors));
-                }
-                Ok(produced)
-            }));
-        }
-        for handle in handles {
-            let produced = handle
-                .join()
-                .map_err(|_| anyhow!("an embed worker panicked"))??;
-            for (index, vectors) in produced {
-                out[index] = vectors;
-            }
-        }
-        Ok(())
-    })?;
-    Ok(out)
+    parallel::map_parallel(
+        files,
+        workers,
+        || (),
+        |(), _, (_, chunks)| {
+            let vectors = embed_chunks(chunks, model_path)?;
+            advance(progress);
+            Ok(vectors)
+        },
+    )
 }
 
 fn stored(chunk: Chunk) -> codec::StoredChunk {
@@ -317,7 +244,7 @@ pub fn refresh_with(corpus: &Corpus, config: Config) -> Result<(SearchIndex, Sta
     build.stats.deleted = build.old.len();
 
     let chunk_count: usize = build.files.values().map(|entry| entry.chunks.len()).sum();
-    let (lexical, restored) = restore_lexical(&build, stored_lexical, chunk_count);
+    let (lexical, restored) = restore_lexical(&build, stored_lexical, chunk_count)?;
 
     // Write before building so the entries can then be moved into the index.
     //
@@ -419,12 +346,16 @@ impl Build {
 
         // Reading and chunking are independent per file, so they run on every
         // core; chunking was the single largest serial cost of a cold index.
+        // `None` means the file could not be read as text, which the loop below
+        // accounts for as unreadable rather than as a deletion. No progress bar
+        // is touched here: chunking finishes far too quickly to drive one.
         let chunk_chars = self.config.chunk_chars;
         let chunked = self.read.time(|| {
-            chunk_parallel(
+            parallel::map_parallel(
                 &pending,
+                worker_count(pending.len()),
                 || chunking::Chunker::new(chunk_chars),
-                |chunker, item| match fs::read_to_string(&item.path) {
+                |chunker, _, item| match fs::read_to_string(&item.path) {
                     Ok(content) => chunker.chunk(&content, &item.key).map(Some),
                     Err(_) => Ok(None),
                 },
@@ -484,10 +415,11 @@ impl Build {
         }
         let progress = self.progress("Indexing sessions", pending.len());
         let chunked = self.read.time(|| {
-            chunk_parallel(
+            parallel::map_parallel(
                 &pending,
+                worker_count(pending.len()),
                 || (),
-                |(), item| {
+                |(), _, item| {
                     // The snapshot key is `session/<file name>`; the chunk
                     // records the file name, which is what a reader sees.
                     let (_, display) = super::split_key(&item.key);
@@ -565,28 +497,26 @@ fn restore_lexical(
     build: &Build,
     stored: Option<codec::LexicalRecord>,
     chunk_count: usize,
-) -> (Bm25Index, bool) {
+) -> Result<(Bm25Index, bool)> {
     let _timer = Timer::new("lexical index", build.config.timing);
-    let unchanged =
-        build.stats.rebuilt == 0 && build.stats.deleted == 0 && build.stats.unreadable == 0;
-    let usable = unchanged
+    let reusable = build.stats.rebuilt == 0
+        && build.stats.deleted == 0
+        && build.stats.unreadable == 0
         && chunk_count > 0
         && stored.as_ref().is_some_and(|record| {
             record.policy == build.policy() && record.index.lengths.len() == chunk_count
         });
-    match stored {
-        Some(record) if usable => match Bm25Index::restore(record.index, build.config.bm25) {
-            Ok(index) => (index, true),
-            // A snapshot that cannot be trusted is rebuilt, not fatal.
-            Err(_) => (
-                SearchIndex::build_lexical(&build.files, &build.config),
-                false,
-            ),
-        },
-        _ => (
-            SearchIndex::build_lexical(&build.files, &build.config),
+    // A record that is not reusable, or one whose postings cannot be trusted,
+    // is rebuilt — neither is a failure, and both cost a cold start.
+    match stored
+        .filter(|_| reusable)
+        .and_then(|record| Bm25Index::restore(record.index, build.config.bm25))
+    {
+        Some(index) => Ok((index, true)),
+        None => Ok((
+            SearchIndex::build_lexical(&build.files, &build.config)?,
             false,
-        ),
+        )),
     }
 }
 

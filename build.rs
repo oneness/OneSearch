@@ -20,7 +20,7 @@ use std::{
 
 /// Files and directories that determine stored chunks, postings or embeddings.
 ///
-/// `index/bm25.rs` is here because the stored lexical index holds what its
+/// `index/bm25` is here because the stored lexical index holds what its
 /// tokenizer produced: `lexical_policy` records the parameters (`path_terms`,
 /// `plain_emphasis`), but a change to the tokenizer *itself* — how a camelCase
 /// name splits — would otherwise keep postings built by the old rules and reuse
@@ -28,7 +28,7 @@ use std::{
 const SOURCES: &[&str] = &[
     "src/search/chunking",
     "src/search/embed",
-    "src/search/index/bm25.rs",
+    "src/search/index/bm25",
     "src/search/index/session.rs",
 ];
 

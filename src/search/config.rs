@@ -2,24 +2,14 @@
 //!
 //! Ranking has several switches that were added to measure a change against
 //! the suites. Reading them here means the hot path never touches the
-//! environment, the defaults are visible in one table, and tests can build a
-//! configuration instead of mutating the process environment.
+//! environment, and tests can build a configuration instead of mutating the
+//! process environment.
 //!
-//! | variable | default | effect |
-//! |---|---|---|
-//! | `ONELOOP_SEARCH_CACHE_DIR` | `~/.cache/onesearch` | where the snapshot lives |
-//! | `ONESEARCH_MODEL_PATH` | unset (Hub repository) | load a local model directory, e.g. a pinned revision |
-//! | `ONESEARCH_PATH_TERMS` | on | index file stem and parent directory too |
-//! | `ONESEARCH_CHUNK_CHARS` | 750 | code chunk size; part of the cache identity |
-//! | `ONESEARCH_MIN_CANDIDATES` | 50 | candidate depth for natural-language queries |
-//! | `ONESEARCH_SYMBOL_CANDIDATES` | 25 | candidate depth for exact identifiers |
-//! | `ONESEARCH_BM25_K1` / `ONESEARCH_BM25_B` | 1.2 / 0.9 | BM25 saturation and length norm |
-//! | `ONESEARCH_QUERY_TF` | on | weight query terms by their frequency |
-//! | `ONESEARCH_PLAIN_EMPHASIS` | 3 | times a plain identifier is counted |
-//! | `ONESEARCH_METADATA_PENALTY` | on | damp launch/config metadata in NL search |
-//! | `ONESEARCH_ALPHA` | auto | semantic/lexical blend (0.3 symbols, 0.4 NL) |
-//! | `ONESEARCH_TIMING` | off | print per-phase timings (walk, read, chunk, embed, cache, query) |
-//! | `ONESEARCH_PROGRESS` | on | draw an indexing progress line on stderr |
+//! The variable/default/effect table is in `README.md#configuration` and is
+//! deliberately not repeated here: a second hand-typed copy is a second thing
+//! to forget, and every one of them is read by [`Config::from_env`] a few lines
+//! below this comment. What belongs here is why each one exists, which the table
+//! cannot say.
 //!
 //! Under the current BM25 defaults, `ONESEARCH_QUERY_TF` and
 //! `ONESEARCH_METADATA_PENALTY` both help and are on. The matrix is cheap to

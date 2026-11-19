@@ -12,8 +12,7 @@ pub struct Corpus {
     /// Git-tracked files under this directory are indexed as code.
     pub code: Option<PathBuf>,
     /// `.jsonl` session logs directly inside each directory are indexed as
-    /// [`SourceType::Session`], keyed by file name. Names must be unique across
-    /// the corpus.
+    /// sessions, keyed by file name. Names must be unique across the corpus.
     pub sessions: Vec<PathBuf>,
 }
 

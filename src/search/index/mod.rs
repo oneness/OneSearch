@@ -1,6 +1,7 @@
 pub mod bm25;
 pub mod code;
 pub mod codec;
+pub mod parallel;
 pub mod persist;
 pub mod session;
 pub mod vectors;
@@ -15,6 +16,7 @@ use crate::search::{
 use crate::timing::Timer;
 use anyhow::Result;
 use bm25::Bm25Index;
+use parallel::worker_count;
 use std::time::{Duration, Instant};
 use vectors::VectorIndex;
 
@@ -34,12 +36,6 @@ pub struct BuildTiming {
     pub vectors: Duration,
     pub calls: usize,
     pub chunks: usize,
-}
-
-/// How many workers to use: one per core, but never more than there is work for.
-pub(crate) fn worker_count(items: usize) -> usize {
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-    cores.min(items).max(1)
 }
 
 /// Cut `plan` into at most `workers` contiguous ranges of roughly equal chunk
@@ -128,46 +124,31 @@ impl SearchIndex {
     pub fn build_lexical(
         files: &std::collections::BTreeMap<String, codec::FileEntry>,
         config: &Config,
-    ) -> Bm25Index {
+    ) -> Result<Bm25Index> {
         let plan: Vec<(&str, &[codec::StoredChunk])> = files
             .iter()
             .map(|(key, entry)| (key.as_str(), entry.chunks.as_slice()))
             .collect();
         let workers = worker_count(plan.len()).min(LEXICAL_WORKERS);
         if workers <= 1 {
-            return Self::build_lexical_serial(&plan, config);
+            return Ok(Self::build_lexical_serial(&plan, config));
         }
-        // Contiguous ranges keep document order, which the merge relies on.
-        // They are cut by chunk count rather than file count: a file holds
-        // anywhere from one chunk to hundreds, so equal-sized file slices are
-        // wildly unequal work — which measured as *slower* than one thread.
+        // Cut by chunk count rather than file count: a file holds anywhere from
+        // one chunk to hundreds, so equal-sized file slices are wildly unequal
+        // work — which measured as *slower* than one thread. The ranges are
+        // contiguous, which is what the merge needs: it offsets each part's
+        // document ids by the parts before it.
         let ranges = balanced_ranges(&plan, workers);
-        // Two loops, not one: spawning and joining in the same iterator step
-        // runs the workers one after another, which measured three times slower
-        // than a single thread. Every handle is spawned before any is joined.
-        let mut parts: Vec<Bm25Index> = Vec::with_capacity(ranges.len());
-        std::thread::scope(|scope| {
-            let mut handles = Vec::with_capacity(ranges.len());
-            for (start, end) in &ranges {
-                let slice = &plan[*start..*end];
-                handles.push(scope.spawn(move || Self::build_lexical_serial(slice, config)));
-            }
-            // Join only after every handle exists: joining inside the spawn
-            // loop runs the workers one at a time, which measured three times
-            // slower than a single thread.
-            for handle in handles {
-                if let Ok(part) = handle.join() {
-                    parts.push(part);
-                }
-            }
-        });
-
-        let merged = if parts.len() == ranges.len() {
-            Bm25Index::merge(parts, config.bm25).ok()
-        } else {
-            None
-        };
-        merged.unwrap_or_else(|| Self::build_lexical_serial(&plan, config))
+        let parts = parallel::map_parallel(
+            &ranges,
+            ranges.len(),
+            || (),
+            |(), _, range| Ok(Self::build_lexical_serial(&plan[range.0..range.1], config)),
+        )?;
+        // A term dictionary that cannot be merged is not fatal: tokenize the
+        // corpus again, serially, which is a cold start and not a failure.
+        Ok(Bm25Index::merge(parts, config.bm25)
+            .unwrap_or_else(|| Self::build_lexical_serial(&plan, config)))
     }
 
     /// The serial build, and the unit every worker above builds.
@@ -811,7 +792,7 @@ mod fixtures {
                 .push(stored_of(&chunks[position]));
             flat.extend_from_slice(&embeddings[position]);
         }
-        let lexical = SearchIndex::build_lexical(&files, &config);
+        let lexical = SearchIndex::build_lexical(&files, &config).unwrap();
         let ordered: Vec<Chunk> = order
             .into_iter()
             .map(|position| chunks[position].clone())

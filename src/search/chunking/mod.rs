@@ -140,7 +140,7 @@ pub(crate) fn header_start(line_starts: &[usize], content: &str, byte_start: usi
     start
 }
 
-/// [`header_start`] for a caller that has no line-start index of its own.
+/// `header_start` for a caller that has no line-start index of its own.
 pub fn include_leading_header(content: &str, byte_start: usize) -> usize {
     header_start(&line_starts(content), content, byte_start)
 }
