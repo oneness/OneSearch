@@ -29,6 +29,7 @@ pub use corpus::Corpus;
 pub use snapshot::{cache_path, clear};
 
 use super::bm25::Bm25Index;
+use super::entry_key::EntryKey;
 use super::{codec, SearchIndex};
 use crate::search::config::Config;
 use crate::search::types::Chunk;
@@ -49,8 +50,9 @@ pub struct Stats {
     /// empty entry: recording the version is what stops every later run from
     /// re-reading them.
     pub unreadable: usize,
-    /// Tracked files skipped for size — see [`MAX_FILE_BYTES`]. Reported because
-    /// the alternative is a file that is silently absent from every search.
+    /// Tracked files skipped for size or because they are symlinks — see
+    /// [`MAX_FILE_BYTES`]. Reported because the alternative is a file that is
+    /// silently absent from every search.
     pub skipped: usize,
 }
 
@@ -74,9 +76,6 @@ fn must_write(stats: &Stats, rebuilt_lexical: bool, snapshot_exists: bool) -> bo
 /// this size would dominate the index for no retrieval benefit.
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 
-/// Key prefix for session chunks; everything else is a code path.
-pub(crate) const SESSION_PREFIX: &str = "session/";
-
 /// What the lexical index was built from that the chunks alone do not record.
 /// Path terms and emphasis both change which terms exist, so a stored index is
 /// only reusable when these match; the rest of the BM25 parameters affect
@@ -88,11 +87,10 @@ fn lexical_policy(config: &Config) -> String {
     )
 }
 
-fn to_chunk(key: &str, stored: codec::StoredChunk) -> Chunk {
-    let (source_type, file_path) = super::split_key(key);
+fn to_chunk(key: &EntryKey, stored: codec::StoredChunk) -> Chunk {
     Chunk {
-        file_path: file_path.to_owned(),
-        source_type,
+        file_path: key.display_path().to_owned(),
+        source_type: key.source_type(),
         content: stored.content,
         start_line: stored.start_line,
         end_line: stored.end_line,
@@ -202,7 +200,7 @@ fn restore_lexical(
 
 /// Move the built entries into the in-memory index the caller searches.
 fn into_index(
-    files: BTreeMap<String, codec::FileEntry>,
+    files: BTreeMap<EntryKey, codec::FileEntry>,
     lexical: Bm25Index,
     config: Config,
 ) -> Result<SearchIndex> {
@@ -654,6 +652,112 @@ mod tests {
             .chunks
             .iter()
             .all(|chunk| chunk.file_path != "huge.rs"));
+        let _ = fs::remove_file(path);
+    }
+
+    /// A tracked `session/foo.rs` used to collide with the session-log key
+    /// `foo.rs`: the string prefix decided the source type, so one entry
+    /// overwrote the other. Keys are tagged now, so both survive as what they
+    /// are — and the code chunk is invisible to `--filter session`.
+    #[test]
+    fn a_tracked_session_directory_is_code_not_session() {
+        let root = tempdir().unwrap();
+        let code = root.path().join("session/notes.rs");
+        fs::create_dir_all(code.parent().unwrap()).unwrap();
+        fs::write(&code, "pub struct SessionDirMarker;\n").unwrap();
+        test_support::repo_with(root.path(), &["session/notes.rs"]);
+        let sessions = root.path().join(".oneloop/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join("notes.rs.jsonl"),
+            "{\"message\":{\"User\":{\"content\":\"log marker\"}}}\n",
+        )
+        .unwrap();
+        let path = cache_path(&Corpus::checkout(root.path()));
+
+        let (index, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        assert_eq!((stats.rebuilt, stats.deleted), (2, 0));
+        let code_chunk = index
+            .chunks
+            .iter()
+            .find(|chunk| chunk.content.contains("SessionDirMarker"))
+            .expect("the tracked file is indexed");
+        assert_eq!(code_chunk.file_path, "session/notes.rs");
+        assert_eq!(code_chunk.source_type, SourceType::Code);
+        assert!(index
+            .chunks
+            .iter()
+            .any(|chunk| chunk.source_type == SourceType::Session));
+
+        let code_only = index.search("SessionDirMarker", 5, Filter::Code).unwrap();
+        assert_eq!(code_only.len(), 1, "a code query finds the code file");
+        let session = index
+            .search("SessionDirMarker", 5, Filter::Session)
+            .unwrap();
+        assert!(
+            session
+                .iter()
+                .all(|hit| hit.chunk.source_type == SourceType::Session),
+            "a session query never returns the code chunk"
+        );
+        let _ = fs::remove_file(path);
+    }
+
+    /// Two session directories holding the same file name used to overwrite
+    /// each other in the snapshot map. The collision is now an error.
+    #[test]
+    fn duplicate_session_log_names_are_rejected() {
+        let root = tempdir().unwrap();
+        let one = root.path().join("one");
+        let two = root.path().join("two");
+        for dir in [&one, &two] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(
+                dir.join("day.jsonl"),
+                "{\"message\":{\"User\":{\"content\":\"x\"}}}\n",
+            )
+            .unwrap();
+        }
+        let corpus = Corpus {
+            code: None,
+            sessions: vec![one, two],
+        };
+        let error = match refresh(&corpus) {
+            Ok(_) => panic!("duplicate session names must fail"),
+            Err(error) => error.to_string(),
+        };
+        assert!(
+            error.contains("duplicate session log name: day.jsonl"),
+            "{error}"
+        );
+    }
+
+    /// A tracked symlink used to be followed: the target's bytes were indexed
+    /// under the link's path, pulling files from outside the checkout into the
+    /// snapshot. It is now counted as skipped, like an oversized file.
+    #[cfg(unix)]
+    #[test]
+    fn a_tracked_symlink_is_skipped_not_followed() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempdir().unwrap();
+        let outside = root.path().join("outside.txt");
+        fs::write(&outside, "OUTSIDE_MARKER\n").unwrap();
+        let link = root.path().join("src/leak.txt");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(&outside, &link).unwrap();
+        fs::write(root.path().join("kept.rs"), "pub struct Kept;\n").unwrap();
+        test_support::repo_with(root.path(), &["src/leak.txt", "kept.rs"]);
+        fs::create_dir_all(root.path().join(".oneloop/sessions")).unwrap();
+        let path = cache_path(&Corpus::checkout(root.path()));
+
+        let (index, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        assert_eq!(stats.skipped, 1, "the symlink is counted");
+        assert_eq!(stats.rebuilt, 1);
+        assert!(index
+            .chunks
+            .iter()
+            .all(|chunk| !chunk.content.contains("OUTSIDE_MARKER")));
         let _ = fs::remove_file(path);
     }
 }

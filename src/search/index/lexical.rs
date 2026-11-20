@@ -8,8 +8,8 @@
 
 use super::bm25::Bm25Index;
 use super::codec;
+use super::entry_key::EntryKey;
 use super::parallel::{self, worker_count};
-use super::split_key;
 use crate::search::config::Config;
 use crate::search::types::SourceType;
 use anyhow::Result;
@@ -25,12 +25,12 @@ const LEXICAL_WORKERS: usize = 8;
 /// This is the expensive part of a cold start, and the only part a snapshot
 /// cannot reconstruct without re-tokenizing.
 pub(crate) fn build(
-    files: &BTreeMap<String, codec::FileEntry>,
+    files: &BTreeMap<EntryKey, codec::FileEntry>,
     config: &Config,
 ) -> Result<Bm25Index> {
-    let plan: Vec<(&str, &[codec::StoredChunk])> = files
+    let plan: Vec<(&EntryKey, &[codec::StoredChunk])> = files
         .iter()
-        .map(|(key, entry)| (key.as_str(), entry.chunks.as_slice()))
+        .map(|(key, entry)| (key, entry.chunks.as_slice()))
         .collect();
     let workers = worker_count(plan.len()).min(LEXICAL_WORKERS);
     if workers <= 1 {
@@ -56,7 +56,10 @@ pub(crate) fn build(
 /// Cut `plan` into at most `workers` contiguous ranges of roughly equal chunk
 /// count. Contiguity is required because the merge offsets document ids by the
 /// parts before it, and documents are numbered in plan order.
-fn balanced_ranges(plan: &[(&str, &[codec::StoredChunk])], workers: usize) -> Vec<(usize, usize)> {
+fn balanced_ranges(
+    plan: &[(&EntryKey, &[codec::StoredChunk])],
+    workers: usize,
+) -> Vec<(usize, usize)> {
     let total: usize = plan.iter().map(|(_, chunks)| chunks.len()).sum();
     let target = total.div_ceil(workers.max(1)).max(1);
     let mut ranges = Vec::with_capacity(workers);
@@ -77,14 +80,18 @@ fn balanced_ranges(plan: &[(&str, &[codec::StoredChunk])], workers: usize) -> Ve
 }
 
 /// The serial build, and the unit every worker above builds.
-fn build_serial(plan: &[(&str, &[codec::StoredChunk])], config: &Config) -> Bm25Index {
+fn build_serial(plan: &[(&EntryKey, &[codec::StoredChunk])], config: &Config) -> Bm25Index {
     let mut lexical = Bm25Index::with_params(config.bm25);
     let mut id = 0;
     for (key, chunks) in plan {
-        let (source_type, file_path) = split_key(key);
+        let file_path = key.display_path();
         for stored in *chunks {
-            let text =
-                lexical_text_parts(config.path_terms, file_path, source_type, &stored.content);
+            let text = lexical_text_parts(
+                config.path_terms,
+                file_path,
+                key.source_type(),
+                &stored.content,
+            );
             lexical.add(id, &text);
             id += 1;
         }

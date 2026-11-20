@@ -58,6 +58,7 @@ src/search/index/bm25/tokenize.rs  identifier-aware tokenizer; its output is wha
 src/search/index/vectors.rs     flat row-major buffer, exact cosine scan
 src/search/index/parallel.rs    the one spawn-join over every core: worker count, ordered results
 src/search/index/codec.rs       the binary snapshot format: encode/decode
+src/search/index/entry_key.rs   tagged snapshot key: code path or session name; path containment
 src/search/index/codec/io.rs    the snapshot as a file: atomic write, owner-only mode
 src/search/index/persist/mod.rs      the refresh: reuse, rebuild, restore, write, search
 src/search/index/persist/build.rs    the per-file half: walk, reuse, read, chunk, embed
@@ -87,7 +88,7 @@ session chunk chars 500
 embedding dimensions 256
 embedding model minishlab/potion-code-16M-v2
 snapshot magic ONSEARCH
-snapshot format version 3
+snapshot format version 4
 rrf k 60
 alpha symbol 0.3
 alpha natural language 0.4
@@ -107,8 +108,11 @@ to agree with the code.
 
 - **Walk.** `git ls-files --cached -z` for tracked files only, `.oneloop/`
   skipped (it holds sessions and caches, never source), files over the size cap
-  skipped, paths sorted. Untracked and ignored files are invisible: this is a
-  search over the repository, not over the directory.
+  and symlinks skipped, paths sorted. A symlink is tracked as a link, not as the
+  bytes at its target: following one would index files outside the checkout
+  under the link's path. Skipped files are counted in the `index` summary.
+  Untracked and ignored files are invisible: this is a search over the
+  repository, not over the directory.
 - **Reuse.** A file's key is its repository-relative path; its version is
   `(size, mtime_ns)`. Unchanged files keep their chunks, their vectors and their
   position. Changed files are re-chunked and re-embedded; keys that disappear
@@ -118,7 +122,11 @@ to agree with the code.
 - **Snapshot** (`index/codec.rs`). Length-prefixed little-endian: magic, format
   version, configuration hash, root, then one record per file (key, size, mtime,
   chunks, embeddings), then a BLAKE3 checksum over the body. Written atomically.
-  `Chunk.file_path` is not stored: it always equals the key. Embeddings are one
+  `Chunk.file_path` is not stored: it always equals the tagged key's path.
+  A key is `Code(path)` or `Session(name)`, written as a one-byte tag: a tracked
+  `session/` directory is code, never a session. Session names must be unique
+  across the configured directories; a collision is an error, not an overwrite.
+  Embeddings are one
   flat row-major `f32` buffer per file, adopted by the in-memory index without a
   copy.
 - **Cache identity**, two layers. The *filename* is `blake3(corpus identity).osb`

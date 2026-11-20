@@ -1,6 +1,7 @@
 pub mod bm25;
 pub mod code;
 pub mod codec;
+pub mod entry_key;
 pub mod lexical;
 pub mod parallel;
 pub mod persist;
@@ -12,11 +13,12 @@ use crate::search::{
     embed,
     filter::Filter,
     ranking,
-    types::{Chunk, ExplainedResult, MatchType, SearchResult, SourceType},
+    types::{Chunk, ExplainedResult, MatchType, SearchResult},
 };
 use crate::timing::Timer;
 use anyhow::Result;
 use bm25::Bm25Index;
+use entry_key::EntryKey;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 use vectors::VectorIndex;
@@ -37,15 +39,6 @@ pub(crate) struct BuildTiming {
     pub vectors: Duration,
     pub calls: usize,
     pub chunks: usize,
-}
-
-/// Split a snapshot key into the chunk identity it encodes. Session entries are
-/// stored under a prefix so one map can hold both sources.
-pub(crate) fn split_key(key: &str) -> (SourceType, &str) {
-    match key.strip_prefix(persist::SESSION_PREFIX) {
-        Some(name) => (SourceType::Session, name),
-        None => (SourceType::Code, key),
-    }
 }
 
 /// One chunk's rank in each retrieval half, for the diagnostic that prints where
@@ -96,7 +89,7 @@ impl SearchIndex {
     /// path terms are in [`lexical`]; this is the named entry point the rest of
     /// the crate calls.
     pub fn build_lexical(
-        files: &BTreeMap<String, codec::FileEntry>,
+        files: &BTreeMap<EntryKey, codec::FileEntry>,
         config: &Config,
     ) -> Result<Bm25Index> {
         lexical::build(files, config)
@@ -338,6 +331,7 @@ impl SearchIndex {
 #[cfg(test)]
 mod related_tests {
     use super::*;
+    use crate::search::types::SourceType;
 
     /// A unit vector on one axis.
     fn axis(index: usize) -> Vec<f32> {
@@ -483,13 +477,16 @@ mod related_tests {
             ],
             vec![axis(0), near(0), near(1)],
         );
-        // Chunks are stored in key order, so the session log named `day.jsonl`
-        // is document 0 only because `session/day.jsonl` sorts first.
-        assert_eq!(index.chunks[0].file_path, "day.jsonl");
-        let sessions = index.find_related(0, 10, Filter::Session).unwrap();
+        // Chunks are stored in key order: code before sessions, then by path.
+        let seed = index
+            .chunks
+            .iter()
+            .position(|chunk| chunk.file_path == "day.jsonl")
+            .unwrap();
+        let sessions = index.find_related(seed, 10, Filter::Session).unwrap();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].chunk.file_path, "other.jsonl");
-        let code = index.find_related(0, 10, Filter::Code).unwrap();
+        let code = index.find_related(seed, 10, Filter::Code).unwrap();
         assert_eq!(code.len(), 1);
         assert_eq!(code[0].chunk.file_path, "src/main.rs");
     }
@@ -511,6 +508,7 @@ mod related_tests {
 #[cfg(test)]
 mod path_term_tests {
     use super::*;
+    use crate::search::types::SourceType;
     #[test]
     fn code_results_keep_repository_relative_paths() {
         let content = "pub fn example() {}\n";
@@ -552,8 +550,7 @@ mod path_term_tests {
             super::fixtures::index_of(chunks.clone(), unit_embeddings(chunks.len()), config)
         };
         // The chunks come back whole either way; only the postings differ. They
-        // arrive in key order, so `session/day.jsonl` is document 0 and the code
-        // chunk is 1.
+        // arrive in key order: code before sessions.
         let paths = |index: &SearchIndex| -> Vec<String> {
             let mut paths: Vec<String> = index
                 .chunks
@@ -576,7 +573,7 @@ mod path_term_tests {
                 .iter()
                 .map(|(id, _)| *id)
                 .collect::<Vec<_>>(),
-            vec![1],
+            vec![0],
             "the code chunk, found by its path terms"
         );
         // The session chunk is still not found by its directory-less path.
@@ -594,14 +591,15 @@ mod path_term_tests {
 #[cfg(test)]
 mod fixtures {
     use super::*;
+    use crate::search::types::SourceType;
     use std::collections::BTreeMap;
 
-    /// The snapshot key a chunk is stored under: session chunks carry a prefix,
-    /// so one map can hold both sources.
-    fn key_of(chunk: &Chunk) -> String {
+    fn key_of(chunk: &Chunk) -> EntryKey {
         match chunk.source_type {
-            SourceType::Code => chunk.file_path.clone(),
-            SourceType::Session => format!("{}{}", persist::SESSION_PREFIX, chunk.file_path),
+            SourceType::Code => EntryKey::code(chunk.file_path.clone()),
+            SourceType::Session => {
+                EntryKey::session(std::path::Path::new(&chunk.file_path)).unwrap()
+            }
         }
     }
 
@@ -625,11 +623,12 @@ mod fixtures {
                 .cmp(&key_of(&chunks[*right]))
                 .then(left.cmp(right))
         });
-        let mut files: BTreeMap<String, codec::FileEntry> = BTreeMap::new();
+        let mut files: BTreeMap<EntryKey, codec::FileEntry> = BTreeMap::new();
         let mut flat: Vec<f32> = Vec::with_capacity(chunks.len() * codec::EMBEDDING_DIM);
         for &position in &order {
+            let key = key_of(&chunks[position]);
             files
-                .entry(key_of(&chunks[position]))
+                .entry(key)
                 .or_default()
                 .chunks
                 .push(persist::stored(chunks[position].clone()));

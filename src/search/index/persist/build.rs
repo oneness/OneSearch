@@ -8,13 +8,13 @@
 //! index — lives in the parent module, so "how one file is built" reads apart
 //! from "how a corpus is refreshed".
 
-use super::{stored, Stats, MAX_FILE_BYTES, SESSION_PREFIX};
+use super::{stored, Stats, MAX_FILE_BYTES};
 use crate::progress::Progress;
 use crate::search::chunking;
 use crate::search::config::Config;
 use crate::search::embed;
+use crate::search::index::entry_key::EntryKey;
 use crate::search::index::parallel::worker_count;
-use crate::search::index::split_key;
 use crate::search::index::{code, codec, parallel, session};
 use crate::search::types::Chunk;
 use crate::timing::{Accrue, Timer};
@@ -33,7 +33,7 @@ const EMBED_WORKERS: usize = 8;
 
 /// A file that needs re-chunking, held between classification and the workers.
 struct Pending {
-    key: String,
+    key: EntryKey,
     path: PathBuf,
     size: u64,
     mtime_ns: u128,
@@ -124,8 +124,8 @@ fn embed_together(
 
 /// The previous snapshot's entry for `key`, when the file is unchanged.
 fn reusable(
-    old: &mut BTreeMap<String, codec::FileEntry>,
-    key: &str,
+    old: &mut BTreeMap<EntryKey, codec::FileEntry>,
+    key: &EntryKey,
     (size, mtime_ns): (u64, u128),
 ) -> Option<codec::FileEntry> {
     let entry = old.remove(key)?;
@@ -139,15 +139,15 @@ pub(super) struct Build {
     pub(super) config: Config,
     /// Entries from the previous snapshot, with every reused key removed: what
     /// is left once both halves are done is the set of deleted files.
-    pub(super) old: BTreeMap<String, codec::FileEntry>,
-    pub(super) files: BTreeMap<String, codec::FileEntry>,
+    pub(super) old: BTreeMap<EntryKey, codec::FileEntry>,
+    pub(super) files: BTreeMap<EntryKey, codec::FileEntry>,
     pub(super) stats: Stats,
     walk: Accrue,
     read: Accrue,
 }
 
 impl Build {
-    pub(super) fn new(config: Config, old: BTreeMap<String, codec::FileEntry>) -> Self {
+    pub(super) fn new(config: Config, old: BTreeMap<EntryKey, codec::FileEntry>) -> Self {
         let (walk, read) = (
             Accrue::new("walk", config.timing),
             Accrue::new("read+chunk", config.timing),
@@ -171,10 +171,15 @@ impl Build {
         // handed to the workers.
         let mut pending: Vec<Pending> = Vec::new();
         for file in tracked {
-            let Ok(metadata) = fs::metadata(&file) else {
+            // `symlink_metadata` does not follow links. Git tracks a symlink as
+            // a link, not as the bytes at its target: reading through one would
+            // index files outside the checkout (and report them under the
+            // link's path). Count it as skipped, as with an oversized file.
+            let Ok(metadata) = fs::symlink_metadata(&file) else {
                 continue;
             };
             if !metadata.is_file() {
+                self.stats.skipped += 1;
                 continue;
             }
             // Counted, not just dropped: a tracked file that is over the cap is
@@ -184,7 +189,7 @@ impl Build {
                 self.stats.skipped += 1;
                 continue;
             }
-            let key = file.strip_prefix(root)?.to_string_lossy().into_owned();
+            let key = EntryKey::code(file.strip_prefix(root)?.to_string_lossy());
             let stamp = stamp(&metadata);
             if let Some(entry) = reusable(&mut self.old, &key, stamp) {
                 self.files.insert(key, entry);
@@ -217,7 +222,7 @@ impl Build {
                 worker_count(pending.len()),
                 || chunking::Chunker::new(chunk_chars),
                 |chunker, _, item| match fs::read_to_string(&item.path) {
-                    Ok(content) => chunker.chunk(&content, &item.key).map(Some),
+                    Ok(content) => chunker.chunk(&content, item.key.display_path()).map(Some),
                     Err(_) => Ok(None),
                 },
             )
@@ -253,10 +258,15 @@ impl Build {
         let paths = self.walk.time(|| session::paths(dir))?;
         let mut pending: Vec<Pending> = Vec::new();
         for file in paths {
-            let Some(name) = file.file_name() else {
-                continue;
-            };
-            let key = format!("{SESSION_PREFIX}{}", name.to_string_lossy());
+            let key = EntryKey::session(&file)?;
+            // Two session directories may hold the same file name. The name is
+            // the key a reader sees, so one cannot stand in for the other; fail
+            // rather than silently drop a log.
+            anyhow::ensure!(
+                !self.files.contains_key(&key),
+                "duplicate session log name: {}",
+                key.display_path()
+            );
             // A log can be rotated away between the listing and this `stat`; one
             // that has gone is simply not indexed, not a failed run.
             let Ok(stamp) = fingerprint(&file) else {
@@ -281,10 +291,7 @@ impl Build {
                 worker_count(pending.len()),
                 || (),
                 |(), _, item| {
-                    // The snapshot key is `session/<file name>`; the chunk
-                    // records the file name, which is what a reader sees.
-                    let (_, display) = split_key(&item.key);
-                    session::read_chunks(&item.path, display, code_root).map(Some)
+                    session::read_chunks(&item.path, item.key.display_path(), code_root).map(Some)
                 },
             )
         })?;

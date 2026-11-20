@@ -199,9 +199,10 @@ fn run_related(
 
 /// The line `index` prints: what the build did, and where the snapshot is.
 ///
-/// Separate from the command so the wording can be read and tested. It is also
-/// the only report of a file that was skipped — a tracked file over the size cap
-/// is in no search at all — so a build that quietly loses one must say so here.
+/// Separate from the command so the wording can be read and tested. It is the
+/// only report of a file that was skipped — a tracked file over the size cap or
+/// a symlink is in no search at all — so a build that quietly loses one must say
+/// so here.
 fn build_summary(
     chunks: usize,
     seconds: f64,
@@ -216,7 +217,7 @@ fn build_summary(
     let skipped = if stats.skipped == 0 {
         String::new()
     } else {
-        format!(", skipped {} over the size cap", stats.skipped)
+        format!(", skipped {} (size or symlink)", stats.skipped)
     };
     let cache = cache.display();
     let (reused, rebuilt, deleted) = (stats.reused, stats.rebuilt, stats.deleted);
@@ -396,7 +397,7 @@ mod tests {
         assert_eq!(
             build_summary(10, 1.234, &noisy, std::path::Path::new("/cache/s.osb")),
             "Indexed 10 chunks in 1.23s (reused 3 files, rebuilt 1, deleted 2, unreadable 1, \
-             skipped 4 over the size cap); cache: /cache/s.osb"
+             skipped 4 (size or symlink)); cache: /cache/s.osb"
         );
     }
 

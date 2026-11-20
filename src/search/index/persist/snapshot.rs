@@ -11,6 +11,7 @@ use crate::search::config::Config;
 use crate::search::embed;
 use crate::search::index::bm25::Bm25Index;
 use crate::search::index::codec;
+use crate::search::index::entry_key::EntryKey;
 use crate::timing::Timer;
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
@@ -179,7 +180,7 @@ impl SnapshotId {
 
     pub(super) fn write(
         &self,
-        files: &BTreeMap<String, codec::FileEntry>,
+        files: &BTreeMap<EntryKey, codec::FileEntry>,
         lexical: &Bm25Index,
         config: &Config,
     ) -> Result<()> {

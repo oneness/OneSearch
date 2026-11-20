@@ -1,3 +1,4 @@
+use crate::search::index::entry_key::EntryKey;
 use crate::search::types::{Chunk, SourceType};
 use anyhow::{Context, Result};
 use serde_json::Value;
@@ -205,9 +206,9 @@ fn indexed_by_the_code_corpus(result: &Value, code_root: Option<&Path>, cursor: 
     if path.as_os_str().is_empty() {
         return true;
     }
-    // A relative path resolves against the working directory, which for a
-    // session log is the repository it was recorded in.
-    !path.is_absolute() || path.starts_with(root)
+    // The shared containment rule: a relative path is recorded against the
+    // working directory the log was written in, so it is inside by definition.
+    !path.is_absolute() || EntryKey::within_root(path, root)
 }
 
 /// A `User` or `Assistant` record's prose. `Assistant.content` only: its

@@ -16,6 +16,7 @@ mod io;
 pub use io::{read, write};
 
 use super::bm25::Bm25Snapshot;
+use super::entry_key::EntryKey;
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -29,7 +30,7 @@ use std::path::{Path, PathBuf};
 /// which read like a version beside a version field that said something else.
 pub const MAGIC: &[u8; 8] = b"ONSEARCH";
 /// Bump whenever the record layout or the meaning of a stored field changes.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 pub const EMBEDDING_DIM: usize = 256;
 const CHECKSUM_BYTES: usize = 32;
 
@@ -57,7 +58,7 @@ pub struct StoredChunk {
 pub struct Snapshot {
     pub config_hash: u64,
     pub root: PathBuf,
-    pub files: BTreeMap<String, FileEntry>,
+    pub files: BTreeMap<EntryKey, FileEntry>,
     /// The lexical index, when the snapshot carries one. `policy` names the
     /// settings it was built under, because those change which terms exist and
     /// so cannot be recovered from the chunks; a policy mismatch means rebuild.
@@ -205,7 +206,7 @@ impl<'a> Cursor<'a> {
 pub fn encode(
     config_hash: u64,
     root: &Path,
-    files: &BTreeMap<String, FileEntry>,
+    files: &BTreeMap<EntryKey, FileEntry>,
     lexical: Option<&LexicalRecord>,
     out: &mut Vec<u8>,
 ) {
@@ -215,7 +216,9 @@ pub fn encode(
     put_str(out, &root.to_string_lossy());
     put_u32(out, files.len() as u32);
     for (key, entry) in files {
-        put_str(out, key);
+        let (tag, path) = key.encode();
+        out.push(tag);
+        put_str(out, path);
         put_u64(out, entry.size);
         out.extend_from_slice(&entry.mtime_ns.to_le_bytes());
         put_u32(out, entry.chunks.len() as u32);
@@ -290,7 +293,8 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
     cursor.ensure_count_fits(file_count, 32)?;
     let mut files = BTreeMap::new();
     for _ in 0..file_count {
-        let key = cursor.string()?;
+        let key = EntryKey::decode(cursor.u8()?, cursor.string()?)
+            .context("decoding snapshot entry key")?;
         let size = cursor.u64()?;
         let mtime_ns = cursor.u128()?;
         let chunk_count = cursor.u32()? as usize;
@@ -409,10 +413,10 @@ mod tests {
     use super::*;
     use crate::search::index::bm25::Bm25Index;
 
-    fn sample() -> (u64, PathBuf, BTreeMap<String, FileEntry>) {
+    fn sample() -> (u64, PathBuf, BTreeMap<EntryKey, FileEntry>) {
         let mut files = BTreeMap::new();
         files.insert(
-            "src/lib.rs".to_string(),
+            EntryKey::code("src/lib.rs"),
             FileEntry {
                 size: 42,
                 mtime_ns: 1_700_000_000_000_000_001,
@@ -427,7 +431,7 @@ mod tests {
             },
         );
         files.insert(
-            "session/day.jsonl".to_string(),
+            EntryKey::session(Path::new("session/day.jsonl")).unwrap(),
             FileEntry {
                 size: 7,
                 mtime_ns: 1,
@@ -459,7 +463,7 @@ mod tests {
         // Keep the deliberately malformed count from being interpreted as a
         // plausible empty-vector file record after consuming the next fields.
         let (config_hash, root, mut files) = sample();
-        files.remove("session/day.jsonl");
+        files.remove(&EntryKey::session(Path::new("session/day.jsonl")).unwrap());
         let mut bytes = Vec::new();
         encode(config_hash, &root, &files, None, &mut bytes);
         let root_len = root.to_string_lossy().len();
@@ -470,7 +474,7 @@ mod tests {
         assert!(decode(&bad_file_count).is_err());
 
         let key_len = "src/lib.rs".len();
-        let chunk_count_offset = file_count_offset + 4 + 4 + key_len + 8 + 16;
+        let chunk_count_offset = file_count_offset + 4 + 1 + 4 + key_len + 8 + 16;
         let mut bad_chunk_count = bytes.clone();
         write_u32_at(&mut bad_chunk_count, chunk_count_offset, u32::MAX);
         rewrite_checksum(&mut bad_chunk_count);
@@ -520,14 +524,14 @@ mod tests {
         let decoded = decode(&bytes).unwrap();
         assert_eq!(decoded.config_hash, 99);
         assert_eq!(decoded.root, PathBuf::from("/tmp/repo"));
-        let entry = &decoded.files["src/lib.rs"];
+        let entry = &decoded.files[&EntryKey::code("src/lib.rs")];
         assert_eq!(entry.size, 42);
         assert_eq!(entry.mtime_ns, 1_700_000_000_000_000_001);
         assert_eq!(entry.chunks[0].content, "fn main() {}");
         assert_eq!(entry.chunks[0].language.as_deref(), Some("rs"));
         assert_eq!(entry.vector(0).len(), EMBEDDING_DIM);
         assert!(entry.is_consistent());
-        let session = &decoded.files["session/day.jsonl"];
+        let session = &decoded.files[&EntryKey::session(Path::new("session/day.jsonl")).unwrap()];
         assert!(session.chunks[0].language.is_none());
         assert_eq!(session.vector_count(), 1);
         assert!(session.is_consistent());
@@ -541,7 +545,7 @@ mod tests {
             let (config_hash, root, _) = sample();
             let mut files = BTreeMap::new();
             files.insert(
-                "src/lib.rs".to_string(),
+                EntryKey::code("src/lib.rs"),
                 FileEntry {
                     size: 1,
                     mtime_ns: 1,

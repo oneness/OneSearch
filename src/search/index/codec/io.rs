@@ -8,7 +8,7 @@
 //! session conversation, so a cache every account can read would expose a
 //! conversation the log showed to one person.
 
-use super::{decode, encode, FileEntry, LexicalRecord, Snapshot};
+use super::{decode, encode, EntryKey, FileEntry, LexicalRecord, Snapshot};
 use anyhow::{Context, Result};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -24,7 +24,7 @@ pub fn write(
     path: &Path,
     config_hash: u64,
     root: &Path,
-    files: &BTreeMap<String, FileEntry>,
+    files: &BTreeMap<EntryKey, FileEntry>,
     lexical: Option<&LexicalRecord>,
 ) -> Result<()> {
     let mut bytes = Vec::with_capacity(1 << 20);
@@ -90,14 +90,15 @@ pub fn read(path: &Path) -> Result<Snapshot> {
 mod tests {
     use super::*;
     use crate::search::index::codec::{StoredChunk, EMBEDDING_DIM};
+    use crate::search::index::entry_key::EntryKey;
     use std::path::PathBuf;
 
     /// The smallest snapshot worth writing: one file, one chunk, one row. This
     /// module is about the file, so the contents only have to be valid.
-    fn sample() -> (u64, PathBuf, BTreeMap<String, FileEntry>) {
+    fn sample() -> (u64, PathBuf, BTreeMap<EntryKey, FileEntry>) {
         let mut files = BTreeMap::new();
         files.insert(
-            "src/lib.rs".to_string(),
+            EntryKey::code("src/lib.rs"),
             FileEntry {
                 size: 1,
                 mtime_ns: 1,
