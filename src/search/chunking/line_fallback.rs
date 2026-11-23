@@ -1,3 +1,5 @@
+//! Byte-safe line chunking for everything the grammars do not cover.
+
 use super::lines;
 use crate::search::types::{Chunk, SourceType};
 

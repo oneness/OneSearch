@@ -1,3 +1,5 @@
+//! The RRF constant, alpha, and symbol-versus-question classification.
+
 pub mod boosting;
 pub mod fusion;
 pub mod penalties;
@@ -10,8 +12,8 @@ pub mod penalties;
 /// deep rank stops contributing, not how the two halves are weighted (that is
 /// [`alpha`]). It is a named constant because `--explain` prints the resulting
 /// contributions, and a reader comparing them needs the same number the code
-/// uses. `docs/mental-model.md` states it, and `tests/mental_model.rs` checks
-/// the two agree.
+/// uses. `docs/mental-model.md` states it, and `./project-map/generate --check`
+/// checks the two agree.
 pub const RRF_K: f32 = 60.0;
 
 /// Semantic/lexical blend. Lexical retrieval is the stronger half on code —

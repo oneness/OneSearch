@@ -13,8 +13,10 @@ compared against it.
 
 How it works end to end — indexing, chunking, embeddings, ranking, sessions,
 and where the cost is — is one page in
-[`docs/mental-model.md`](docs/mental-model.md). Its numbers and module map are
-gated by `tests/mental_model.rs`, so they cannot drift from the code.
+[`docs/mental-model.md`](docs/mental-model.md). It is a one-page map: the
+project map behind it is built by [`./project-map/generate`](project-map/README.md)
+and its citations are checked by `./project-map/generate --check`; the score
+multipliers and grammar list stay gated by `tests/ranking_invariants.rs`.
 
 ## Quick start
 

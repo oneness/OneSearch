@@ -1,3 +1,5 @@
+//! The grammar table and top-level-boundary chunking.
+
 use super::{line_at, line_fallback, lines};
 use crate::search::types::{Chunk, SourceType};
 use anyhow::Result;

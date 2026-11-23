@@ -1,3 +1,5 @@
+//! The exact-symbol scan, the definition boost, and the name-match boost.
+
 use crate::search::chunking::is_comment_line;
 use crate::search::index::bm25;
 use crate::search::types::{Chunk, SourceType};

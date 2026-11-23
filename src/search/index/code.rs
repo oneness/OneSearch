@@ -1,3 +1,5 @@
+//! The `git ls-files` walk, the `.oneloop` skip, and the code corpus.
+
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 

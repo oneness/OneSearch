@@ -1,3 +1,5 @@
+//! Chunk size, the reusable chunker, line spans, and the documentation block.
+
 pub mod line_fallback;
 pub mod tree_sitter;
 

@@ -1,3 +1,5 @@
+//! OneLoop JSONL to session chunks, with per-record-kind resolution.
+
 use crate::search::index::entry_key::EntryKey;
 use crate::search::types::{Chunk, SourceType};
 use anyhow::{Context, Result};

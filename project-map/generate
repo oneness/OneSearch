@@ -1,0 +1,7 @@
+#!/usr/bin/env sh
+# Entry point for the project map. The generator is Rust and reads the
+# `onesearch` library, so the numbers it writes are the ones the code runs,
+# never a regex over the source. The wrapper only locates the checkout.
+set -eu
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+exec cargo run --quiet --manifest-path "$root/Cargo.toml" --bin project-map -- "$@"

@@ -1,3 +1,5 @@
+//! The `SearchIndex`: add chunks, fetch candidates, search, and find related.
+
 pub mod bm25;
 pub mod code;
 pub mod codec;

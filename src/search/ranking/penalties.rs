@@ -1,3 +1,5 @@
+//! The path penalty and the metadata penalty.
+
 use crate::search::types::{Chunk, SourceType};
 
 pub fn multiplier(path: &str) -> f32 {

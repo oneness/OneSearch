@@ -1,72 +1,235 @@
 # OneSearch — Rust Style Guide
 
-This guide adapts the Rust conventions used by OneLoop for OneSearch. The aim
-is clean, idiomatic Rust with explicit error handling and consistent linting.
+This guide defines the coding conventions for OneSearch. The goal is clean,
+idiomatic, functional-leaning Rust that is consistent across the codebase.
+
+OneSearch is a binary with a small library face (`src/lib.rs`) so the tests and
+the `project-map` tool can call it. API-design guidance here is a strong
+recommendation, not a contract: favor simplicity and directness over broad
+reusability, avoid premature generalization, and solve the problem in front of
+you. (After the [Google Rust style guide](https://google.github.io/styleguide/rustguide.html).)
 
 ## References
 
-- [OneLoop Rust Style Guide](https://github.com/) — source conventions adapted here
+- [`README.md`](../README.md) — the tool, its commands, and its configuration
+- [`docs/mental-model.md`](mental-model.md) — how indexing, ranking and the
+  query path fit together; its module map and numbers are generated
+- [`docs/baseline.md`](baseline.md) — the retrieval contract and current numbers
+- [Apollo Rust Best Practices](https://github.com/apollographql/rust-best-practices)
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
 - [Rust Analyzer Style Guide](https://rust-analyzer.github.io/book/contributing/style.html)
 - [Rust Design Patterns](https://rust-unofficial.github.io/patterns/)
 
+---
+
 ## Imports
 
-Group imports in this order: `std`, external crates, then `crate`/`super`.
+Order: `std` → external crates → `crate`/`super`. One module per `use`
+statement: no `::` inside the `{...}` block (`use foo::{a, b}`, never
+`use foo::{bar::Baz}`). (rustfmt's `imports_granularity = "Module"` would
+enforce this, but it is nightly-only and this project pins stable, so it stays a
+review convention.)
 
-## Ownership and borrowing
+```rust
+use std::collections::HashMap;
+use std::path::Path;
 
-- Prefer borrowing over cloning unless ownership transfer is needed.
-- Use `&str` and slices in parameters when ownership is unnecessary.
-- Prefer `.copied()` / `.cloned()` on iterators over explicit clone maps.
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
 
-## Error handling
+use crate::search::index::bm25;
+use crate::search::types::Chunk;
+```
 
-- Add human-readable context at error boundaries with `anyhow::Context`.
-- Propagate errors with `?`; use `bail!` for early errors.
-- Do not use `unwrap()` or `expect()` in production code. Tests may use them.
-- Use `unreachable!()` only when the branch is demonstrably impossible.
+## Ownership & Borrowing
 
-## Iterators and loops
+- **Prefer `&T` over `.clone()`** unless ownership transfer is genuinely needed.
+- Use `&str` / `&[T]` in function parameters, not `String` / `Vec<T>`.
+- Small `Copy` types (≤24 bytes) are fine to pass by value.
+- When you do need to clone, use `.cloned()` / `.copied()` on iterators
+  instead of `.map(|x| x.clone())`.
 
-Prefer iterator chains for straightforward transformations. Use loops where they
-make side effects, early exits, or complex logic clearer; readability wins over
-forcing a chain.
+## Error Handling
 
-## Comments and documentation
+- **`anyhow`** is our error type (this is an application, not a library API).
+- Use `.context("...")` / `.with_context(|| ...)` to add human-readable context
+  at the call site.
+- Use `?` to propagate errors — avoid verbose `match` chains.
+- `bail!("...")` for early returns with a formatted error.
+- **Never** use `unwrap()` / `expect()` outside tests. Use
+  `let Some(x) = ... else { bail!("...") }` or `.with_context(|| ...)?`.
+- `todo!()` is acceptable for stubs; `unreachable!()` when you've proven a branch
+  can't be hit.
 
-- Comments explain why, not what; keep them concise.
-- Document public APIs with `///` comments and modules with `//!` where helpful.
-- Explain any lint suppression locally and narrowly.
+## Iterators & Functional Style
 
-## Formatting and organization
+We lean **functional**. Prefer iterator chains over imperative loops:
 
-- `cargo fmt` is required.
-- Use inline format arguments (for example, `format!("{name}")`).
-- Keep modules focused; consider splitting files that grow beyond roughly 300
-  lines when it improves cohesion.
+```rust
+// ✅ Preferred
+let names: Vec<&str> = items.iter().filter(|i| i.active).map(|i| i.name.as_str()).collect();
 
-## Naming
+// ❌ Avoid
+let mut names = Vec::new();
+for item in &items {
+    if item.active {
+        names.push(item.name.as_str());
+    }
+}
+```
 
-- `snake_case` for functions, variables, modules, and files.
-- `PascalCase` for types and traits.
-- `SCREAMING_SNAKE_CASE` for constants and statics.
-- Boolean names should read as predicates, such as `is_empty` or `has_results`.
+When to use `for` loops instead:
+
+- You need `break`, `continue`, or early `return`.
+- The body is mostly side-effects (I/O, logging).
+- The iterator chain would be harder to read than the loop.
+
+## Comments
+
+Comments and docstrings follow one rule: say why, never what the code already
+says. One sentence preferred, three at most. A self-explanatory name beats a
+comment, and a paragraph belongs in a doc or an issue instead.
+
+- Use `// SAFETY:`, `// PERF:`, `// CONTEXT:` prefixes for specific concerns.
+- `// TODO(#42): description` — always reference an issue.
+
+## Documentation
+
+- `///` doc comments on all public items (functions, structs, enums, traits).
+- Include `# Examples`, `# Errors`, `# Panics` sections where relevant.
+- `//!` at the top of every module. The first line is the module's one-line
+  purpose: `project-map/generate` records it as the module's purpose in the
+  artifact, so it is part of the source's contract, not decoration.
+- `docs/mental-model.md` is a short ASCII map, not an essay: one paragraph, one
+  picture of the path, and `Where to start reading`. Every module, edge or fact
+  it names carries a citation that `./project-map/generate --check` validates
+  against the map from `./project-map/generate`.
+
+## Formatting
+
+- `cargo fmt` is law. No discussion.
+- Inline format args: `format!("{name}")` not `format!("{}", name)`.
+- Collapse single-arm `match` into `if let` or `if` (clippy will catch this).
+
+## Module Organization
+
+- One concern per module. If a file exceeds ~300 lines, consider splitting.
+- Name the file and its leaf module after the primary item inside
+  (`index/codec.rs` holds the snapshot format, not a grab bag).
+- Prefer private modules with explicit `pub use` re-exports.
+- Module file structure:
+  ```
+  src/
+    search.rs            ← the module list; nothing else lives here
+    search/
+      index.rs           ← SearchIndex: candidates, search, related
+      index/
+        bm25.rs          ← BM25 over interned terms, and its stored form
+        codec.rs         ← the binary snapshot format
+        persist.rs       ← the per-file refresh: reuse, rebuild, restore, write
+      ranking.rs         ← RRF constant, alpha, query classification
+      ranking/
+        fusion.rs        ← the two halves fused, boosted, and ordered
+        boosting.rs      ← the exact-symbol scan and the name-match boost
+  ```
+
+### Dependency direction and cycles
+
+Rust modules form a tree of containment; their imports and cross-module paths
+form a separate dependency graph. Keep that graph acyclic, and prefer
+dependencies that point from orchestration toward lower-level, more stable
+responsibilities. Rust permits cycles between modules in one crate; this is a
+project rule, not a compiler requirement. Cargo forbids cycles between packages.
+For example, `search::index` may depend on `search::chunking`, `search::embed`
+and `search::types`; those must not depend back on `search::index`.
+
+- **Avoid cycles.** If two modules need each other, move the shared contract or
+  behavior to a module both can depend on, or revise the boundary. A DAG may
+  have shared dependencies and multiple paths; it does not need to be a tree.
+- **Allow sibling dependencies when they express a real relationship.** Prefer a
+  common lower-level owner for genuinely shared behavior, but do not add a facade
+  or helper solely to avoid one sibling importing another.
+- **Treat `super::` as a path, not a layer rule.** It names the parent module. A
+  child can use it to reach an item owned or deliberately re-exported there; that
+  is not inherently an upward architectural dependency. Keep parent modules
+  primarily organizational: declare submodules and re-export their intended
+  interfaces, while keeping most implementation in leaf modules.
+- **Put shared behavior where its concept is owned.** A mechanism used by
+  several modules belongs in the module that owns the concept, not in its
+  callers.
+
+When adding a dependency, ask whether it points toward a stable lower-level
+responsibility, whether it introduces a cycle, and whether a shared contract
+belongs in a common module. Do not reject a dependency only because the two
+modules are siblings in the filesystem or module tree.
+
+## Environment Variables
+
+All runtime configuration follows the `ONESEARCH_` prefix convention and is read
+once, in `src/search/config.rs`:
+
+```
+ONESEARCH_CHUNK_CHARS        code chunk size (default: 750; part of the cache identity)
+ONESEARCH_MODEL_PATH         a local model directory instead of the Hub repository
+ONESEARCH_PATH_TERMS         index file stem and parent directory (default: on)
+ONESEARCH_ALPHA              semantic/lexical blend (default: 0.3 symbols, 0.4 questions)
+ONESEARCH_MIN_CANDIDATES     candidate depth for questions (default: 50)
+ONESEARCH_SYMBOL_CANDIDATES  candidate depth for exact identifiers (default: 25)
+ONESEARCH_BM25_K1            BM25 saturation (default: 1.2)
+ONESEARCH_BM25_B             BM25 length normalization (default: 0.9)
+ONESEARCH_PLAIN_EMPHASIS     times a plain identifier is counted (default: 3)
+ONESEARCH_QUERY_TF           weight query terms by frequency (default: on)
+ONESEARCH_METADATA_PENALTY   damp launchers and metadata in NL search (default: on)
+ONESEARCH_PROGRESS           draw an indexing progress line (default: on)
+ONESEARCH_TIMING             print cache load/save timings (default: off)
+```
+
+Two more are read outside the query path: `ONESEARCH_CHUNK_DIGEST`, computed at
+build time by `build.rs`, and `ONELOOP_SEARCH_CACHE_DIR`, which names the
+snapshot cache directory — the one `ONELOOP_` name, kept because the wrapper sets
+it.
+
+Every knob is read into a `Config` at startup, so the hot path never touches the
+environment and a test builds a `Config` instead of mutating the process.
 
 ## Clippy
 
-Run Clippy across all targets before committing:
+Run before every commit:
 
 ```sh
 cargo clippy --all-targets -- -D warnings
 ```
 
-Fix warnings rather than silencing them. If an exception is necessary, use a
-narrow `#[expect(clippy::lint_name)]` with a reason. `clippy.toml` permits
-`unwrap()` in tests only; production code must propagate or handle errors.
+The project's `[lints.clippy]` config in `Cargo.toml` denies key lints
+(`unwrap_used`, `redundant_clone`, `uninlined_format_args`, `single_match`, and
+more). Fix warnings, don't silence them. If you must suppress, use
+`#[expect(clippy::lint_name)]` with a comment explaining why.
+
+`unwrap_used` is a restriction lint, so it would otherwise fire in tests too.
+`clippy.toml` sets `allow-unwrap-in-tests = true`, and that file is the only
+place it can go — a `config` table beside the lint in `Cargo.toml` is an unused
+manifest key, silently ignored. Tests unwrap freely: a helper that hits an
+unexpected error should abort rather than pass an `Err` along and report a
+misleading failure. Production code returns a `Result`; `expect()` is denied by
+the same lint.
+
+`--all-targets` is not optional. Without it clippy never compiles the test
+modules, so the tests holding the suite together go unchecked.
 
 ## Testing
 
-- Name tests for the behavior they verify.
-- Keep tests focused, with one primary assertion/behavior per test where practical.
-- Put unit tests alongside the code under `#[cfg(test)] mod tests`.
+- Test names describe behavior: `the_multipliers_are_the_ones_the_ranking_applies()`.
+- One primary assertion per test when practical.
+- `assert_eq!(got, expected)` — expected on the right.
+- Unit tests live beside the code under `#[cfg(test)] mod tests {}`.
+- The retrieval baseline is a contract with golden records (`tests/baseline*`,
+  `docs/baseline.md`); a judged answer that ranks worse than recorded fails the
+  build. Regenerate the goldens only for a deliberate, measured change.
+
+## Naming
+
+- `snake_case` for functions, variables, modules, files.
+- `PascalCase` for types, traits, enums.
+- `SCREAMING_SNAKE_CASE` for constants and statics.
+- Booleans read as assertions: `is_empty`, `has_results`, `path_terms`.
+- Builder / constructor methods: `new`, `from_env`, `with_emphasis`.

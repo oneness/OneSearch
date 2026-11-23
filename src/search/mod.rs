@@ -1,3 +1,5 @@
+//! The module list; nothing else lives here.
+
 pub mod answer;
 pub mod chunking;
 pub mod config;

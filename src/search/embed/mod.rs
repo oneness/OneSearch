@@ -1,3 +1,5 @@
+//! The Model2Vec wrapper: model name, revision pin, and encoding.
+
 use crate::search::index::codec::EMBEDDING_DIM;
 use anyhow::{ensure, Result};
 use model2vec_rs::model::StaticModel;

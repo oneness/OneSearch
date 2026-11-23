@@ -2,6 +2,17 @@
 name = "onesearch"
 version = "0.1.1"
 edition = "2021"
+# `cargo run` must keep choosing the search binary once the project-map tool
+# below adds a second target to the package.
+default-run = "onesearch"
+
+[[bin]]
+name = "onesearch"
+path = "src/main.rs"
+
+[[bin]]
+name = "project-map"
+path = "project-map/main.rs"
 
 [lints.clippy]
 collapsible_match = "deny"

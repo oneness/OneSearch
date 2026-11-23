@@ -3,4 +3,9 @@
 # The tool's own data directory: session logs (private conversation) and caches.
 # The code walk skips it, and nothing in it belongs to the repository being
 # searched — so a clone that commits it would publish a whole session history.
-.oneloop/
+# The one exception is the development skills, which are part of the repository
+# the way AGENTS.md is.
+!.oneloop/
+.oneloop/*
+!.oneloop/skills/
+!.oneloop/skills/**
