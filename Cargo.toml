@@ -16,6 +16,7 @@ path = "project-map/main.rs"
 
 [lints.clippy]
 collapsible_match = "deny"
+expect_used = "deny"
 manual_ok_or = "deny"
 manual_unwrap_or = "deny"
 needless_borrow = "deny"
@@ -46,4 +47,5 @@ blake3 = "1"
 tempfile = "3"
 
 [build-dependencies]
+anyhow = "1"
 blake3 = "1"

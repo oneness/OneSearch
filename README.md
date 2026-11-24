@@ -174,8 +174,10 @@ instead of mutating it.
 | `ONESEARCH_PROGRESS` | on | draw an indexing progress line on stderr |
 | `ONESEARCH_TIMING` | off | print cache load/save phase timings |
 
-Booleans accept `1/true/yes` and `0/false/no`. Everything here is either a
-default that measurement supports or a knob that changes index identity:
+Booleans accept `1/true/yes` and `0/false/no`. An unrecognised value is an
+error: the tool names the variable and refuses to start rather than silently
+using a default. Everything here is either a default that measurement supports
+or a knob that changes index identity:
 `ONESEARCH_CHUNK_CHARS` rebuilds the snapshot, while `ONESEARCH_PATH_TERMS` and
 `ONESEARCH_PLAIN_EMPHASIS` change which terms exist and so rebuild the stored
 lexical half — once, because the rebuilt index is written back.

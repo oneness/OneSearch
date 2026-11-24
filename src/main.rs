@@ -33,12 +33,10 @@ struct Cli {
 }
 
 #[derive(Args)]
-struct SearchArgs {
-    /// Text to search for; a bare identifier is treated as a symbol lookup.
-    query: String,
-    /// Maximum results to print. Text output keeps one hit per file, so a
-    /// corpus with fewer distinct files among its top candidates prints fewer
-    /// than this rather than reaching further down the ranking.
+struct OutputArgs {
+    /// Maximum results to print per query. Text output keeps one hit per file,
+    /// so a corpus with fewer distinct files among its top candidates prints
+    /// fewer than this rather than reaching further down the ranking.
     #[arg(long, short = 'k', default_value_t = 10)]
     top_k: usize,
     /// Show semantic/lexical ranks and every score multiplier.
@@ -56,23 +54,17 @@ struct SearchArgs {
 }
 
 #[derive(Args)]
+struct SearchArgs {
+    /// Text to search for; a bare identifier is treated as a symbol lookup.
+    query: String,
+    #[command(flatten)]
+    output: OutputArgs,
+}
+
+#[derive(Args)]
 struct BatchArgs {
-    /// Maximum results to print per query. As for `search`, one hit per file,
-    /// so fewer are printed when the corpus has fewer distinct files.
-    #[arg(long, short = 'k', default_value_t = 10)]
-    top_k: usize,
-    /// Show semantic/lexical ranks and every score multiplier.
-    #[arg(long)]
-    explain: bool,
-    /// Print per-query elapsed milliseconds to stderr (timing only).
-    #[arg(long)]
-    timing: bool,
-    /// Emit one JSON object per query instead of text.
-    #[arg(long)]
-    json: bool,
-    /// Show every chunk, including repeats of a file already listed.
-    #[arg(long)]
-    all_chunks: bool,
+    #[command(flatten)]
+    output: OutputArgs,
 }
 
 #[derive(Args)]
@@ -145,32 +137,32 @@ fn run_search(index: &SearchIndex, args: SearchArgs, filter: Filter) -> anyhow::
     let results = output::ranked(
         index,
         &query,
-        args.top_k,
+        args.output.top_k,
         filter,
-        folding(args.json, args.all_chunks),
+        folding(args.output.json, args.output.all_chunks),
     )?;
-    if args.timing {
+    if args.output.timing {
         report_timing(started, &query);
     }
-    output::print(&query, &results, args.explain, args.json);
+    output::print(&query, &results, args.output.explain, args.output.json);
     Ok(())
 }
 
 fn run_batch(index: &SearchIndex, args: BatchArgs, filter: Filter) -> anyhow::Result<()> {
     // First query includes model warm-up; later queries are the in-process
     // steady state used for timing.
-    let fold = folding(args.json, args.all_chunks);
+    let fold = folding(args.output.json, args.output.all_chunks);
     for line in std::io::stdin().lock().lines() {
         let query = line?;
         if query.trim().is_empty() {
             continue;
         }
         let started = std::time::Instant::now();
-        let results = output::ranked(index, &query, args.top_k, filter, fold)?;
-        if args.timing {
+        let results = output::ranked(index, &query, args.output.top_k, filter, fold)?;
+        if args.output.timing {
             report_timing(started, &query);
         }
-        output::print(&query, &results, args.explain, args.json);
+        output::print(&query, &results, args.output.explain, args.output.json);
     }
     Ok(())
 }

@@ -412,6 +412,8 @@ fn decode_lexical(cursor: &mut Cursor<'_>) -> Result<LexicalRecord> {
 mod tests {
     use super::*;
     use crate::search::index::bm25::Bm25Index;
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
 
     fn sample() -> (u64, PathBuf, BTreeMap<EntryKey, FileEntry>) {
         let mut files = BTreeMap::new();

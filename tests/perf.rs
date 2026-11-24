@@ -14,6 +14,10 @@
 //! timings describe the compiler. The corpus is this repository, so the numbers
 //! are comparable across runs but not to a large checkout.
 
+// Integration-test helpers intentionally expect: a failed setup or assertion
+// should abort with its message rather than hand an Err to a passing test.
+#![allow(clippy::expect_used)]
+
 use onesearch::search::{
     config::Config,
     embed,

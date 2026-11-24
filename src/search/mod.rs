@@ -7,5 +7,6 @@ pub mod content;
 pub mod embed;
 pub mod filter;
 pub mod index;
+pub mod languages;
 pub mod ranking;
 pub mod types;

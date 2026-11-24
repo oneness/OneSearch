@@ -2,6 +2,14 @@
 
 use crate::search::types::{Chunk, SourceType};
 
+/// Multiplier for a path outside the code being searched: tests, fixtures,
+/// generated output and the like.
+const PERIPHERAL_PATH_MULTIPLIER: f32 = 0.3;
+/// Multiplier for a `#[cfg(test)]` block, intentionally equal to the path one.
+const TEST_BLOCK_MULTIPLIER: f32 = 0.3;
+/// Extra damping for documentation and build metadata on natural-language queries.
+const METADATA_MULTIPLIER: f32 = 0.5;
+
 pub fn multiplier(path: &str) -> f32 {
     let normalised = path.replace('\\', "/").to_lowercase();
     let mut segments: Vec<&str> = normalised.split('/').filter(|s| !s.is_empty()).collect();
@@ -32,7 +40,7 @@ pub fn multiplier(path: &str) -> f32 {
         || is_test_file(path.replace('\\', "/").rsplit('/').next().unwrap_or(""));
 
     if peripheral || file.ends_with(".d.ts") {
-        0.3
+        PERIPHERAL_PATH_MULTIPLIER
     } else {
         1.0
     }
@@ -96,7 +104,7 @@ pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty:
     // about what counts as a test. Applied before the question-only gate: a
     // symbol lookup should not return a test body either.
     let base = if chunk.is_test {
-        0.3
+        TEST_BLOCK_MULTIPLIER
     } else {
         multiplier(&chunk.file_path)
     };
@@ -134,7 +142,7 @@ pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty:
             | "less"
             | "svg"
     ) {
-        base * 0.5
+        base * METADATA_MULTIPLIER
     } else {
         base
     }

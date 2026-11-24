@@ -110,7 +110,7 @@ pub(crate) fn stored(chunk: Chunk) -> codec::StoredChunk {
 }
 
 pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
-    refresh_with(corpus, Config::from_env())
+    refresh_with(corpus, Config::from_env()?)
 }
 
 /// As [`refresh`], under an explicit configuration.
@@ -303,7 +303,7 @@ mod tests {
         let path = cache_path(&Corpus::checkout(root.path()));
         refresh(&Corpus::checkout(root.path())).unwrap();
         let mut written = codec::read(&path).unwrap();
-        written.config_hash = config_hash(&Config::from_env()).wrapping_add(1);
+        written.config_hash = config_hash(&Config::from_env().unwrap()).wrapping_add(1);
         codec::write(
             &path,
             written.config_hash,

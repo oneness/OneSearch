@@ -7,9 +7,9 @@
 //!
 //! The variable/default/effect table is in `README.md#configuration` and is
 //! deliberately not repeated here: a second hand-typed copy is a second thing
-//! to forget, and every one of them is read by [`Config::from_env`] a few lines
-//! below this comment. What belongs here is why each one exists, which the table
-//! cannot say.
+//! to forget. A test parses that table, so a default that drifts from the
+//! documentation fails the build. An environment override that is not a valid
+//! value for its variable is an error — there is no silent fallback.
 //!
 //! Under the current BM25 defaults, `ONESEARCH_QUERY_TF` and
 //! `ONESEARCH_METADATA_PENALTY` both help and are on. The matrix is cheap to
@@ -23,7 +23,12 @@
 
 use crate::search::chunking;
 use crate::search::index::bm25::Bm25Params;
+use anyhow::{bail, Context, Result};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::path::PathBuf;
+use std::str::FromStr;
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -68,68 +73,163 @@ impl Default for Config {
     }
 }
 
-/// `1/true/yes` and `0/false/no`; anything else keeps the default.
-fn flag(name: &str, default: bool) -> bool {
-    match std::env::var(name).ok().as_deref() {
-        None => default,
-        Some("0") | Some("false") | Some("no") => false,
-        Some("1") | Some("true") | Some("yes") => true,
-        Some(_) => default,
+fn flag(name: &str, raw: Option<&str>, default: bool) -> Result<bool> {
+    match raw {
+        None => Ok(default),
+        Some("0") | Some("false") | Some("no") => Ok(false),
+        Some("1") | Some("true") | Some("yes") => Ok(true),
+        Some(value) => bail!("{name} must be 1/true/yes or 0/false/no, got {value:?}"),
     }
 }
 
-fn number<T: std::str::FromStr>(name: &str, default: T) -> T {
-    std::env::var(name)
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(default)
-}
-
-/// A number that is only taken when it is at least `minimum`. A chunk size below
-/// it would cut source into fragments too small to rank or read, so a value that
-/// low is treated as a typo and the default stands.
-fn size(name: &str, default: usize, minimum: usize) -> usize {
-    let value = number(name, default);
-    if value >= minimum {
-        value
-    } else {
-        default
+fn number<T>(name: &str, raw: Option<&str>, default: T) -> Result<T>
+where
+    T: FromStr,
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
+    match raw {
+        None => Ok(default),
+        Some(value) => value
+            .parse()
+            .with_context(|| format!("{name} must be a number, got {value:?}")),
     }
 }
 
-/// A path from the environment, with an empty value treated as unset — the same
-/// rule the cache directory follows.
-fn path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
+fn size(name: &str, raw: Option<&str>, default: usize, minimum: usize) -> Result<usize> {
+    let value = number(name, raw, default)?;
+    if value < minimum {
+        bail!("{name} must be at least {minimum}, got {value}");
+    }
+    Ok(value)
+}
+
+fn alpha(name: &str, raw: Option<&str>, default: Option<f32>) -> Result<Option<f32>> {
+    let Some(value) = raw else {
+        return Ok(default);
+    };
+    let parsed: f32 = value
+        .parse()
+        .with_context(|| format!("{name} must be a number between 0 and 1, got {value:?}"))?;
+    if !(0.0..=1.0).contains(&parsed) {
+        bail!("{name} must be between 0 and 1, got {parsed}");
+    }
+    Ok(Some(parsed))
+}
+
+/// An empty path is unset, the same rule the cache directory follows.
+fn path(raw: Option<OsString>) -> Option<PathBuf> {
+    raw.filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
 impl Config {
-    pub fn from_env() -> Self {
+    pub fn from_env() -> Result<Self> {
         let default = Self::default();
-        Self {
-            chunk_chars: size("ONESEARCH_CHUNK_CHARS", default.chunk_chars, 200),
-            model_path: path("ONESEARCH_MODEL_PATH"),
-            path_terms: flag("ONESEARCH_PATH_TERMS", default.path_terms),
-            metadata_penalty: flag("ONESEARCH_METADATA_PENALTY", default.metadata_penalty),
-            timing: flag("ONESEARCH_TIMING", default.timing),
-            progress: flag("ONESEARCH_PROGRESS", default.progress),
-            min_candidates: number("ONESEARCH_MIN_CANDIDATES", default.min_candidates),
-            symbol_candidates: number("ONESEARCH_SYMBOL_CANDIDATES", default.symbol_candidates),
+        Ok(Self {
+            chunk_chars: size(
+                "ONESEARCH_CHUNK_CHARS",
+                std::env::var("ONESEARCH_CHUNK_CHARS").ok().as_deref(),
+                default.chunk_chars,
+                200,
+            )?,
+            model_path: path(std::env::var_os("ONESEARCH_MODEL_PATH")),
+            path_terms: flag(
+                "ONESEARCH_PATH_TERMS",
+                std::env::var("ONESEARCH_PATH_TERMS").ok().as_deref(),
+                default.path_terms,
+            )?,
+            metadata_penalty: flag(
+                "ONESEARCH_METADATA_PENALTY",
+                std::env::var("ONESEARCH_METADATA_PENALTY").ok().as_deref(),
+                default.metadata_penalty,
+            )?,
+            timing: flag(
+                "ONESEARCH_TIMING",
+                std::env::var("ONESEARCH_TIMING").ok().as_deref(),
+                default.timing,
+            )?,
+            progress: flag(
+                "ONESEARCH_PROGRESS",
+                std::env::var("ONESEARCH_PROGRESS").ok().as_deref(),
+                default.progress,
+            )?,
+            min_candidates: number(
+                "ONESEARCH_MIN_CANDIDATES",
+                std::env::var("ONESEARCH_MIN_CANDIDATES").ok().as_deref(),
+                default.min_candidates,
+            )?,
+            symbol_candidates: number(
+                "ONESEARCH_SYMBOL_CANDIDATES",
+                std::env::var("ONESEARCH_SYMBOL_CANDIDATES").ok().as_deref(),
+                default.symbol_candidates,
+            )?,
             bm25: Bm25Params {
-                k1: number("ONESEARCH_BM25_K1", Bm25Params::default().k1),
-                b: number("ONESEARCH_BM25_B", Bm25Params::default().b),
-                query_tf: flag("ONESEARCH_QUERY_TF", Bm25Params::default().query_tf),
+                k1: number(
+                    "ONESEARCH_BM25_K1",
+                    std::env::var("ONESEARCH_BM25_K1").ok().as_deref(),
+                    Bm25Params::default().k1,
+                )?,
+                b: number(
+                    "ONESEARCH_BM25_B",
+                    std::env::var("ONESEARCH_BM25_B").ok().as_deref(),
+                    Bm25Params::default().b,
+                )?,
+                query_tf: flag(
+                    "ONESEARCH_QUERY_TF",
+                    std::env::var("ONESEARCH_QUERY_TF").ok().as_deref(),
+                    Bm25Params::default().query_tf,
+                )?,
                 plain_emphasis: number(
                     "ONESEARCH_PLAIN_EMPHASIS",
+                    std::env::var("ONESEARCH_PLAIN_EMPHASIS").ok().as_deref(),
                     Bm25Params::default().plain_emphasis,
-                ),
+                )?,
             },
-            alpha: std::env::var("ONESEARCH_ALPHA")
-                .ok()
-                .and_then(|value| value.parse().ok()),
+            alpha: alpha(
+                "ONESEARCH_ALPHA",
+                std::env::var("ONESEARCH_ALPHA").ok().as_deref(),
+                default.alpha,
+            )?,
+        })
+    }
+}
+
+/// The `## Configuration` table, as variable -> documented default.
+#[cfg(test)]
+fn documented_defaults() -> BTreeMap<String, String> {
+    let doc = include_str!("../../README.md");
+    let section = doc
+        .split("## Configuration")
+        .nth(1)
+        .expect("README.md has a `## Configuration` section");
+    let section = section.split("\n## ").next().unwrap_or(section);
+    let mut map = BTreeMap::new();
+    for line in section.lines().map(str::trim) {
+        if !line.starts_with('|') {
+            continue;
         }
+        let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
+        if cells.len() < 2 {
+            continue;
+        }
+        let names = cells[0]
+            .split(',')
+            .map(|cell| cell.trim().trim_matches('`'));
+        let values = cells[1].split(',').map(str::trim);
+        for (name, value) in names.zip(values) {
+            if name.starts_with("ONESEARCH_") || name.starts_with("ONELOOP_") {
+                map.insert(name.to_owned(), value.to_owned());
+            }
+        }
+    }
+    map
+}
+
+#[cfg(test)]
+fn on_off(value: bool) -> String {
+    if value {
+        "on".to_owned()
+    } else {
+        "off".to_owned()
     }
 }
 
@@ -139,16 +239,66 @@ mod tests {
 
     #[test]
     fn defaults_match_the_documented_table() {
+        let doc = documented_defaults();
         let config = Config::default();
-        assert_eq!(config.chunk_chars, crate::search::chunking::MAX_CHARS);
-        assert!(config.model_path.is_none());
-        assert!(config.path_terms);
-        assert!(config.metadata_penalty && config.bm25.query_tf);
-        assert!(config.progress);
-        assert_eq!(config.min_candidates, 50);
-        assert_eq!(config.symbol_candidates, 25);
-        assert_eq!(config.bm25.k1, 1.2);
-        assert_eq!(config.bm25.b, 0.9);
-        assert_eq!(config.bm25.plain_emphasis, 3);
+        let expected = [
+            ("ONESEARCH_PATH_TERMS", on_off(config.path_terms)),
+            ("ONESEARCH_ALPHA", "auto".to_owned()),
+            (
+                "ONESEARCH_MIN_CANDIDATES",
+                config.min_candidates.to_string(),
+            ),
+            (
+                "ONESEARCH_SYMBOL_CANDIDATES",
+                config.symbol_candidates.to_string(),
+            ),
+            ("ONESEARCH_CHUNK_CHARS", config.chunk_chars.to_string()),
+            ("ONESEARCH_BM25_K1", config.bm25.k1.to_string()),
+            ("ONESEARCH_BM25_B", config.bm25.b.to_string()),
+            (
+                "ONESEARCH_PLAIN_EMPHASIS",
+                config.bm25.plain_emphasis.to_string(),
+            ),
+            ("ONESEARCH_QUERY_TF", on_off(config.bm25.query_tf)),
+            (
+                "ONESEARCH_METADATA_PENALTY",
+                on_off(config.metadata_penalty),
+            ),
+            ("ONESEARCH_PROGRESS", on_off(config.progress)),
+            ("ONESEARCH_TIMING", on_off(config.timing)),
+        ];
+        for (name, value) in expected {
+            assert_eq!(
+                doc.get(name).map(String::as_str),
+                Some(value.as_str()),
+                "{name}"
+            );
+        }
+        let model = doc
+            .get("ONESEARCH_MODEL_PATH")
+            .expect("README documents the model override");
+        assert!(model.starts_with("unset"), "ONESEARCH_MODEL_PATH: {model}");
+    }
+
+    #[test]
+    fn valid_overrides_are_accepted() {
+        assert!(flag("X", Some("yes"), false).unwrap());
+        assert!(!flag("X", Some("0"), true).unwrap());
+        assert_eq!(number("X", Some("42"), 1).unwrap(), 42);
+        assert_eq!(size("X", Some("750"), 1, 200).unwrap(), 750);
+        assert_eq!(alpha("X", Some("0.4"), None).unwrap(), Some(0.4));
+        assert_eq!(path(Some(OsString::new())), None);
+    }
+
+    #[test]
+    fn invalid_overrides_are_errors() {
+        assert!(flag("X", Some("maybe"), true).is_err());
+        assert!(number::<usize>("X", Some("nope"), 1).is_err());
+        assert!(size("X", Some("100"), 750, 200).is_err());
+        assert!(alpha("X", Some("1.5"), None).is_err());
+        assert!(alpha("X", Some("fast"), None).is_err());
+
+        let err = flag("ONESEARCH_TIMING", Some("maybe"), true).unwrap_err();
+        assert!(err.to_string().contains("ONESEARCH_TIMING"));
     }
 }

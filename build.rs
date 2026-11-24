@@ -13,6 +13,7 @@
 //! vectors. The tokenizer is in scope because it decides the stored postings:
 //! the snapshot records its *parameters*, not its behaviour.
 
+use anyhow::{Context, Result};
 use std::{
     env, fs,
     path::{Path, PathBuf},
@@ -32,14 +33,15 @@ const SOURCES: &[&str] = &[
     "src/search/index/session.rs",
 ];
 
-fn main() {
-    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+fn main() -> Result<()> {
+    let manifest =
+        PathBuf::from(env::var("CARGO_MANIFEST_DIR").context("reading CARGO_MANIFEST_DIR")?);
 
     let mut files = Vec::new();
     for source in SOURCES {
         let path = manifest.join(source);
         println!("cargo:rerun-if-changed={}", path.display());
-        collect(&path, &mut files);
+        collect(&path, &mut files)?;
     }
     files.sort();
 
@@ -49,7 +51,7 @@ fn main() {
         // bytes are identical.
         let name = file.strip_prefix(&manifest).unwrap_or(file);
         hasher.update(name.to_string_lossy().as_bytes());
-        let contents = fs::read(file).expect("reading hashed source");
+        let contents = fs::read(file).with_context(|| format!("reading {}", file.display()))?;
         hasher.update(contents.as_slice());
         println!("cargo:rerun-if-changed={}", file.display());
     }
@@ -58,16 +60,19 @@ fn main() {
         "cargo:rustc-env=ONESEARCH_CHUNK_DIGEST={}",
         hasher.finalize().to_hex()
     );
+    Ok(())
 }
 
 /// Collect every regular file at or under `path`, depth-first.
-fn collect(path: &Path, out: &mut Vec<PathBuf>) {
+fn collect(path: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     if path.is_dir() {
-        let entries = fs::read_dir(path).expect("reading hashed directory");
+        let entries = fs::read_dir(path).with_context(|| format!("reading {}", path.display()))?;
         for entry in entries {
-            collect(&entry.expect("hashed directory entry").path(), out);
+            let entry = entry.with_context(|| format!("reading an entry in {}", path.display()))?;
+            collect(&entry.path(), out)?;
         }
     } else {
         out.push(path.to_path_buf());
     }
+    Ok(())
 }

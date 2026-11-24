@@ -2,7 +2,17 @@
 
 use crate::search::chunking::is_comment_line;
 use crate::search::index::bm25;
+use crate::search::languages;
 use crate::search::types::{Chunk, SourceType};
+
+/// Multiplier for a chunk that exports the symbol it declares.
+const EXPORTED_DEFINITION_MULTIPLIER: f32 = 3.0;
+/// Multiplier for a non-exported declaration of the symbol.
+const DEFINITION_MULTIPLIER: f32 = 2.0;
+/// Weight of the name-match component above the neutral 1.0 multiplier.
+const NAME_MATCH_WEIGHT: f32 = 0.25;
+/// Fewest distinct question terms a declaration name must share before it fires.
+const MIN_NAME_MATCH_TERMS: usize = 2;
 
 /// The identifier a symbol query names, or `None` when the query is not a bare
 /// identifier at all.
@@ -92,7 +102,11 @@ pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
             // private twin). Prefer the exported one, which is what a symbol
             // lookup is normally after.
             let exported = line.contains("pub ") || line.trim_start().starts_with("export ");
-            return if exported { 3.0 } else { 2.0 };
+            return if exported {
+                EXPORTED_DEFINITION_MULTIPLIER
+            } else {
+                DEFINITION_MULTIPLIER
+            };
         }
     }
     1.0
@@ -109,14 +123,7 @@ fn declaration(line: &str) -> Option<(&str, &str)> {
     for pair in words.windows(2) {
         // Lisp-family declarations are parenthesised: `(defmacro name`.
         let keyword = pair[0].trim_start_matches('(');
-        if !matches!(
-            keyword,
-            "fn" | "def" | "class" | "struct" | "trait" | "interface" | "function" | "enum"
-                // Elisp
-                | "defmacro" | "defun" | "defvar" | "defcustom"
-                // Swift
-                | "func" | "protocol" | "extension" | "actor"
-        ) {
+        if !languages::is_declaration(keyword) {
             continue;
         }
         let name = pair[1]
@@ -128,15 +135,6 @@ fn declaration(line: &str) -> Option<(&str, &str)> {
         }
     }
     None
-}
-
-/// Whether a declaration keyword introduces something callable, as opposed to a
-/// type, an extension or a variable.
-fn is_callable(keyword: &str) -> bool {
-    matches!(
-        keyword,
-        "fn" | "def" | "function" | "func" | "defmacro" | "defun"
-    )
 }
 
 /// Words that carry no topic, so a match on one is not evidence.
@@ -175,7 +173,7 @@ pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {
         return 1.0;
     }
     let terms = content_terms(query);
-    if terms.len() < 2 {
+    if terms.len() < MIN_NAME_MATCH_TERMS {
         return 1.0;
     }
     // The chunk's *first* declaration answers for it, and a comment that names
@@ -191,14 +189,14 @@ pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {
     else {
         return 1.0;
     };
-    if !is_callable(keyword) {
+    if !languages::is_callable(keyword) {
         return 1.0;
     }
     let matched = matched_terms(&terms, name);
-    if matched < 2 {
+    if matched < MIN_NAME_MATCH_TERMS {
         return 1.0;
     }
-    1.0 + 0.25 * (matched as f32 / terms.len() as f32)
+    1.0 + NAME_MATCH_WEIGHT * (matched as f32 / terms.len() as f32)
 }
 
 /// How many of the question's topic terms a declaration name carries.
@@ -242,41 +240,11 @@ fn shares_stem(term: &str, component: &str) -> bool {
 /// configuration mention identifiers inside code fences and examples, and
 /// boosting those lets prose outrank the implementation it describes.
 pub fn is_source_file(file_path: &str, source_type: SourceType) -> bool {
-    if source_type != SourceType::Code {
-        return false;
-    }
-    matches!(
-        std::path::Path::new(file_path)
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase()
-            .as_str(),
-        "rs" | "py"
-            | "ts"
-            | "tsx"
-            | "js"
-            | "jsx"
-            | "mjs"
-            | "cjs"
-            | "go"
-            | "java"
-            | "kt"
-            | "swift"
-            | "el"
-            | "c"
-            | "h"
-            | "cc"
-            | "cpp"
-            | "cxx"
-            | "hpp"
-            | "cs"
-            | "rb"
-            | "php"
-            | "scala"
-            | "sh"
-            | "bash"
-    )
+    let ext = std::path::Path::new(file_path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or("");
+    languages::is_source(ext, source_type)
 }
 
 #[cfg(test)]

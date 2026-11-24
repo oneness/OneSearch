@@ -1,48 +1,18 @@
 //! The grammar table and top-level-boundary chunking.
 
 use super::{line_at, line_fallback, lines};
+use crate::search::languages;
 use crate::search::types::{Chunk, SourceType};
 use anyhow::Result;
 use tree_sitter::{Language, Node, Parser};
 
+/// The configured grammar for an extension, from the shared language table.
 pub fn language(ext: &str) -> Option<Language> {
-    Some(match ext.to_ascii_lowercase().as_str() {
-        "rs" => tree_sitter_rust::LANGUAGE.into(),
-        "py" => tree_sitter_python::LANGUAGE.into(),
-        // The JavaScript grammar parses JSX, and TSX has its own because the
-        // TypeScript grammar does not.
-        "js" | "mjs" | "cjs" | "jsx" => tree_sitter_javascript::LANGUAGE.into(),
-        "ts" => tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-        "tsx" => tree_sitter_typescript::LANGUAGE_TSX.into(),
-        "go" => tree_sitter_go::LANGUAGE.into(),
-        "swift" => tree_sitter_swift::LANGUAGE.into(),
-        _ => return None,
-    })
+    languages::grammar(ext)
 }
 
 fn is_boundary(kind: &str) -> bool {
-    matches!(
-        kind,
-        "function_item"
-            | "struct_item"
-            | "enum_item"
-            | "trait_item"
-            | "impl_item"
-            | "mod_item"
-            | "function_definition"
-            | "class_definition"
-            | "function_declaration"
-            | "class_declaration"
-            | "interface_declaration"
-            | "method_declaration"
-            | "type_declaration"
-            | "lexical_declaration"
-            // Swift (class_declaration is already listed above)
-            | "protocol_declaration"
-            | "extension_declaration"
-            | "property_declaration"
-            | "typealias_declaration"
-    )
+    languages::is_boundary(kind)
 }
 
 pub fn chunk(

@@ -6,6 +6,10 @@
 //! are properties — the expected neighbours appear within `top_k`, scores
 //! descend, the seed is excluded — rather than an exact ordering, so they do not
 //! depend on chunk ids.
+// Integration-test helpers intentionally expect: a failed setup or assertion
+// should abort with its message rather than hand an Err to a passing test.
+#![allow(clippy::expect_used)]
+
 use onesearch::search::{
     filter::Filter,
     index::persist,

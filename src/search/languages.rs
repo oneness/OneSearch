@@ -1,0 +1,154 @@
+//! The language table shared by chunking and declaration boosts.
+//!
+//! One module lists which extensions are source, which grammar parses them, and
+//! which textual declaration keywords ranking recognises. Adding a language
+//! starts here; the independent gate in `tests/ranking_invariants.rs` still
+//! checks that the chunker and the boosts agree.
+
+use crate::search::types::SourceType;
+use tree_sitter::Language;
+
+type Grammar = fn() -> Language;
+
+/// Extensions whose declarations ranking may boost. Wider than the grammar
+/// table: a Ruby or Elisp declaration needs word splitting, not a parser.
+pub const SOURCE_EXTENSIONS: &[&str] = &[
+    "rs", "py", "ts", "tsx", "js", "jsx", "mjs", "cjs", "go", "java", "kt", "swift", "el", "c",
+    "h", "cc", "cpp", "cxx", "hpp", "cs", "rb", "php", "scala", "sh", "bash",
+];
+
+/// Keywords that introduce a declaration in word-split source.
+pub const DECLARATION_KEYWORDS: &[&str] = &[
+    "fn",
+    "def",
+    "class",
+    "struct",
+    "trait",
+    "interface",
+    "function",
+    "enum",
+    // Elisp declarations are parenthesised: `(defmacro name`.
+    "defmacro",
+    "defun",
+    "defvar",
+    "defcustom",
+    // Swift.
+    "func",
+    "protocol",
+    "extension",
+    "actor",
+];
+
+/// The declaration keywords that introduce something callable, not a type,
+/// extension or variable.
+pub const CALLABLE_KEYWORDS: &[&str] = &["fn", "def", "function", "func", "defmacro", "defun"];
+
+/// Top-level tree-sitter node kinds that start a chunk.
+pub const BOUNDARY_KINDS: &[&str] = &[
+    "function_item",
+    "struct_item",
+    "enum_item",
+    "trait_item",
+    "impl_item",
+    "mod_item",
+    "function_definition",
+    "class_definition",
+    "function_declaration",
+    "class_declaration",
+    "interface_declaration",
+    "method_declaration",
+    "type_declaration",
+    "lexical_declaration",
+    // Swift (class_declaration is already listed above).
+    "protocol_declaration",
+    "extension_declaration",
+    "property_declaration",
+    "typealias_declaration",
+];
+
+/// Grammars, grouped by the extensions that use them. The JavaScript grammar
+/// parses JSX; TSX has its own because the TypeScript grammar does not.
+const GRAMMARS: &[(&[&str], Grammar)] = &[
+    (&["rs"], rust),
+    (&["py"], python),
+    (&["js", "mjs", "cjs", "jsx"], javascript),
+    (&["ts"], typescript),
+    (&["tsx"], tsx),
+    (&["go"], go),
+    (&["swift"], swift),
+];
+
+fn rust() -> Language {
+    tree_sitter_rust::LANGUAGE.into()
+}
+
+fn python() -> Language {
+    tree_sitter_python::LANGUAGE.into()
+}
+
+fn javascript() -> Language {
+    tree_sitter_javascript::LANGUAGE.into()
+}
+
+fn typescript() -> Language {
+    tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+}
+
+fn tsx() -> Language {
+    tree_sitter_typescript::LANGUAGE_TSX.into()
+}
+
+fn go() -> Language {
+    tree_sitter_go::LANGUAGE.into()
+}
+
+fn swift() -> Language {
+    tree_sitter_swift::LANGUAGE.into()
+}
+
+pub fn grammar(ext: &str) -> Option<Language> {
+    let ext = ext.to_ascii_lowercase();
+    GRAMMARS
+        .iter()
+        .find(|(extensions, _)| extensions.contains(&ext.as_str()))
+        .map(|(_, build)| build())
+}
+
+pub fn is_boundary(kind: &str) -> bool {
+    BOUNDARY_KINDS.contains(&kind)
+}
+
+pub fn is_declaration(keyword: &str) -> bool {
+    DECLARATION_KEYWORDS.contains(&keyword)
+}
+
+pub fn is_callable(keyword: &str) -> bool {
+    CALLABLE_KEYWORDS.contains(&keyword)
+}
+
+pub fn is_source(ext: &str, source_type: SourceType) -> bool {
+    source_type == SourceType::Code
+        && SOURCE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_grammar_extension_is_source() {
+        for (extensions, _) in GRAMMARS {
+            for ext in *extensions {
+                assert!(is_source(ext, SourceType::Code), "{ext}");
+                assert!(grammar(ext).is_some(), "{ext}");
+            }
+        }
+    }
+
+    #[test]
+    fn callables_are_declarations() {
+        for keyword in CALLABLE_KEYWORDS {
+            assert!(is_declaration(keyword), "{keyword}");
+        }
+    }
+}

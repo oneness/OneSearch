@@ -1,3 +1,5 @@
-# Test helpers intentionally unwrap: unexpected setup or assertion errors
-# should fail loudly. Production code remains subject to clippy::unwrap_used.
+# Test helpers intentionally unwrap and expect: unexpected setup or assertion
+# errors should fail loudly. Production code remains subject to clippy::unwrap_used
+# and clippy::expect_used.
 allow-unwrap-in-tests = true
+allow-expect-in-tests = true

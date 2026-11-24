@@ -189,8 +189,10 @@ build time by `build.rs`, and `ONELOOP_SEARCH_CACHE_DIR`, which names the
 snapshot cache directory — the one `ONELOOP_` name, kept because the wrapper sets
 it.
 
-Every knob is read into a `Config` at startup, so the hot path never touches the
-environment and a test builds a `Config` instead of mutating the process.
+Every knob is read into a `Config` at startup by `Config::from_env`, which
+returns an error naming any invalid override; the hot path never touches the
+environment, and a test builds a `Config` instead of mutating the process.
+There is no silent fallback for a malformed `ONESEARCH_*` value.
 
 ## Clippy
 
@@ -201,17 +203,20 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 The project's `[lints.clippy]` config in `Cargo.toml` denies key lints
-(`unwrap_used`, `redundant_clone`, `uninlined_format_args`, `single_match`, and
-more). Fix warnings, don't silence them. If you must suppress, use
-`#[expect(clippy::lint_name)]` with a comment explaining why.
+(`unwrap_used`, `expect_used`, `redundant_clone`, `uninlined_format_args`,
+`single_match`, and more). Fix warnings, don't silence them. If you must
+suppress, use `#[expect(clippy::lint_name)]` with a comment explaining why.
 
-`unwrap_used` is a restriction lint, so it would otherwise fire in tests too.
-`clippy.toml` sets `allow-unwrap-in-tests = true`, and that file is the only
-place it can go — a `config` table beside the lint in `Cargo.toml` is an unused
-manifest key, silently ignored. Tests unwrap freely: a helper that hits an
+`unwrap_used` and `expect_used` are restriction lints, so they would otherwise
+fire in tests too. `clippy.toml` sets `allow-unwrap-in-tests = true` and
+`allow-expect-in-tests = true`, and that file is the only place those can go — a
+`config` table beside the lint in `Cargo.toml` is an unused manifest key,
+silently ignored. Tests unwrap and expect freely: a helper that hits an
 unexpected error should abort rather than pass an `Err` along and report a
-misleading failure. Production code returns a `Result`; `expect()` is denied by
-the same lint.
+misleading failure. Production code returns a `Result` with context instead.
+The three integration-test crate roots carry a crate-level
+`#![allow(clippy::expect_used)]` for the same reason: helpers there are not
+`#[test]` functions, so `clippy.toml` alone does not cover them.
 
 `--all-targets` is not optional. Without it clippy never compiles the test
 modules, so the tests holding the suite together go unchecked.
