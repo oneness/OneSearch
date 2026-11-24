@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OneSearch — find the right lines, not the whole file</title>
+  <meta name="description" content="OneSearch is a local code and session search tool for coding agents: hybrid lexical and vector retrieval, millisecond warm queries, and ranked spans instead of file dumps.">
+  <meta name="theme-color" content="#faf9f5">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="OneSearch — find the right lines, not the whole file">
+  <meta property="og:description" content="Local code and session search for agents. One Rust binary, no server, millisecond queries.">
+  <meta property="og:url" content="https://github.com/oneness/OneSearch">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='7' fill='%231c1c1b'/%3E%3Cpath d='M11 8H7v16h4M21 8h4v16h-4' fill='none' stroke='%23faf9f5' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='15.6' cy='15.2' r='3.3' fill='none' stroke='%23faf9f5' stroke-width='1.9'/%3E%3Cpath d='m18.1 17.8 2 2' fill='none' stroke='%23faf9f5' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='15.6' cy='15.2' r='1.1' fill='%23e8895f'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #faf9f5;
+      --card: #fffefb;
+      --ink: #1c1c1b;
+      --label: #5f5f5f;
+      --muted: #88857e;
+      --rule: #dedbd3;
+      --accent: #bc4929;
+      --accent-bright: #e8895f;
+      --accent-soft: #f3e3db;
+      --term: #191918;
+      --term-ink: #efede6;
+      --term-dim: #a5a29a;
+      --term-path: #f0d5a8;
+      --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      --max: 72rem;
+      --gutter: clamp(1.25rem, 5vw, 4rem);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 1rem;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    h1, h2, h3, p { margin: 0; }
+    a { color: inherit; text-underline-offset: .22em; text-decoration-thickness: 1px; }
+    a:hover { color: var(--accent); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    ::selection { background: var(--accent-soft); color: var(--ink); }
+    .skip {
+      position: absolute; left: -9999px; top: 0; z-index: 10;
+      padding: .6rem .9rem; background: var(--ink); color: var(--paper);
+    }
+    .skip:focus { left: .5rem; top: .5rem; }
+    .wrap { max-width: var(--max); margin-inline: auto; padding-inline: var(--gutter); }
+    .eyebrow {
+      color: var(--label); font-size: .69rem; font-weight: 600;
+      letter-spacing: .16em; text-transform: uppercase;
+    }
+    .rule { border-top: 1px solid var(--rule); }
+
+    /* Brand */
+    .brand { display: inline-flex; align-items: center; gap: .625rem; text-decoration: none; }
+    .brand-mark { flex: none; inline-size: 1.75rem; block-size: 1.75rem; }
+    .wordmark { font-size: 1.15rem; font-weight: 600; letter-spacing: -.045em; }
+    .wordmark-tag {
+      margin-left: .45rem; color: var(--muted); font-size: .62rem;
+      font-weight: 500; letter-spacing: .14em; text-transform: uppercase;
+    }
+
+    .site-head {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 1rem; padding-block: 1.15rem; border-bottom: 1px solid var(--rule);
+    }
+    .site-nav { display: flex; align-items: center; gap: clamp(.9rem, 2.2vw, 1.75rem); }
+    .site-nav a {
+      color: var(--label); font-size: .82rem; text-decoration: none;
+      transition: color .18s ease;
+    }
+    .site-nav a:last-child {
+      padding: .35rem .7rem; border: 1px solid var(--rule); border-radius: 2rem;
+      color: var(--ink);
+    }
+    .site-nav a:hover, .site-nav a:focus-visible { color: var(--accent); }
+
+    /* Hero */
+    .hero {
+      display: grid; grid-template-columns: minmax(0, 1fr);
+      padding-block: clamp(3.25rem, 8vw, 6.5rem) clamp(2.5rem, 5vw, 4rem);
+    }
+    .hero-brand { display: flex; align-items: center; gap: .85rem; margin-bottom: clamp(1.6rem, 4vw, 2.5rem); }
+    .hero-brand-mark { flex: none; inline-size: clamp(2.75rem, 5vw, 3.6rem); block-size: auto; }
+    .hero-brand-name { font-size: clamp(1.35rem, 2.6vw, 1.9rem); font-weight: 600; letter-spacing: -.045em; }
+    h1 {
+      margin-block: 1.1rem 1.3rem; font-size: clamp(2.5rem, 5.6vw, 4.6rem);
+      font-weight: 570; line-height: 1.03; letter-spacing: -.052em; text-wrap: balance;
+    }
+    h1 em { color: var(--accent); font-style: normal; }
+    .lede {
+      color: var(--label);
+      font-size: clamp(1.02rem, 1.6vw, 1.22rem); line-height: 1.6; text-wrap: pretty;
+    }
+    .install-label {
+      margin-top: 1.8rem; margin-bottom: .55rem; color: var(--accent);
+      font-family: var(--mono); font-size: .68rem; font-weight: 600;
+      letter-spacing: .14em; text-transform: uppercase;
+    }
+    .install {
+      display: flex; align-items: center; gap: 1rem;
+      padding: .9rem .9rem .9rem 1.2rem;
+      border: 1px solid var(--ink); border-radius: .7rem;
+      background: var(--ink); color: var(--paper);
+      box-shadow: inset 4px 0 0 var(--accent), 0 12px 28px -22px #1c1c1bcc;
+    }
+    .install code {
+      flex: 1; min-width: 0; overflow-x: auto; font-family: var(--mono);
+      font-size: clamp(.8rem, 1.5vw, .95rem); white-space: nowrap;
+      scrollbar-width: thin;
+    }
+    .install .prompt { margin-right: .55rem; }
+    .copy {
+      flex: none; padding: .45rem .8rem; border: 1px solid var(--accent);
+      border-radius: .4rem; background: var(--accent); color: #fff;
+      font-family: var(--mono); font-size: .72rem; font-weight: 600; cursor: pointer;
+    }
+    .copy:hover { background: var(--accent-bright); border-color: var(--accent-bright); color: var(--ink); }
+
+    /* Sections */
+    .section { padding-block: clamp(3.25rem, 7vw, 5.5rem); }
+    .section-head {
+      display: grid; grid-template-columns: minmax(7rem, 1fr) minmax(0, 2.2fr);
+      gap: clamp(1rem, 4vw, 3rem); align-items: start; margin-bottom: 2.1rem;
+    }
+    .section-head .num { color: var(--accent); font-family: var(--mono); font-size: .72rem; letter-spacing: .12em; }
+    h2 {
+      font-size: clamp(1.65rem, 3.2vw, 2.5rem); font-weight: 560;
+      line-height: 1.15; letter-spacing: -.04em; text-wrap: balance;
+    }
+    .section-head p { max-width: 39rem; margin-top: .65rem; color: var(--label); line-height: 1.65; }
+    .run-head { grid-template-columns: minmax(6rem, .55fr) minmax(0, 3fr); }
+    .run-head p { max-width: none; }
+
+    /* Live run */
+    .terminal {
+      overflow: hidden; border: 1px solid #000; border-radius: .85rem;
+      background: var(--term); color: var(--term-ink);
+    }
+    .term-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+      padding: .7rem 1.1rem; border-bottom: 1px solid #ffffff1c;
+      color: var(--term-dim); font-family: var(--mono); font-size: .7rem;
+    }
+    .term-bar strong { color: #d8d5cc; font-weight: 500; }
+    .term-live { display: inline-flex; align-items: center; gap: .45rem; }
+    .pulse { inline-size: .45rem; block-size: .45rem; border-radius: 50%; background: var(--accent-bright); }
+    .term-body { padding: 1.3rem 1.4rem 1.6rem; overflow-x: auto; }
+    .term-body pre {
+      margin: 0; font-family: var(--mono); font-size: clamp(.69rem, 1.25vw, .86rem);
+      line-height: 1.65; tab-size: 4;
+    }
+    .t-line { white-space: pre; }
+    .t-line + .t-line { margin-top: .05rem; }
+    .t-line.cmd { margin-bottom: 1rem; }
+    .prompt { color: var(--accent-bright); }
+    .dim { color: var(--term-dim); }
+    .path { color: var(--term-path); }
+    .sig { color: var(--accent-bright); }
+    .term-caption { margin-top: .9rem; color: var(--muted); font-size: .76rem; line-height: 1.6; }
+    .term-caption a { text-decoration-thickness: 1px; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .terminal.looping .t-line {
+        opacity: 0; animation: line-loop 11s linear infinite;
+        animation-delay: calc(var(--i) * .11s);
+      }
+      .terminal.looping .cmd-text {
+        display: inline-block; animation: type-loop 11s steps(50, end) infinite;
+      }
+      .pulse { animation: pulse 1.6s ease-in-out infinite; }
+    }
+    @keyframes line-loop {
+      0% { opacity: 0; transform: translateY(4px); }
+      4%, 62% { opacity: 1; transform: none; }
+      72%, 100% { opacity: 0; transform: translateY(-2px); }
+    }
+    @keyframes type-loop {
+      0% { clip-path: inset(0 100% 0 0); }
+      10%, 62% { clip-path: inset(0 0 0 0); }
+      72%, 100% { clip-path: inset(0 100% 0 0); }
+    }
+    @keyframes pulse { 0%, 100% { opacity: .35; scale: .8; } 50% { opacity: 1; scale: 1; } }
+
+    /* Numbers */
+    .metrics {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-block: 1px solid var(--rule);
+    }
+    .metric { padding: 1.65rem 1.4rem; border-right: 1px solid var(--rule); }
+    .metric:last-child { border-right: 0; }
+    .metric strong {
+      display: block; font-size: clamp(1.5rem, 3vw, 2.25rem);
+      font-weight: 560; line-height: 1.1; letter-spacing: -.045em;
+    }
+    .metric span { display: block; margin-top: .6rem; color: var(--label); font-size: .82rem; line-height: 1.55; }
+    .metric a { color: var(--accent); }
+
+    /* Cards */
+    .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; overflow: hidden; border: 1px solid var(--rule); border-radius: .8rem; background: var(--rule); }
+    .card { padding: 1.5rem; background: var(--card); }
+    .card .kicker { color: var(--accent); font-family: var(--mono); font-size: .68rem; letter-spacing: .1em; }
+    .card h3 { margin-top: .75rem; font-size: 1.08rem; font-weight: 600; letter-spacing: -.02em; }
+    .card p { margin-top: .55rem; color: var(--label); font-size: .9rem; line-height: 1.6; }
+
+    /* Pipeline */
+    .pipeline { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .7rem; }
+    .step { padding: 1.1rem; border: 1px solid var(--rule); border-radius: .6rem; background: var(--card); }
+    .step b { display: block; color: var(--accent); font-family: var(--mono); font-size: .68rem; letter-spacing: .1em; }
+    .step h3 { margin-top: .7rem; font-size: .95rem; font-weight: 600; }
+    .step p { margin-top: .35rem; color: var(--label); font-size: .8rem; line-height: 1.5; }
+    .pipeline-note { margin-top: 1rem; color: var(--muted); font-size: .78rem; }
+
+    /* Footer */
+    .site-foot { padding-block: 2rem 2.6rem; border-top: 1px solid var(--rule); }
+    .foot-grid { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1.5rem; }
+    .foot-links { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; }
+    .foot-links a { color: var(--label); font-size: .82rem; text-decoration: none; }
+    .foot-links a:hover { color: var(--accent); }
+    .fine { margin-top: 1.4rem; color: var(--muted); font-size: .73rem; line-height: 1.6; }
+
+    @media (width < 52rem) {
+      .hero { grid-template-columns: minmax(0, 1fr); }
+      .hero-brand-mark { inline-size: 2.6rem; }
+      .section-head { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+      .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .metric:nth-child(2) { border-right: 0; }
+      .metric:nth-child(-n+2) { border-bottom: 1px solid var(--rule); }
+      .cards { grid-template-columns: minmax(0, 1fr); }
+      .site-nav a:not(:last-child) { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+  </style>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="wrap site-head">
+    <a class="brand" href="#top" aria-label="OneSearch home">
+      <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect x="2" y="2" width="28" height="28" rx="7" fill="var(--ink)"/>
+        <path d="M11 8H7v16h4M21 8h4v16h-4" stroke="var(--paper)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="15.6" cy="15.2" r="3.3" stroke="var(--paper)" stroke-width="1.9"/>
+        <path d="m18.1 17.8 2 2" stroke="var(--paper)" stroke-width="1.6" stroke-linecap="round"/>
+        <circle cx="15.6" cy="15.2" r="1.1" fill="var(--accent-bright)"/>
+      </svg>
+      <span class="wordmark">onesearch<span class="wordmark-tag">local</span></span>
+    </a>
+    <nav class="site-nav" aria-label="Page sections">
+      <a href="#run">Live run</a>
+      <a href="#why">Why</a>
+      <a href="#how">How it works</a>
+      <a href="https://github.com/oneness/OneSearch">GitHub ↗</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section class="wrap hero" id="top" aria-labelledby="hero-title">
+      <div>
+        <div class="hero-brand" aria-label="OneSearch">
+          <svg class="hero-brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="28" height="28" rx="7" fill="var(--ink)"/>
+            <path d="M11 8H7v16h4M21 8h4v16h-4" stroke="var(--paper)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="15.6" cy="15.2" r="3.3" stroke="var(--paper)" stroke-width="1.9"/>
+            <path d="m18.1 17.8 2 2" stroke="var(--paper)" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="15.6" cy="15.2" r="1.1" fill="var(--accent-bright)"/>
+          </svg>
+          <span class="hero-brand-name">onesearch</span>
+        </div>
+        <p class="eyebrow">Code + session search for agents</p>
+        <h1 id="hero-title">Find the right lines, <em>not the whole file.</em></h1>
+        <p class="lede">OneSearch is a local retrieval layer for
+        coding agents. Hybrid lexical and vector search over
+        tree-sitter chunks returns ranked spans in milliseconds — one
+        Rust binary, no server, no query leaves the process.</p>
+      </div>
+    </section>
+
+    <section class="rule section" id="run" aria-labelledby="run-title">
+      <div class="wrap">
+        <div class="section-head run-head">
+          <p class="num">01 / LIVE RUN</p>
+          <div>
+            <h2 id="run-title">A question, one ranked span.</h2>
+            <p>Asked in a real checkout of Pydantic. OneSearch returns the declaration and its docstring — the section an agent needs, not a directory dump. The output below is captured verbatim.</p>
+          </div>
+        </div>
+
+        <div class="terminal looping">
+          <div class="term-bar">
+            <span><strong>onesearch</strong> · ~/repos/PYDANTIC</span>
+            <span class="term-live"><span class="pulse" aria-hidden="true"></span> looping live query</span>
+          </div>
+          <div class="term-body">
+<pre><code><span class="t-line cmd" style="--i:0"><span class="prompt">$</span> <span class="cmd-text">os search 'Where is snake_case converted to camelCase?' -k 1</span></span>
+<span class="t-line dim" style="--i:1">1 hits for Where is snake_case converted to camelCase? (100 = best match):</span>
+<span class="t-line" style="--i:2"> 1 100  <span class="path">pydantic/alias_generators.py:25-40</span>  <span class="sig">def to_camel(snake: str) -&gt; str:</span></span>
+<span class="t-line dim" style="--i:3"></span>
+<span class="t-line dim" style="--i:4">-- 1 pydantic/alias_generators.py:25-40</span>
+<span class="t-line" style="--i:5">def to_camel(snake: str) -&gt; str:</span>
+<span class="t-line" style="--i:6">    """Convert a snake_case string to camelCase.</span>
+<span class="t-line dim" style="--i:7"></span>
+<span class="t-line" style="--i:8">    Args:</span>
+<span class="t-line" style="--i:9">        snake: The string to convert.</span>
+<span class="t-line dim" style="--i:10"></span>
+<span class="t-line" style="--i:11">    Returns:</span>
+<span class="t-line" style="--i:12">        The converted camelCase string.</span>
+<span class="t-line" style="--i:13">    """</span>
+<span class="t-line dim" style="--i:14">    # If the string is already in camelCase and does not contain a digit followed</span>
+<span class="t-line dim" style="--i:15">    # by a lowercase letter, return it as it is</span>
+<span class="t-line" style="--i:16">    if re.match('^[a-z]+[A-Za-z0-9]*$', snake) and not re.search(r'\d[a-z]', snake):</span>
+<span class="t-line" style="--i:17">        return snake</span>
+<span class="t-line dim" style="--i:18"></span>
+<span class="t-line" style="--i:19">    camel = to_pascal(snake)</span>
+<span class="t-line" style="--i:20">    return re.sub('(^_*[A-Z])', lambda m: m.group(1).lower(), camel)</span></code></pre>
+          </div>
+        </div>
+        <p class="term-caption">The run loops like a screencast; the text is captured verbatim from <code>~/repos/PYDANTIC</code>. <code>-k</code> is a cap, not a promise. See the <a href="../README.md">README</a> for filters, <code>related</code> and JSON output.</p>
+        <p class="install-label" id="quick-start-label">Quick start</p>
+        <div class="install" aria-labelledby="quick-start-label">
+          <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash</code>
+          <button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash" aria-label="Copy install command">copy</button>
+        </div>
+      </div>
+    </section>
+
+    <div class="wrap metrics" aria-label="Measured results">
+      <div class="metric"><strong>0.5 ms</strong><span>Warm query, median on OneSearch's own 1,357-chunk checkout. <a href="../docs/baseline.md#latency">Source</a></span></div>
+      <div class="metric"><strong>63/63</strong><span>Symbol lookups put the declaration first across the code corpora. <a href="../docs/baseline.md#current-numbers">Source</a></span></div>
+      <div class="metric"><strong>50–92%</strong><span>Fewer billed input tokens in three paired agent runs for the same or a better answer. <a href="pitch.md">Source</a></span></div>
+      <div class="metric"><strong>1 binary</strong><span>Rust, no Python, no server. The only subprocess is one <code>git ls-files</code> at index time. <a href="../README.md">Source</a></span></div>
+    </div>
+
+    <section class="rule section" id="why" aria-labelledby="why-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="num">02 / WHY</p>
+          <div>
+            <h2 id="why-title">The context window is the bill.</h2>
+            <p>A coding agent starts each session blank and spends its first turns rediscovering a repo it has already read. OneSearch is built around what that costs: tokens spent on code that is not relevant, and time spent waiting on an index.</p>
+          </div>
+        </div>
+        <div class="cards">
+          <article class="card">
+            <p class="kicker">01</p>
+            <h3>Reach for it before grep</h3>
+            <p>Tree-sitter chunks, 256-dimensional embeddings and BM25 in one snapshot. Natural-language questions and exact identifiers both get ranked candidates.</p>
+          </article>
+          <article class="card">
+            <p class="kicker">02</p>
+            <h3>Spans, not file dumps</h3>
+            <p>Results are ranges with a score and an explanation, folded to one hit per file. <code>--explain</code> shows the semantic rank, lexical rank and every multiplier.</p>
+          </article>
+          <article class="card">
+            <p class="kicker">03</p>
+            <h3>Past sessions count too</h3>
+            <p>OneLoop session logs are indexed alongside code, so “what did we decide last Tuesday” has a location. Session text can be private — review before sharing it.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="rule section" id="how" aria-labelledby="how-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="num">03 / HOW IT WORKS</p>
+          <div>
+            <h2 id="how-title">One snapshot, one process, two retrievers.</h2>
+            <p>Index once, then keep the process warm. Queries never leave the machine and the hot path never touches the environment.</p>
+          </div>
+        </div>
+        <div class="pipeline">
+          <article class="step"><b>01 · INDEX</b><h3>Tracked files</h3><p>One <code>git ls-files</code>, then tree-sitter top-level blocks with a byte-safe line fallback.</p></article>
+          <article class="step"><b>02 · EMBED</b><h3>One pass per file</h3><p><code>potion-code-16M-v2</code>, 256 dimensions, stored in a flat <code>.osb</code> snapshot.</p></article>
+          <article class="step"><b>03 · QUERY</b><h3>Two candidate lists</h3><p>Exact cosine over vectors and BM25 over interned terms, asked in parallel.</p></article>
+          <article class="step"><b>04 · FUSE</b><h3>Reciprocal rank</h3><p>RRF with an alpha that shifts between identifier and natural-language queries, plus measured boosts.</p></article>
+          <article class="step"><b>05 · OUTPUT</b><h3>Ranked ranges</h3><p>Sorted, tie-broken on path and line, one hit per file, with explanations on request.</p></article>
+        </div>
+        <p class="pipeline-note">A single-page map of the code path lives in <a href="mental-model.md">docs/mental-model.md</a>. Retrieval quality is gated by a frozen baseline in <a href="baseline.md">docs/baseline.md</a>.</p>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="site-foot">
+    <div class="wrap">
+      <div class="foot-grid">
+        <a class="brand" href="#top" aria-label="Back to top">
+          <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="28" height="28" rx="7" fill="var(--ink)"/>
+            <path d="M11 8H7v16h4M21 8h4v16h-4" stroke="var(--paper)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="15.6" cy="15.2" r="3.3" stroke="var(--paper)" stroke-width="1.9"/>
+            <path d="m18.1 17.8 2 2" stroke="var(--paper)" stroke-width="1.6" stroke-linecap="round"/>
+            <circle cx="15.6" cy="15.2" r="1.1" fill="var(--accent-bright)"/>
+          </svg>
+          <span class="wordmark">onesearch</span>
+        </a>
+        <nav class="foot-links" aria-label="Project documents">
+          <a href="https://github.com/oneness/OneSearch">GitHub ↗</a>
+          <a href="../README.md">README</a>
+          <a href="baseline.md">Baseline</a>
+          <a href="mental-model.md">Mental model</a>
+        </nav>
+      </div>
+      <p class="fine">Every number on this page comes from a document in this repository. Latency is machine-dependent; retrieval numbers are recorded at depth 10 and gated by tests. Session results can contain private conversation text — review before sharing.</p>
+    </div>
+  </footer>
+
+  <script>
+    document.querySelectorAll('[data-copy]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(button.dataset.copy);
+          button.textContent = 'copied';
+        } catch {
+          button.textContent = 'select text';
+        }
+        setTimeout(() => { button.textContent = 'copy'; }, 1800);
+      });
+    });
+  </script>
+</body>
+</html>
