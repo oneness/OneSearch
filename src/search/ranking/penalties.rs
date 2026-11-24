@@ -1,5 +1,6 @@
 //! The path penalty and the metadata penalty.
 
+use crate::search::config;
 use crate::search::types::{Chunk, SourceType};
 
 /// Multiplier for a path outside the code being searched: tests, fixtures,
@@ -51,24 +52,19 @@ pub fn multiplier(path: &str) -> f32 {
 /// directory check.
 fn is_test_file(file: &str) -> bool {
     let lower = file.to_ascii_lowercase();
-    if lower.starts_with("test_") || lower.starts_with("tests_") {
+    if config::TEST_FILE_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+    {
         return true;
     }
-    if lower.contains(".test.") || lower.contains(".spec.") || lower.contains(".stories.") {
+    if config::TEST_FILE_INFIXES
+        .iter()
+        .any(|infix| lower.contains(infix))
+    {
         return true;
     }
-    for suffix in [
-        "_test.py",
-        "_test.go",
-        "_test.rb",
-        "_test.c",
-        "_test.cpp",
-        "_test.lua",
-        "_test.dart",
-        "_spec.rb",
-        "_spec.lua",
-        "_spec.rs",
-    ] {
+    for suffix in config::TEST_FILE_SUFFIXES {
         if lower.ends_with(suffix) {
             return true;
         }
@@ -81,13 +77,10 @@ fn is_test_file(file: &str) -> bool {
     let Some((stem, extension)) = file.rsplit_once('.') else {
         return false;
     };
-    if !matches!(
-        extension.to_ascii_lowercase().as_str(),
-        "java" | "kt" | "swift" | "cs" | "scala" | "dart" | "php"
-    ) {
+    if !config::CLASS_TEST_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str()) {
         return false;
     }
-    ["Test", "Tests", "Spec", "Specs", "Suite", "Suites"]
+    config::CLASS_TEST_SUFFIXES
         .iter()
         .any(|suffix| stem.ends_with(suffix))
 }

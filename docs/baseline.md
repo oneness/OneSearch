@@ -22,6 +22,11 @@ The module name is the `cargo test` filter. No suite is pointed at a live
 checkout and no environment variable selects one: the corpora are committed
 copies, so a suite keeps measuring the revision it was judged on.
 
+Each corpus has two JSON files: `tests/baseline-<corpus>.json` holds the
+judgments and is the source of truth; `tests/baseline-golden-<corpus>.json`
+holds the recorded ranks and is regenerated only for a deliberate, measured
+change.
+
 ## The inputs
 
 | corpus | source | frozen at | cases | kinds |
@@ -63,7 +68,7 @@ Two ranks are recorded for each case: **primary** (the judged location) and
 ## Current numbers
 
 Recorded at `d018ea7`, last regenerated at `ca26d7a`, and re-measured from the
-golden records by `tests/baseline.rs` (`the_documented_numbers_are_the_recorded_ones`)
+golden records by `tests/baseline/main.rs` (`the_documented_numbers_are_the_recorded_ones`)
 — this table and those records cannot disagree. Ranks are measured at depth 10.
 
 | corpus | primary @1 | primary @5 | acceptable @1 | acceptable @5 | MRR |

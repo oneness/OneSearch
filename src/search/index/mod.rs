@@ -37,7 +37,7 @@ fn same_path(left: &str, right: &str) -> bool {
 /// file, which on a large repository would be thousands of lines.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct BuildTiming {
-    pub lexical: Duration,
+    pub staging: Duration,
     pub vectors: Duration,
     pub calls: usize,
     pub chunks: usize,
@@ -60,10 +60,11 @@ struct Candidates {
 }
 
 pub struct SearchIndex {
-    pub chunks: Vec<Chunk>,
+    chunks: Vec<Chunk>,
     lexical: Bm25Index,
     vectors: VectorIndex,
     config: Config,
+    encoder: embed::Encoder,
     build_timing: BuildTiming,
 }
 
@@ -76,13 +77,26 @@ impl SearchIndex {
     /// an index whose halves disagree about which chunk is which ranks the
     /// wrong chunk, and that is not a state worth being able to build.
     pub fn new(config: Config, lexical: Bm25Index) -> Self {
+        let encoder = embed::encoder(config.model_path.clone());
+        Self::with_encoder(config, lexical, encoder)
+    }
+
+    /// As [`Self::new`], with an explicit encoder. Tests inject vectors here so
+    /// they do not need the model; production code uses the wrapper above.
+    pub fn with_encoder(config: Config, lexical: Bm25Index, encoder: embed::Encoder) -> Self {
         Self {
             chunks: Vec::new(),
             lexical,
             vectors: VectorIndex::new(codec::EMBEDDING_DIM),
             config,
+            encoder,
             build_timing: BuildTiming::default(),
         }
+    }
+
+    /// The chunks in document-id order, matching vector and lexical document `i`.
+    pub fn chunks(&self) -> &[Chunk] {
+        &self.chunks
     }
 
     /// Tokenize every chunk of `files` into a lexical index, in the order they
@@ -122,7 +136,7 @@ impl SearchIndex {
         self.vectors.extend_flat(flat);
         let vectors = vectors_started.elapsed();
         if self.config.timing {
-            self.build_timing.lexical += staging;
+            self.build_timing.staging += staging;
             self.build_timing.vectors += vectors;
             self.build_timing.calls += 1;
             self.build_timing.chunks += chunk_count;
@@ -143,8 +157,7 @@ impl SearchIndex {
         // The first encode in a process also loads the model, so on a one-shot
         // invocation this phase is model load plus one query embedding.
         let encode_phase = Timer::new("encode query", self.config.timing);
-        let query_vec =
-            embed::encode(&[query.to_owned()], self.config.model_path.as_deref())?.remove(0);
+        let query_vec = (self.encoder)(&[query.to_owned()])?.remove(0);
         drop(encode_phase);
         // The filter is applied inside the scan, so a restricted query still
         // receives its own top candidates *and* pays one partial selection
@@ -272,11 +285,7 @@ impl SearchIndex {
         }
         anyhow::ensure!(seed < self.chunks.len(), "seed chunk {seed} is not indexed");
         let target = &self.chunks[seed];
-        let query = embed::encode(
-            std::slice::from_ref(&target.content),
-            self.config.model_path.as_deref(),
-        )?
-        .remove(0);
+        let query = (self.encoder)(std::slice::from_ref(&target.content))?.remove(0);
         // The seed is its own nearest neighbour at cosine 1.0, and a neighbour in
         // another language is not a neighbour: both are rejected inside the scan,
         // so they cannot consume one of the `top_k` slots.
@@ -305,16 +314,40 @@ impl SearchIndex {
         top_k: usize,
         filter: Filter,
     ) -> Result<Vec<ExplainedResult>> {
+        let class = ranking::classify(query);
+        let depth = self.candidate_depth(class, top_k);
+        self.search_with(query, class, depth, top_k, filter)
+    }
+
+    /// As [`Self::search_explained`], with an explicit candidate depth and
+    /// result cap.
+    ///
+    /// Callers that need headroom — text output folding repeated files — pass a
+    /// larger `fetch` alongside the depth, so both modes rank over the same
+    /// pool while folding still has results to fold.
+    pub fn search_explained_with_depth(
+        &self,
+        query: &str,
+        fetch: usize,
+        filter: Filter,
+        depth: usize,
+    ) -> Result<Vec<ExplainedResult>> {
+        let class = ranking::classify(query);
+        self.search_with(query, class, depth.max(fetch), fetch, filter)
+    }
+
+    fn search_with(
+        &self,
+        query: &str,
+        class: ranking::QueryClass,
+        depth: usize,
+        top_k: usize,
+        filter: Filter,
+    ) -> Result<Vec<ExplainedResult>> {
         if top_k == 0 || self.chunks.is_empty() {
             return Ok(vec![]);
         }
-        // One decision, four consequences: candidate depth, the declaration
-        // scan, the semantic/lexical blend and the noise penalty. Deciding them
-        // separately is how a lowercase identifier ended up scored as a symbol
-        // for depth and as a question for the blend. `classify` decides it here
-        // and `fusion::fuse` applies all four from that one value.
-        let class = ranking::classify(query);
-        let candidates = self.candidates(query, filter, self.candidate_depth(class, top_k))?;
+        let candidates = self.candidates(query, filter, depth)?;
         Ok(ranking::fusion::fuse(
             query,
             ranking::fusion::Candidates {
@@ -641,7 +674,26 @@ mod fixtures {
             .into_iter()
             .map(|position| chunks[position].clone())
             .collect();
-        let mut index = SearchIndex::new(config, lexical);
+        // A query text that is one of the stored chunks gets that chunk's
+        // vector, which is what `find_related` expects. Anything else gets a
+        // fixed axis, so lexical assertions are not disturbed by semantics.
+        let mut lookup = std::collections::HashMap::new();
+        for (chunk, vector) in ordered.iter().zip(embeddings) {
+            lookup.insert(chunk.content.clone(), vector);
+        }
+        let encoder: embed::Encoder = std::sync::Arc::new(move |texts: &[String]| {
+            Ok(texts
+                .iter()
+                .map(|text| {
+                    lookup.get(text).cloned().unwrap_or_else(|| {
+                        let mut vector = vec![0.0; codec::EMBEDDING_DIM];
+                        vector[0] = 1.0;
+                        vector
+                    })
+                })
+                .collect())
+        });
+        let mut index = SearchIndex::with_encoder(config, lexical, encoder);
         index.add_chunks(ordered, flat).unwrap();
         index
     }

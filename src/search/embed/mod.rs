@@ -3,8 +3,8 @@
 use crate::search::index::codec::EMBEDDING_DIM;
 use anyhow::{ensure, Result};
 use model2vec_rs::model::StaticModel;
-use std::path::Path;
-use std::sync::OnceLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
 pub const MODEL_NAME: &str = "minishlab/potion-code-16M-v2";
 
@@ -62,4 +62,13 @@ pub fn encode(texts: &[String], local: Option<&Path>) -> Result<Vec<Vec<f32>>> {
         );
     }
     Ok(vectors)
+}
+
+/// One encoder a search or build can carry, so tests can inject vectors without
+/// loading the model. Production uses [`encode`] through [`encoder`].
+pub type Encoder = Arc<dyn Fn(&[String]) -> Result<Vec<Vec<f32>>> + Send + Sync>;
+
+/// The production encoder, bound to this configuration's model path.
+pub fn encoder(local: Option<PathBuf>) -> Encoder {
+    Arc::new(move |texts: &[String]| encode(texts, local.as_deref()))
 }

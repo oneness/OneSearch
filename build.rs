@@ -21,16 +21,19 @@ use std::{
 
 /// Files and directories that determine stored chunks, postings or embeddings.
 ///
-/// `index/bm25` is here because the stored lexical index holds what its
-/// tokenizer produced: `lexical_policy` records the parameters (`path_terms`,
-/// `plain_emphasis`), but a change to the tokenizer *itself* — how a camelCase
-/// name splits — would otherwise keep postings built by the old rules and reuse
-/// them, while every query was tokenized by the new ones.
+/// `languages` is here because it owns the grammar table and chunk boundaries;
+/// `lexical` because it builds the stored postings; `Cargo.lock` because a
+/// grammar crate upgrade changes parsing without changing our source. Only
+/// their parameters are recorded in the snapshot, not their behaviour, so a
+/// source change must invalidate stored data.
 const SOURCES: &[&str] = &[
+    "Cargo.lock",
     "src/search/chunking",
     "src/search/embed",
     "src/search/index/bm25",
+    "src/search/index/lexical.rs",
     "src/search/index/session.rs",
+    "src/search/languages.rs",
 ];
 
 fn main() -> Result<()> {

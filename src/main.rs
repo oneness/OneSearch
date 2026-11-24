@@ -298,7 +298,7 @@ fn main() -> anyhow::Result<()> {
             // Reported here as well as in the progress bar, because a bar is a
             // terminal affordance and a summary is not.
             let summary = build_summary(
-                index.chunks.len(),
+                index.chunks().len(),
                 build.as_secs_f64(),
                 &stats,
                 &index::persist::cache_path(&corpus),

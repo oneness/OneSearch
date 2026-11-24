@@ -50,7 +50,7 @@ pub(super) fn config_hash(config: &Config) -> u64 {
     u64::from_le_bytes(bytes)
 }
 
-fn cache_dir() -> PathBuf {
+pub(super) fn cache_dir() -> PathBuf {
     std::env::var_os("ONELOOP_SEARCH_CACHE_DIR")
         .map(PathBuf::from)
         // An empty value would otherwise resolve to the working directory and
@@ -150,9 +150,9 @@ pub(super) struct SnapshotId {
 }
 
 impl SnapshotId {
-    pub(super) fn for_corpus(corpus: &Corpus, config: &Config) -> Self {
+    pub(super) fn for_corpus(corpus: &Corpus, config: &Config, cache: &Path) -> Self {
         Self {
-            path: cache_path(corpus),
+            path: cache_path_in(cache, corpus),
             config_hash: config_hash(config),
             // The snapshot records the corpus it describes, so a cache file that
             // is somehow shared between corpora is discarded rather than trusted.

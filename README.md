@@ -209,7 +209,7 @@ cargo test --test baseline -- --ignored update_baseline
 The numbers are in [`docs/baseline.md`](docs/baseline.md#current-numbers):
 per-corpus cases, primary and acceptable ranks at 1 and 5, MRR, and the
 symbol/natural-language split. They are computed from the golden records and
-checked against them by `tests/baseline.rs`, so that page cannot drift from the
+checked against them by `tests/baseline/main.rs`, so that page cannot drift from the
 data — which is why this one points at it instead of repeating it. A second
 hand-typed copy is a second thing to forget, and the copy that was here had.
 

@@ -32,12 +32,14 @@ use super::bm25::Bm25Index;
 use super::entry_key::EntryKey;
 use super::{codec, SearchIndex};
 use crate::search::config::Config;
+use crate::search::embed;
 use crate::search::types::Chunk;
 use crate::timing::Timer;
 use anyhow::Result;
 use build::Build;
 use snapshot::SnapshotId;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The counts one refresh accumulated: how much of the previous snapshot was
 /// still good, how much had to be rebuilt, and what could not be indexed.
@@ -119,8 +121,22 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
 /// terms — so it takes one rather than reading the process environment, which a
 /// test binary shares with every test running beside it.
 pub fn refresh_with(corpus: &Corpus, config: Config) -> Result<(SearchIndex, Stats)> {
+    let encoder = embed::encoder(config.model_path.clone());
+    refresh_in(corpus, config, &snapshot::cache_dir(), encoder)
+}
+
+/// As [`refresh_with`], with a cache directory and encoder supplied by the
+/// caller. Tests use a temporary directory and a deterministic encoder so they
+/// touch neither the user's cache nor the model. The same encoder embeds both
+/// the chunks written to the snapshot and the queries run on the result.
+pub fn refresh_in(
+    corpus: &Corpus,
+    config: Config,
+    cache: &Path,
+    encoder: embed::Encoder,
+) -> Result<(SearchIndex, Stats)> {
     let corpus = corpus.absolute();
-    let id = SnapshotId::for_corpus(&corpus, &config);
+    let id = SnapshotId::for_corpus(&corpus, &config, cache);
 
     let previous = id.read(&config);
     let stored_lexical = previous
@@ -129,6 +145,7 @@ pub fn refresh_with(corpus: &Corpus, config: Config) -> Result<(SearchIndex, Sta
     let mut build = Build::new(
         config,
         previous.map(|snapshot| snapshot.files).unwrap_or_default(),
+        encoder,
     );
     if let Some(code_root) = &corpus.code {
         build.refresh_code(code_root)?;
@@ -157,11 +174,12 @@ pub fn refresh_with(corpus: &Corpus, config: Config) -> Result<(SearchIndex, Sta
     let files = build.files;
     let stats = build.stats;
     let config = build.config;
+    let encoder = build.encoder;
     if must_write(&stats, rebuilt_lexical, id.path().exists()) {
         id.write(&files, &lexical, &config)?;
     }
 
-    let index = into_index(files, lexical, config)?;
+    let index = into_index(files, lexical, config, encoder)?;
     Ok((index, stats))
 }
 
@@ -203,10 +221,11 @@ fn into_index(
     files: BTreeMap<EntryKey, codec::FileEntry>,
     lexical: Bm25Index,
     config: Config,
+    encoder: embed::Encoder,
 ) -> Result<SearchIndex> {
     let timing = config.timing;
     let _timer = Timer::new("build in-memory index", timing);
-    let mut index = SearchIndex::new(config, lexical);
+    let mut index = SearchIndex::with_encoder(config, lexical, encoder);
     for (key, entry) in files {
         let chunks = entry
             .chunks
@@ -219,7 +238,7 @@ fn into_index(
     if timing && split.calls > 0 {
         eprintln!(
             "[timing]   chunks staged: {:.2?} over {} files ({} chunks)",
-            split.lexical, split.calls, split.chunks
+            split.staging, split.calls, split.chunks
         );
         eprintln!("[timing]   vector append: {:.2?}", split.vectors);
     }
@@ -237,8 +256,51 @@ mod tests {
     use std::path::{Path, PathBuf};
     use tempfile::tempdir;
 
+    fn test_encoder() -> embed::Encoder {
+        std::sync::Arc::new(|texts: &[String]| {
+            Ok(vec![vec![1.0; codec::EMBEDDING_DIM]; texts.len()])
+        })
+    }
+
+    fn refresh_test(corpus: &Corpus, cache: &Path, config: Config) -> Result<(SearchIndex, Stats)> {
+        refresh_in(corpus, config, cache, test_encoder())
+    }
+
+    /// The injected encoder is the whole embedding path, not only the build:
+    /// a query that reaches the model instead would silently rank vectors from
+    /// two different encoders against each other.
+    #[test]
+    fn an_injected_encoder_also_serves_queries() {
+        let cache = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        std::fs::write(root.path().join("demo.rs"), "pub struct InjectedExample;\n").unwrap();
+        test_support::repo_with(root.path(), &["demo.rs"]);
+        let encoder: embed::Encoder = std::sync::Arc::new(|texts: &[String]| {
+            if texts.iter().any(|text| text == "QUERY_SENTINEL") {
+                anyhow::bail!("injected query encoder");
+            }
+            Ok(vec![vec![1.0; codec::EMBEDDING_DIM]; texts.len()])
+        });
+
+        let (index, stats) = refresh_in(
+            &Corpus::checkout(root.path()),
+            Config::default(),
+            cache.path(),
+            encoder,
+        )
+        .unwrap();
+        assert_eq!(stats.rebuilt, 1);
+
+        let error = index.search("QUERY_SENTINEL", 5, Filter::All).unwrap_err();
+        assert!(
+            error.to_string().contains("injected query encoder"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn refresh_reuses_updates_and_removes_files() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         let code = root.path().join("demo.rs");
         std::fs::write(&code, "pub struct UniqueExample;\n").unwrap();
@@ -252,20 +314,35 @@ mod tests {
         )
         .unwrap();
         // Temporary repository root has a unique cache key; remove its snapshot.
-        let path = cache_path(&Corpus::checkout(root.path()));
-        let (first, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let path = cache_path_in(cache.path(), &Corpus::checkout(root.path()));
+        let (first, stats) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((stats.reused, stats.rebuilt, stats.deleted), (0, 2, 0));
         assert!(first
             .chunks
             .iter()
             .any(|chunk| chunk.content.contains("UniqueExample")));
         assert!(path.is_file());
-        let (second, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (second, stats) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((stats.reused, stats.rebuilt, stats.deleted), (2, 0, 0));
-        assert_eq!(first.chunks, second.chunks);
+        assert_eq!(first.chunks(), second.chunks());
         fs::write(&code, "pub struct ChangedExample;\n").unwrap();
         fs::remove_file(log).unwrap();
-        let (third, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (third, stats) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((stats.reused, stats.rebuilt, stats.deleted), (0, 1, 1));
         assert!(third
             .chunks
@@ -296,14 +373,20 @@ mod tests {
 
     #[test]
     fn snapshot_from_a_different_configuration_is_discarded() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         let file = root.path().join("demo.rs");
         fs::write(&file, "pub struct ConfigExample;\n").unwrap();
         test_support::repo_with(root.path(), &["demo.rs"]);
-        let path = cache_path(&Corpus::checkout(root.path()));
-        refresh(&Corpus::checkout(root.path())).unwrap();
+        let path = cache_path_in(cache.path(), &Corpus::checkout(root.path()));
+        refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         let mut written = codec::read(&path).unwrap();
-        written.config_hash = config_hash(&Config::from_env().unwrap()).wrapping_add(1);
+        written.config_hash = config_hash(&Config::default()).wrapping_add(1);
         codec::write(
             &path,
             written.config_hash,
@@ -312,7 +395,12 @@ mod tests {
             None,
         )
         .unwrap();
-        let (_, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (_, stats) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((stats.reused, stats.rebuilt), (0, 1));
         let _ = fs::remove_file(path);
     }
@@ -321,6 +409,7 @@ mod tests {
     /// session logs, and a session-only corpus must not need a Git checkout.
     #[test]
     fn snapshot_is_scoped_to_the_corpus() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         fs::write(root.path().join("demo.rs"), "pub struct CorpusExample;\n").unwrap();
         test_support::repo_with(root.path(), &["demo.rs"]);
@@ -340,12 +429,15 @@ mod tests {
             code: Some(root.path().to_path_buf()),
             sessions: vec![sessions.clone()],
         };
-        assert_ne!(cache_path(&code_only), cache_path(&with_sessions));
+        assert_ne!(
+            cache_path_in(cache.path(), &code_only),
+            cache_path_in(cache.path(), &with_sessions)
+        );
 
-        let (_, stats) = refresh(&code_only).unwrap();
+        let (_, stats) = refresh_test(&code_only, cache.path(), Config::default()).unwrap();
         assert_eq!((stats.reused, stats.rebuilt), (0, 1));
         // Not read back from the code-only snapshot above.
-        let (index, stats) = refresh(&with_sessions).unwrap();
+        let (index, stats) = refresh_test(&with_sessions, cache.path(), Config::default()).unwrap();
         assert_eq!((stats.reused, stats.rebuilt), (0, 2));
         assert_eq!(
             index
@@ -357,18 +449,23 @@ mod tests {
         );
 
         // Session-only corpora carry no code, so no Git checkout is required.
-        let (index, stats) = refresh(&Corpus::sessions_only(&sessions)).unwrap();
+        let (index, stats) = refresh_test(
+            &Corpus::sessions_only(&sessions),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((stats.reused, stats.rebuilt), (0, 1));
-        assert_eq!(index.chunks.len(), 1);
-        assert_eq!(index.chunks[0].file_path, "day.jsonl");
-        assert_eq!(index.chunks[0].source_type, SourceType::Session);
+        assert_eq!(index.chunks().len(), 1);
+        assert_eq!(index.chunks()[0].file_path, "day.jsonl");
+        assert_eq!(index.chunks()[0].source_type, SourceType::Session);
 
         for corpus in [
             &code_only,
             &with_sessions,
             &Corpus::sessions_only(&sessions),
         ] {
-            let _ = fs::remove_file(cache_path(corpus));
+            let _ = fs::remove_file(cache_path_in(cache.path(), corpus));
         }
     }
 
@@ -377,18 +474,29 @@ mod tests {
     /// every single run and kept a warm run's progress bar alive.
     #[test]
     fn an_unreadable_file_is_recorded_once_and_then_reused() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         std::fs::write(root.path().join("demo.rs"), "pub struct UniqueExample;\n").unwrap();
         std::fs::write(root.path().join("logo.bin"), [0xffu8, 0xfe, 0x00, 0x01]).unwrap();
         test_support::repo_with(root.path(), &["demo.rs", "logo.bin"]);
         fs::create_dir_all(root.path().join(".oneloop/sessions")).unwrap();
-        let path = cache_path(&Corpus::checkout(root.path()));
+        let path = cache_path_in(cache.path(), &Corpus::checkout(root.path()));
 
-        let (_, first) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (_, first) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((first.rebuilt, first.unreadable), (1, 1));
 
         // The second run has nothing to do: no rebuild, no re-read, no write.
-        let (_, second) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (_, second) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!(second.reused, 2, "the binary file is reused, not retried");
         assert_eq!((second.rebuilt, second.unreadable), (0, 0));
         let _ = fs::remove_file(path);
@@ -400,6 +508,7 @@ mod tests {
     /// would move. This is the test that would catch it.
     #[test]
     fn a_reused_snapshot_answers_the_same_as_a_fresh_build() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         std::fs::write(
             root.path().join("demo.rs"),
@@ -408,13 +517,23 @@ mod tests {
         .unwrap();
         test_support::repo_with(root.path(), &["demo.rs"]);
         fs::create_dir_all(root.path().join(".oneloop/sessions")).unwrap();
-        let path = cache_path(&Corpus::checkout(root.path()));
+        let path = cache_path_in(cache.path(), &Corpus::checkout(root.path()));
 
-        let (fresh, first) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (fresh, first) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((first.reused, first.rebuilt), (0, 1));
 
         // Nothing changed, so the second start restores rather than re-tokenizes.
-        let (reused, second) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (reused, second) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((second.reused, second.rebuilt, second.deleted), (1, 0, 0));
 
         for query in ["UniqueExample", "to_camel", "camel"] {
@@ -569,6 +688,7 @@ mod tests {
     /// mutating `ONESEARCH_CHUNK_CHARS` and pin a size instead of inheriting one.
     #[test]
     fn the_chunk_size_comes_from_the_configuration() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         let filler = "// a line of filler so the file is not one small chunk.\n".repeat(40);
         fs::write(
@@ -578,25 +698,32 @@ mod tests {
         .unwrap();
         test_support::repo_with(root.path(), &["demo.rs"]);
         let corpus = Corpus::code_only(root.path());
-        let path = cache_path(&corpus);
+        let path = cache_path_in(cache.path(), &corpus);
 
         let small = Config {
             chunk_chars: 200,
             ..Config::default()
         };
-        let (index, stats) = refresh_with(&corpus, small).unwrap();
+        let (index, stats) = refresh_in(&corpus, small, cache.path(), test_encoder()).unwrap();
         assert_eq!(stats.rebuilt, 1);
-        assert!(index.chunks.len() > 1, "the file is cut at the small size");
         assert!(
-            index.chunks.iter().all(|chunk| chunk.content.len() <= 200),
+            index.chunks().len() > 1,
+            "the file is cut at the small size"
+        );
+        assert!(
+            index
+                .chunks()
+                .iter()
+                .all(|chunk| chunk.content.len() <= 200),
             "no chunk exceeds the configured size"
         );
 
         // A different size is a different snapshot, so the next start rebuilds
         // rather than reusing chunks cut to the old limit.
-        let (again, stats) = refresh_with(&corpus, Config::default()).unwrap();
+        let (again, stats) =
+            refresh_in(&corpus, Config::default(), cache.path(), test_encoder()).unwrap();
         assert_eq!((stats.reused, stats.rebuilt), (0, 1));
-        assert!(again.chunks.len() < index.chunks.len());
+        assert!(again.chunks().len() < index.chunks().len());
         let _ = fs::remove_file(path);
     }
 
@@ -634,6 +761,7 @@ mod tests {
     /// named as skipped.
     #[test]
     fn an_oversized_file_is_skipped_and_counted() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         std::fs::write(root.path().join("demo.rs"), "pub struct KeptExample;\n").unwrap();
         std::fs::write(
@@ -643,9 +771,14 @@ mod tests {
         .unwrap();
         test_support::repo_with(root.path(), &["demo.rs", "huge.rs"]);
         fs::create_dir_all(root.path().join(".oneloop/sessions")).unwrap();
-        let path = cache_path(&Corpus::checkout(root.path()));
+        let path = cache_path_in(cache.path(), &Corpus::checkout(root.path()));
 
-        let (index, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (index, stats) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!(stats.skipped, 1, "the oversized file is counted");
         assert_eq!((stats.rebuilt, stats.unreadable), (1, 0));
         assert!(index
@@ -661,6 +794,7 @@ mod tests {
     /// are — and the code chunk is invisible to `--filter session`.
     #[test]
     fn a_tracked_session_directory_is_code_not_session() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         let code = root.path().join("session/notes.rs");
         fs::create_dir_all(code.parent().unwrap()).unwrap();
@@ -673,9 +807,14 @@ mod tests {
             "{\"message\":{\"User\":{\"content\":\"log marker\"}}}\n",
         )
         .unwrap();
-        let path = cache_path(&Corpus::checkout(root.path()));
+        let path = cache_path_in(cache.path(), &Corpus::checkout(root.path()));
 
-        let (index, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (index, stats) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!((stats.rebuilt, stats.deleted), (2, 0));
         let code_chunk = index
             .chunks
@@ -707,6 +846,7 @@ mod tests {
     /// each other in the snapshot map. The collision is now an error.
     #[test]
     fn duplicate_session_log_names_are_rejected() {
+        let cache = tempdir().unwrap();
         let root = tempdir().unwrap();
         let one = root.path().join("one");
         let two = root.path().join("two");
@@ -722,7 +862,7 @@ mod tests {
             code: None,
             sessions: vec![one, two],
         };
-        let error = match refresh(&corpus) {
+        let error = match refresh_test(&corpus, cache.path(), Config::default()) {
             Ok(_) => panic!("duplicate session names must fail"),
             Err(error) => error.to_string(),
         };
@@ -738,6 +878,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_tracked_symlink_is_skipped_not_followed() {
+        let cache = tempdir().unwrap();
         use std::os::unix::fs::symlink;
 
         let root = tempdir().unwrap();
@@ -749,9 +890,14 @@ mod tests {
         fs::write(root.path().join("kept.rs"), "pub struct Kept;\n").unwrap();
         test_support::repo_with(root.path(), &["src/leak.txt", "kept.rs"]);
         fs::create_dir_all(root.path().join(".oneloop/sessions")).unwrap();
-        let path = cache_path(&Corpus::checkout(root.path()));
+        let path = cache_path_in(cache.path(), &Corpus::checkout(root.path()));
 
-        let (index, stats) = refresh(&Corpus::checkout(root.path())).unwrap();
+        let (index, stats) = refresh_test(
+            &Corpus::checkout(root.path()),
+            cache.path(),
+            Config::default(),
+        )
+        .unwrap();
         assert_eq!(stats.skipped, 1, "the symlink is counted");
         assert_eq!(stats.rebuilt, 1);
         assert!(index

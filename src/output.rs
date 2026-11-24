@@ -20,10 +20,10 @@ pub const PER_FILE_PREFETCH: usize = 3;
 
 /// Search for `query`, folding repeats of a file away when `fold` is set.
 ///
-/// Text output keeps one hit per file, so it asks the index for headroom and
-/// trims to the requested count. `--json` and `--all-chunks` report the ranking
-/// itself, so they ask for exactly what was asked for. Both the one-shot and the
-/// batch path go through here, so the two cannot disagree about the fold.
+/// One candidate pool for both modes: `--json` and `--all-chunks` take the
+/// first `top_k` of it, while folding fetches the whole window so repeats of a
+/// file do not leave the text output short of `top_k` files. Both the one-shot
+/// and the batch path go through here.
 pub fn ranked(
     index: &SearchIndex,
     query: &str,
@@ -31,12 +31,11 @@ pub fn ranked(
     filter: Filter,
     fold: bool,
 ) -> Result<Vec<ExplainedResult>> {
-    let fetch = if fold {
-        top_k.saturating_mul(PER_FILE_PREFETCH)
-    } else {
-        top_k
-    };
-    let results = index.search_explained(query, fetch, filter)?;
+    let depth = top_k.saturating_mul(PER_FILE_PREFETCH);
+    // The result cap and the candidate depth are different windows: folding
+    // needs the larger one to find distinct files behind repeated chunks.
+    let fetch = if fold { depth } else { top_k };
+    let results = index.search_explained_with_depth(query, fetch, filter, depth)?;
     Ok(if fold {
         fold_to_files(results, top_k)
     } else {
@@ -460,5 +459,112 @@ mod tests {
         assert_eq!(human_bytes(512), "512 B");
         assert_eq!(human_bytes(1024), "1.0 KB");
         assert_eq!(human_bytes(27 * 1024 * 1024), "27.0 MB");
+    }
+
+    #[test]
+    fn text_and_json_rank_over_the_same_candidate_pool() {
+        use crate::search::config::Config;
+        use crate::search::embed;
+        use crate::search::index::bm25::Bm25Index;
+        use crate::search::index::codec::EMBEDDING_DIM;
+        use crate::search::types::{Chunk, SourceType};
+        use std::sync::Arc;
+
+        // The target sits past the symbol candidate floor of 25. JSON must not
+        // silently search a shallower pool than the folding text path.
+        let mut chunks = Vec::new();
+        let mut flat = Vec::new();
+        for index in 0..30 {
+            chunks.push(Chunk {
+                content: format!("chunk {index}"),
+                file_path: format!("f{index:02}.rs"),
+                source_type: SourceType::Code,
+                start_line: 1,
+                end_line: 1,
+                language: Some("rs".into()),
+                is_test: false,
+            });
+            let mut vector = vec![0.0; EMBEDDING_DIM];
+            vector[usize::from(index == 27)] = 1.0;
+            flat.extend(vector);
+        }
+        let encoder: embed::Encoder = Arc::new(|texts: &[String]| {
+            Ok(texts
+                .iter()
+                .map(|_| {
+                    let mut vector = vec![0.0; EMBEDDING_DIM];
+                    vector[1] = 1.0;
+                    vector
+                })
+                .collect())
+        });
+        let mut index = SearchIndex::with_encoder(Config::default(), Bm25Index::default(), encoder);
+        index.add_chunks(chunks, flat).unwrap();
+
+        let json = ranked(&index, "query", 10, Filter::Code, false).unwrap();
+        let text = ranked(&index, "query", 10, Filter::Code, true).unwrap();
+        assert_eq!(json[0].result.chunk.file_path, "f27.rs");
+        assert_eq!(text[0].result.chunk.file_path, "f27.rs");
+    }
+
+    /// `PER_FILE_PREFETCH` is a result window, not just a candidate depth:
+    /// fetching only `top_k` results would let three chunks of one file occupy
+    /// every slot and return a single folded hit where three files were asked
+    /// for.
+    #[test]
+    fn folding_fills_slots_behind_repeated_files() {
+        use crate::search::config::Config;
+        use crate::search::embed;
+        use crate::search::index::bm25::Bm25Index;
+        use crate::search::index::codec::EMBEDDING_DIM;
+        use crate::search::types::{Chunk, SourceType};
+        use std::collections::BTreeSet;
+        use std::sync::Arc;
+
+        let mut chunks = Vec::new();
+        let mut flat = Vec::new();
+        for (index, path) in ["a.rs", "a.rs", "a.rs", "b.rs", "c.rs", "d.rs"]
+            .into_iter()
+            .enumerate()
+        {
+            chunks.push(Chunk {
+                content: format!("distinct chunk {index}"),
+                file_path: path.into(),
+                source_type: SourceType::Code,
+                start_line: 1,
+                end_line: 1,
+                language: Some("rs".into()),
+                is_test: false,
+            });
+            let mut vector = vec![0.0; EMBEDDING_DIM];
+            vector[0] = 1.0;
+            vector[1] = index as f32 / 100.0;
+            flat.extend(vector);
+        }
+        let encoder: embed::Encoder = Arc::new(|texts: &[String]| {
+            Ok(texts
+                .iter()
+                .map(|_| {
+                    let mut vector = vec![0.0; EMBEDDING_DIM];
+                    vector[0] = 1.0;
+                    vector
+                })
+                .collect())
+        });
+        let mut index = SearchIndex::with_encoder(Config::default(), Bm25Index::default(), encoder);
+        index.add_chunks(chunks, flat).unwrap();
+
+        let folded = ranked(&index, "needle", 3, Filter::Code, true).unwrap();
+        let paths: Vec<_> = folded
+            .iter()
+            .map(|item| item.result.chunk.file_path.as_str())
+            .collect();
+        assert_eq!(paths.len(), 3, "three file slots must be filled: {paths:?}");
+        assert_eq!(
+            paths.iter().copied().collect::<BTreeSet<_>>().len(),
+            3,
+            "one hit per file"
+        );
+        assert_eq!(paths[0], "a.rs");
     }
 }

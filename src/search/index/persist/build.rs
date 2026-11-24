@@ -67,17 +67,16 @@ fn stamp(metadata: &fs::Metadata) -> (u64, u128) {
     (metadata.len(), modified)
 }
 
-fn embed_chunks(chunks: &[Chunk], model_path: Option<&Path>) -> Result<Vec<f32>> {
+fn embed_chunks(chunks: &[Chunk], encoder: &embed::Encoder) -> Result<Vec<f32>> {
     if chunks.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(embed::encode(
-        &chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>(),
-        model_path,
-    )?
-    .into_iter()
-    .flatten()
-    .collect())
+    Ok(
+        encoder(&chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>())?
+            .into_iter()
+            .flatten()
+            .collect(),
+    )
 }
 
 /// A file's entry from vectors that were computed elsewhere, so the embedding
@@ -105,7 +104,7 @@ fn entry_with(
 fn embed_together(
     files: &[(Pending, Vec<Chunk>)],
     progress: &Mutex<Progress>,
-    model_path: Option<&Path>,
+    encoder: &embed::Encoder,
 ) -> Result<Vec<Vec<f32>>> {
     // The bar moves as each file finishes, not when the phase does: a bar that
     // only moved at the end would report the whole corpus at once.
@@ -115,7 +114,7 @@ fn embed_together(
         workers,
         || (),
         |(), _, (_, chunks)| {
-            let vectors = embed_chunks(chunks, model_path)?;
+            let vectors = embed_chunks(chunks, encoder)?;
             advance(progress);
             Ok(vectors)
         },
@@ -142,12 +141,17 @@ pub(super) struct Build {
     pub(super) old: BTreeMap<EntryKey, codec::FileEntry>,
     pub(super) files: BTreeMap<EntryKey, codec::FileEntry>,
     pub(super) stats: Stats,
+    pub(super) encoder: embed::Encoder,
     walk: Accrue,
     read: Accrue,
 }
 
 impl Build {
-    pub(super) fn new(config: Config, old: BTreeMap<EntryKey, codec::FileEntry>) -> Self {
+    pub(super) fn new(
+        config: Config,
+        old: BTreeMap<EntryKey, codec::FileEntry>,
+        encoder: embed::Encoder,
+    ) -> Self {
         let (walk, read) = (
             Accrue::new("walk", config.timing),
             Accrue::new("read+chunk", config.timing),
@@ -157,6 +161,7 @@ impl Build {
             old,
             files: BTreeMap::new(),
             stats: Stats::default(),
+            encoder,
             walk,
             read,
         }
@@ -327,7 +332,7 @@ impl Build {
     ) -> Result<()> {
         let vectors = {
             let _timer = Timer::new(label, self.config.timing);
-            embed_together(&ready, progress, self.config.model_path.as_deref())?
+            embed_together(&ready, progress, &self.encoder)?
         };
         for ((item, chunks), vectors) in ready.into_iter().zip(vectors) {
             self.files.insert(

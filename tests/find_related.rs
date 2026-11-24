@@ -104,7 +104,7 @@ fn find_related_returns_the_expected_neighbours() {
                     judgment.file_path, judgment.line
                 )
             });
-        let seed_chunk = &index.chunks[seed];
+        let seed_chunk = &index.chunks()[seed];
         let results = index
             .find_related(seed, judgment.top_k, Filter::Code)
             .unwrap();
@@ -159,7 +159,7 @@ fn resolved_seed_contains_the_judged_line() {
         let id = index
             .resolve_chunk(&judgment.file_path, judgment.line)
             .unwrap();
-        let chunk: &Chunk = &index.chunks[id];
+        let chunk: &Chunk = &index.chunks()[id];
         assert_eq!(chunk.file_path, judgment.file_path);
         assert!(
             chunk.start_line <= judgment.line && judgment.line <= chunk.end_line,

@@ -2,7 +2,7 @@
 //!
 //! Ranking has several switches that were added to measure a change against
 //! the suites. Reading them here means the hot path never touches the
-//! environment, and tests can build a configuration instead of mutating the
+//! environment, and tests can build a configuration without mutating the
 //! process environment.
 //!
 //! The variable/default/effect table is in `README.md#configuration` and is
@@ -73,8 +73,36 @@ impl Default for Config {
     }
 }
 
-fn flag(name: &str, raw: Option<&str>, default: bool) -> Result<bool> {
-    match raw {
+/// File-name conventions used by the path penalty to recognise a test.
+///
+/// Fixed ranking policy, not environment knobs. They live in the configuration
+/// module rather than in `languages` because `languages` is hashed into the
+/// snapshot identity: changing a test-name heuristic must not discard every
+/// stored chunk and vector.
+pub const TEST_FILE_PREFIXES: &[&str] = &["test_", "tests_"];
+pub const TEST_FILE_INFIXES: &[&str] = &[".test.", ".spec.", ".stories."];
+pub const TEST_FILE_SUFFIXES: &[&str] = &[
+    "_test.py",
+    "_test.go",
+    "_test.rb",
+    "_test.c",
+    "_test.cpp",
+    "_test.lua",
+    "_test.dart",
+    "_spec.rb",
+    "_spec.lua",
+    "_spec.rs",
+];
+/// Extensions using class-based test names like `FooTest`.
+pub const CLASS_TEST_EXTENSIONS: &[&str] = &["java", "kt", "swift", "cs", "scala", "dart", "php"];
+pub const CLASS_TEST_SUFFIXES: &[&str] = &["Test", "Tests", "Spec", "Specs", "Suite", "Suites"];
+
+fn text<F: Fn(&str) -> Option<OsString>>(get: &F, name: &str) -> Option<String> {
+    get(name).map(|value| value.to_string_lossy().into_owned())
+}
+
+fn flag<F: Fn(&str) -> Option<OsString>>(get: &F, name: &str, default: bool) -> Result<bool> {
+    match text(get, name).as_deref() {
         None => Ok(default),
         Some("0") | Some("false") | Some("no") => Ok(false),
         Some("1") | Some("true") | Some("yes") => Ok(true),
@@ -82,12 +110,13 @@ fn flag(name: &str, raw: Option<&str>, default: bool) -> Result<bool> {
     }
 }
 
-fn number<T>(name: &str, raw: Option<&str>, default: T) -> Result<T>
+fn number<T, F>(get: &F, name: &str, default: T) -> Result<T>
 where
     T: FromStr,
     T::Err: std::error::Error + Send + Sync + 'static,
+    F: Fn(&str) -> Option<OsString>,
 {
-    match raw {
+    match text(get, name) {
         None => Ok(default),
         Some(value) => value
             .parse()
@@ -95,16 +124,25 @@ where
     }
 }
 
-fn size(name: &str, raw: Option<&str>, default: usize, minimum: usize) -> Result<usize> {
-    let value = number(name, raw, default)?;
+fn size<F: Fn(&str) -> Option<OsString>>(
+    get: &F,
+    name: &str,
+    default: usize,
+    minimum: usize,
+) -> Result<usize> {
+    let value = number(get, name, default)?;
     if value < minimum {
         bail!("{name} must be at least {minimum}, got {value}");
     }
     Ok(value)
 }
 
-fn alpha(name: &str, raw: Option<&str>, default: Option<f32>) -> Result<Option<f32>> {
-    let Some(value) = raw else {
+fn alpha<F: Fn(&str) -> Option<OsString>>(
+    get: &F,
+    name: &str,
+    default: Option<f32>,
+) -> Result<Option<f32>> {
+    let Some(value) = text(get, name) else {
         return Ok(default);
     };
     let parsed: f32 = value
@@ -117,78 +155,46 @@ fn alpha(name: &str, raw: Option<&str>, default: Option<f32>) -> Result<Option<f
 }
 
 /// An empty path is unset, the same rule the cache directory follows.
-fn path(raw: Option<OsString>) -> Option<PathBuf> {
-    raw.filter(|value| !value.is_empty()).map(PathBuf::from)
+fn path<F: Fn(&str) -> Option<OsString>>(get: &F, name: &str) -> Option<PathBuf> {
+    get(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 impl Config {
     pub fn from_env() -> Result<Self> {
+        Self::from_lookup(|name| std::env::var_os(name))
+    }
+
+    /// Parse from any lookup, so a test can supply overrides without touching
+    /// the process environment that every other test shares.
+    pub fn from_lookup(get: impl Fn(&str) -> Option<OsString>) -> Result<Self> {
+        let get = &get;
         let default = Self::default();
         Ok(Self {
-            chunk_chars: size(
-                "ONESEARCH_CHUNK_CHARS",
-                std::env::var("ONESEARCH_CHUNK_CHARS").ok().as_deref(),
-                default.chunk_chars,
-                200,
-            )?,
-            model_path: path(std::env::var_os("ONESEARCH_MODEL_PATH")),
-            path_terms: flag(
-                "ONESEARCH_PATH_TERMS",
-                std::env::var("ONESEARCH_PATH_TERMS").ok().as_deref(),
-                default.path_terms,
-            )?,
-            metadata_penalty: flag(
-                "ONESEARCH_METADATA_PENALTY",
-                std::env::var("ONESEARCH_METADATA_PENALTY").ok().as_deref(),
-                default.metadata_penalty,
-            )?,
-            timing: flag(
-                "ONESEARCH_TIMING",
-                std::env::var("ONESEARCH_TIMING").ok().as_deref(),
-                default.timing,
-            )?,
-            progress: flag(
-                "ONESEARCH_PROGRESS",
-                std::env::var("ONESEARCH_PROGRESS").ok().as_deref(),
-                default.progress,
-            )?,
-            min_candidates: number(
-                "ONESEARCH_MIN_CANDIDATES",
-                std::env::var("ONESEARCH_MIN_CANDIDATES").ok().as_deref(),
-                default.min_candidates,
-            )?,
+            chunk_chars: size(get, "ONESEARCH_CHUNK_CHARS", default.chunk_chars, 200)?,
+            model_path: path(get, "ONESEARCH_MODEL_PATH"),
+            path_terms: flag(get, "ONESEARCH_PATH_TERMS", default.path_terms)?,
+            metadata_penalty: flag(get, "ONESEARCH_METADATA_PENALTY", default.metadata_penalty)?,
+            timing: flag(get, "ONESEARCH_TIMING", default.timing)?,
+            progress: flag(get, "ONESEARCH_PROGRESS", default.progress)?,
+            min_candidates: number(get, "ONESEARCH_MIN_CANDIDATES", default.min_candidates)?,
             symbol_candidates: number(
+                get,
                 "ONESEARCH_SYMBOL_CANDIDATES",
-                std::env::var("ONESEARCH_SYMBOL_CANDIDATES").ok().as_deref(),
                 default.symbol_candidates,
             )?,
             bm25: Bm25Params {
-                k1: number(
-                    "ONESEARCH_BM25_K1",
-                    std::env::var("ONESEARCH_BM25_K1").ok().as_deref(),
-                    Bm25Params::default().k1,
-                )?,
-                b: number(
-                    "ONESEARCH_BM25_B",
-                    std::env::var("ONESEARCH_BM25_B").ok().as_deref(),
-                    Bm25Params::default().b,
-                )?,
-                query_tf: flag(
-                    "ONESEARCH_QUERY_TF",
-                    std::env::var("ONESEARCH_QUERY_TF").ok().as_deref(),
-                    Bm25Params::default().query_tf,
-                )?,
+                k1: number(get, "ONESEARCH_BM25_K1", Bm25Params::default().k1)?,
+                b: number(get, "ONESEARCH_BM25_B", Bm25Params::default().b)?,
+                query_tf: flag(get, "ONESEARCH_QUERY_TF", Bm25Params::default().query_tf)?,
                 plain_emphasis: number(
+                    get,
                     "ONESEARCH_PLAIN_EMPHASIS",
-                    std::env::var("ONESEARCH_PLAIN_EMPHASIS").ok().as_deref(),
                     Bm25Params::default().plain_emphasis,
                 )?,
             },
-            alpha: alpha(
-                "ONESEARCH_ALPHA",
-                std::env::var("ONESEARCH_ALPHA").ok().as_deref(),
-                default.alpha,
-            )?,
+            alpha: alpha(get, "ONESEARCH_ALPHA", default.alpha)?,
         })
     }
 }
@@ -282,23 +288,46 @@ mod tests {
 
     #[test]
     fn valid_overrides_are_accepted() {
-        assert!(flag("X", Some("yes"), false).unwrap());
-        assert!(!flag("X", Some("0"), true).unwrap());
-        assert_eq!(number("X", Some("42"), 1).unwrap(), 42);
-        assert_eq!(size("X", Some("750"), 1, 200).unwrap(), 750);
-        assert_eq!(alpha("X", Some("0.4"), None).unwrap(), Some(0.4));
-        assert_eq!(path(Some(OsString::new())), None);
+        let overrides = [
+            ("ONESEARCH_CHUNK_CHARS", "750"),
+            ("ONESEARCH_TIMING", "yes"),
+            ("ONESEARCH_PROGRESS", "0"),
+            ("ONESEARCH_BM25_K1", "1.5"),
+            ("ONESEARCH_ALPHA", "0.4"),
+            ("ONESEARCH_MODEL_PATH", "/models/potion"),
+        ];
+        let config = Config::from_lookup(|name| {
+            overrides
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        })
+        .unwrap();
+        assert_eq!(config.chunk_chars, 750);
+        assert!(config.timing);
+        assert!(!config.progress);
+        assert_eq!(config.bm25.k1, 1.5);
+        assert_eq!(config.alpha, Some(0.4));
+        assert_eq!(config.model_path, Some(PathBuf::from("/models/potion")));
     }
 
     #[test]
     fn invalid_overrides_are_errors() {
-        assert!(flag("X", Some("maybe"), true).is_err());
-        assert!(number::<usize>("X", Some("nope"), 1).is_err());
-        assert!(size("X", Some("100"), 750, 200).is_err());
-        assert!(alpha("X", Some("1.5"), None).is_err());
-        assert!(alpha("X", Some("fast"), None).is_err());
-
-        let err = flag("ONESEARCH_TIMING", Some("maybe"), true).unwrap_err();
-        assert!(err.to_string().contains("ONESEARCH_TIMING"));
+        for value in ["maybe", "2", ""] {
+            let error = Config::from_lookup(|name| {
+                (name == "ONESEARCH_TIMING").then(|| OsString::from(value))
+            })
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("ONESEARCH_TIMING"),
+                "{value}: {error}"
+            );
+        }
+        for value in ["nope", "100", "1.5", "fast"] {
+            assert!(Config::from_lookup(|name| {
+                (name == "ONESEARCH_ALPHA").then(|| OsString::from(value))
+            })
+            .is_err());
+        }
     }
 }

@@ -253,7 +253,7 @@ fn build(corpus: &Corpus) -> (SearchIndex, persist::Stats) {
     eprintln!(
         "corpus {}: {} chunks in {:.2?} (reused {} rebuilt {} deleted {})",
         corpus.name,
-        index.chunks.len(),
+        index.chunks().len(),
         started.elapsed(),
         stats.reused,
         stats.rebuilt,

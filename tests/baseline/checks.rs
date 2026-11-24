@@ -203,7 +203,7 @@ pub(crate) fn diagnose(corpus: &Corpus, index: &SearchIndex, root: &Path) {
         let locate = |primary_only: bool| {
             let found: Vec<_> = ranks
                 .iter()
-                .filter(|r| judgment.contains(&index.chunks[r.id], primary_only))
+                .filter(|r| judgment.contains(&index.chunks()[r.id], primary_only))
                 .collect();
             (
                 found.iter().filter_map(|r| r.semantic).min(),
@@ -243,7 +243,7 @@ pub(crate) fn check_targets_are_indexed(
     for judgment in judgments(corpus, corpus.root().as_path()) {
         let case = &judgment.case;
         for target in &judgment.acceptable {
-            if !index.chunks.iter().any(|chunk| hit(chunk, target)) {
+            if !index.chunks().iter().any(|chunk| hit(chunk, target)) {
                 problems.push(format!(
                     "{} target not indexed: {}:{}-{} for query {:?}",
                     corpus.name, target.file_path, target.start, target.end, case.query
@@ -293,7 +293,7 @@ pub(crate) fn check_source_coverage(
 ) {
     let root = corpus.root();
     let mut covered: BTreeMap<&str, Vec<(u32, u32)>> = BTreeMap::new();
-    for chunk in &index.chunks {
+    for chunk in index.chunks() {
         covered
             .entry(chunk.file_path.as_str())
             .or_default()

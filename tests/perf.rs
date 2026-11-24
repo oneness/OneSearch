@@ -81,7 +81,7 @@ fn warm_query_latency() {
         persist::refresh_with(&corpus, Config::default()).expect("corpus index builds");
     eprintln!(
         "index: {} chunks (rebuilt {}, reused {})",
-        index.chunks.len(),
+        index.chunks().len(),
         stats.rebuilt,
         stats.reused
     );
