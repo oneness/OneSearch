@@ -3,7 +3,7 @@
 OneSearch is a snapshot and a query over it. `index` walks the tracked files,
 chunks and embeds them, and folds two retrievers into one `.osb` file; `search`
 loads that file, asks cosine and BM25 for candidates, and fuses their ranks into
-one order. This is a picture of that path, not a tour of the code.
+one order.
 <!-- module: search --> <!-- module: search::index --> <!-- module: search::ranking -->
 
 ## The flow
@@ -81,6 +81,6 @@ of a seed chunk; session logs are indexed the same way, one record per chunk.
 ## Where to start reading
 
 `src/search/index/mod.rs` → `persist/` → `lexical.rs`, then `ranking/fusion.rs`,
-then follow the one arrow your question is about.
+and explore from there.
 <!-- module: search::index --> <!-- module: search::index::persist -->
 <!-- module: search::index::lexical --> <!-- module: search::ranking::fusion -->
