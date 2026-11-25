@@ -1,8 +1,36 @@
-//! The RRF constant, alpha, and symbol-versus-question classification.
+//! The RRF constant, alpha, rank mode, and symbol-versus-question classification.
 
 pub mod boosting;
 pub mod fusion;
 pub mod penalties;
+
+use clap::ValueEnum;
+
+/// Which retriever supplies candidates for a query.
+///
+/// `hybrid` is the default and keeps both halves. `lexical` skips the query
+/// embedding entirely; `semantic` skips BM25 and the exact-declaration scan.
+/// The choice is a query-time strategy, not part of the snapshot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+pub enum RankMode {
+    /// Both retrievers, fused with the class-dependent blend.
+    #[default]
+    Hybrid,
+    /// BM25 only, with the exact-definition scan. No model load or encoding.
+    Lexical,
+    /// Cosine only. No lexical candidates and no exact-definition admission.
+    Semantic,
+}
+
+impl RankMode {
+    pub fn runs_semantic(self) -> bool {
+        matches!(self, Self::Hybrid | Self::Semantic)
+    }
+
+    pub fn runs_lexical(self) -> bool {
+        matches!(self, Self::Hybrid | Self::Lexical)
+    }
+}
 
 /// The reciprocal-rank-fusion constant both halves are scored with:
 /// `weight / (RRF_K + rank)`, ranks being 1-based.

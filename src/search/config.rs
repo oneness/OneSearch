@@ -21,6 +21,7 @@
 
 use crate::search::chunking;
 use crate::search::index::bm25::Bm25Params;
+use crate::search::ranking::RankMode;
 use anyhow::{bail, Context, Result};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -48,6 +49,8 @@ pub struct Config {
     pub bm25: Bm25Params,
     /// Overrides the semantic/lexical blend for every query class.
     pub alpha: Option<f32>,
+    /// Which retriever supplies candidates. Query-time only, never stored.
+    pub rank: RankMode,
 }
 
 impl Default for Config {
@@ -65,6 +68,7 @@ impl Default for Config {
             symbol_candidates: 25,
             bm25: Bm25Params::default(),
             alpha: None,
+            rank: RankMode::default(),
         }
     }
 }
@@ -209,6 +213,7 @@ impl Config {
                 )?,
             },
             alpha: alpha(get, "ONESEARCH_ALPHA", default.alpha)?,
+            rank: default.rank,
         })
     }
 }
@@ -216,6 +221,15 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rank_defaults_to_hybrid() {
+        assert_eq!(Config::default().rank, RankMode::Hybrid);
+        assert_eq!(
+            Config::from_lookup(|_| None).unwrap().rank,
+            RankMode::Hybrid
+        );
+    }
 
     #[test]
     fn valid_overrides_are_accepted() {

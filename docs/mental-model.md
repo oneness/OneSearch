@@ -68,11 +68,13 @@ and nothing else. A symbol query's definition boost reads the declarations
 stored on each chunk, not the words inside it. `related` skips the two halves
 and returns cosine neighbours of a seed chunk; session logs — OneLoop, Codex,
 Claude Code and Antigravity — are indexed the same way, one record per chunk.
+`--rank lexical` skips the embedding, `--rank semantic` skips BM25, and hybrid
+is the default; the choice never rebuilds the snapshot.
 <!-- module: search::index::code --> <!-- module: search::chunking --> <!-- module: search::embed -->
 <!-- module: search::index::vectors --> <!-- module: search::index::bm25 -->
 <!-- module: search::index::codec --> <!-- module: search::index::session -->
 <!-- module: search::index::session::agents --> <!-- module: search::ranking::fusion -->
-<!-- module: search::ranking::boosting --> <!-- module: output -->
+<!-- module: search::ranking::boosting --> <!-- module: output --> <!-- module: main -->
 <!-- fact: search::chunking::MAX_CHARS = 750 --> <!-- fact: search::index::session::MAX_CHARS = 500 -->
 <!-- fact: search::embed::MODEL_NAME = minishlab/potion-code-16M-v2 -->
 <!-- fact: search::index::codec::EMBEDDING_DIM = 256 --> <!-- fact: search::index::codec::MAGIC = ONSEARCH -->

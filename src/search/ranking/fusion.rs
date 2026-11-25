@@ -8,7 +8,7 @@
 //! pure function of the candidates and the corpus so its arithmetic can be
 //! asserted directly, instead of only through an end-to-end ranking.
 
-use super::{alpha, boosting, penalties, QueryClass, RRF_K};
+use super::{alpha, boosting, penalties, QueryClass, RankMode, RRF_K};
 use crate::search::config::Config;
 use crate::search::filter::Filter;
 use crate::search::types::{Chunk, ExplainedResult, MatchType, ScoreBreakdown, SearchResult};
@@ -40,7 +40,13 @@ pub(crate) fn fuse(
     top_k: usize,
 ) -> Vec<ExplainedResult> {
     let Candidates { semantic, lexical } = candidates;
-    let blend = config.alpha.unwrap_or_else(|| alpha(class));
+    let blend = match config.rank {
+        // A skipped half contributes nothing. The class defaults apply only to
+        // hybrid, whose two halves both ran.
+        RankMode::Lexical => 0.0,
+        RankMode::Semantic => 1.0,
+        RankMode::Hybrid => config.alpha.unwrap_or_else(|| alpha(class)),
+    };
     let mut scores = HashMap::<usize, ScoreBreakdown>::new();
     let initial = ScoreBreakdown::default;
     for (index, (id, _)) in semantic.iter().enumerate() {
@@ -55,8 +61,9 @@ pub(crate) fn fuse(
     }
     // Exact declarations may fall outside both candidate lists, especially for
     // short names shared by many files. Admit them at the same rank-fusion scale
-    // as a first-ranked lexical hit.
-    if class == QueryClass::Symbol {
+    // as a first-ranked lexical hit. Semantic mode has no lexical scale to
+    // admit them at, so it stays pure cosine.
+    if class == QueryClass::Symbol && config.rank.runs_lexical() {
         let _declaration_phase = Timer::new("declaration scan", config.timing);
         for (id, chunk) in chunks.iter().enumerate() {
             if filter.allows(chunk)
@@ -184,6 +191,57 @@ mod tests {
         // (1 - alpha) / (k + 1) at first rank, times the exported-declaration 3.0.
         let expected = (1.0 - ALPHA_SYMBOL) / (RRF_K + 1.0) * 3.0;
         assert!((results[0].result.score - expected).abs() < 1e-6);
+    }
+
+    /// In lexical mode the exact-declaration scan gets the whole first-rank
+    /// lexical weight, which is what makes a bare identifier a grep-like lookup.
+    #[test]
+    fn lexical_mode_admits_a_declaration_at_full_lexical_weight() {
+        let chunks = vec![chunk("src/a.rs", "pub fn Foo() {}\n")];
+        let config = Config {
+            rank: RankMode::Lexical,
+            ..Config::default()
+        };
+        let results = fuse(
+            "Foo",
+            Candidates {
+                semantic: &[],
+                lexical: &[],
+            },
+            &chunks,
+            QueryClass::Symbol,
+            &config,
+            Filter::Code,
+            10,
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].result.match_type, MatchType::Definition);
+        let expected = 3.0 / (RRF_K + 1.0);
+        assert!((results[0].result.score - expected).abs() < 1e-6);
+    }
+
+    /// Semantic mode has no lexical scale to admit declarations at, so it stays
+    /// pure cosine even for a symbol-shaped query.
+    #[test]
+    fn semantic_mode_does_not_admit_exact_declarations() {
+        let chunks = vec![chunk("src/a.rs", "pub fn Foo() {}\n")];
+        let config = Config {
+            rank: RankMode::Semantic,
+            ..Config::default()
+        };
+        let results = fuse(
+            "Foo",
+            Candidates {
+                semantic: &[],
+                lexical: &[],
+            },
+            &chunks,
+            QueryClass::Symbol,
+            &config,
+            Filter::Code,
+            10,
+        );
+        assert!(results.is_empty());
     }
 
     /// The declaration admission obeys the filter: a chunk the query may not

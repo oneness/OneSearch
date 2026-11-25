@@ -154,26 +154,36 @@ impl SearchIndex {
     /// caller's query class and the depth it implies are decided in one place.
     fn candidates(&self, query: &str, filter: Filter, depth: usize) -> Result<Candidates> {
         let allowed = |id: usize| filter.allows(&self.chunks[id]);
-        // The first encode in a process also loads the model, so on a one-shot
-        // invocation this phase is model load plus one query embedding.
-        let encode_phase = Timer::new("encode query", self.config.timing);
-        let query_vec = (self.encoder)(&[query.to_owned()])?.remove(0);
-        drop(encode_phase);
-        // The filter is applied inside the scan, so a restricted query still
-        // receives its own top candidates *and* pays one partial selection
-        // rather than a full sort of the corpus.
-        let scan_phase = Timer::new("semantic scan", self.config.timing);
-        let semantic = self.vectors.search(&query_vec, depth, allowed);
-        drop(scan_phase);
-        let lex_phase = Timer::new("lexical search", self.config.timing);
-        let lexical: Vec<(usize, f32)> = self
-            .lexical
-            .search(query, self.chunks.len())
-            .into_iter()
-            .filter(|(id, _)| allowed(*id))
-            .take(depth)
-            .collect();
-        drop(lex_phase);
+        // The first encode in a process also loads the model, so lexical mode
+        // not only skips a query vector: it skips loading the model at all.
+        let semantic = if self.config.rank.runs_semantic() {
+            let encode_phase = Timer::new("encode query", self.config.timing);
+            let query_vec = (self.encoder)(&[query.to_owned()])?.remove(0);
+            drop(encode_phase);
+            // The filter is applied inside the scan, so a restricted query still
+            // receives its own top candidates *and* pays one partial selection
+            // rather than a full sort of the corpus.
+            let scan_phase = Timer::new("semantic scan", self.config.timing);
+            let found = self.vectors.search(&query_vec, depth, allowed);
+            drop(scan_phase);
+            found
+        } else {
+            Vec::new()
+        };
+        let lexical = if self.config.rank.runs_lexical() {
+            let lex_phase = Timer::new("lexical search", self.config.timing);
+            let found: Vec<(usize, f32)> = self
+                .lexical
+                .search(query, self.chunks.len())
+                .into_iter()
+                .filter(|(id, _)| allowed(*id))
+                .take(depth)
+                .collect();
+            drop(lex_phase);
+            found
+        } else {
+            Vec::new()
+        };
         Ok(Candidates { semantic, lexical })
     }
 
@@ -704,5 +714,50 @@ mod fixtures {
         let mut index = SearchIndex::with_encoder(config, lexical, encoder);
         index.add_chunks(ordered, flat).unwrap();
         index
+    }
+
+    /// Lexical mode must not just zero a weight: it must never ask the model
+    /// for a query vector, which is the expensive part of a cold one-shot run.
+    #[test]
+    fn lexical_mode_does_not_call_the_encoder() {
+        use crate::search::ranking::RankMode;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let chunk = Chunk {
+            content: "fn alpha() {}".into(),
+            file_path: "src/a.rs".into(),
+            source_type: SourceType::Code,
+            start_line: 1,
+            end_line: 1,
+            language: Some("rs".into()),
+            is_test: false,
+            declarations: Vec::new(),
+        };
+        let mut files: BTreeMap<EntryKey, codec::FileEntry> = BTreeMap::new();
+        files
+            .entry(EntryKey::code(chunk.file_path.clone()))
+            .or_default()
+            .chunks
+            .push(persist::stored(chunk.clone()));
+        let config = Config {
+            rank: RankMode::Lexical,
+            ..Config::default()
+        };
+        let lexical = SearchIndex::build_lexical(&files, &config).unwrap();
+        let calls = Arc::new(AtomicBool::new(false));
+        let seen = calls.clone();
+        let encoder: embed::Encoder = Arc::new(move |_| {
+            seen.store(true, Ordering::SeqCst);
+            Ok(vec![vec![0.0; codec::EMBEDDING_DIM]])
+        });
+        let mut index = SearchIndex::with_encoder(config, lexical, encoder);
+        index
+            .add_chunks(vec![chunk], vec![0.0; codec::EMBEDDING_DIM])
+            .unwrap();
+
+        let results = index.search("alpha", 5, Filter::Code).unwrap();
+        assert_eq!(results.len(), 1);
+        assert!(!calls.load(Ordering::SeqCst), "the encoder was called");
     }
 }

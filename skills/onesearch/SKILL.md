@@ -77,6 +77,14 @@ returns nothing useful in code, try `--filter docs` before giving up.
   interface. It compares the seed chunk's own text by similarity and stays
   inside the seed's language. Defaults to `-k 5`.
 
+## Rank mode
+
+`hybrid` is the default: both retrievers run and their ranks are fused. Use
+`--rank lexical` for an exact identifier or a grep-like lookup — it skips the
+query embedding and admits declarations directly. Use `--rank semantic` for a
+paraphrase question whose words you do not know yet; it skips BM25. `related`
+is always semantic.
+
 ## Reading the results
 
 1. **The index above the previews is the map.** Read all of it before any

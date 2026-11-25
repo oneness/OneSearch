@@ -8,6 +8,7 @@ use crate::search::{
     chunking,
     filter::Filter,
     index::SearchIndex,
+    ranking::RankMode,
     types::{ExplainedResult, SearchResult, SourceType},
 };
 use anyhow::Result;
@@ -87,6 +88,16 @@ pub fn fold_to_files(results: Vec<ExplainedResult>, k: usize) -> Vec<ExplainedRe
     kept
 }
 
+/// How `--explain` names a half that was skipped, as opposed to one whose
+/// candidates were fetched but did not include this chunk.
+fn rank_label(rank: Option<usize>, ran: bool) -> String {
+    if ran {
+        format!("{rank:?}")
+    } else {
+        "not run".to_owned()
+    }
+}
+
 /// The whole text of a result set, and the one thing the format is tested as.
 ///
 /// Pure, so the shape a reader and an agent sees is a value a test can assert
@@ -94,7 +105,7 @@ pub fn fold_to_files(results: Vec<ExplainedResult>, k: usize) -> Vec<ExplainedRe
 /// a reader — most of all one piping through `head` — must be able to see where
 /// every hit is even when the previews are cut: each hit costs one line here and
 /// a dozen below it, so the order decides whether ten hits are visible or four.
-pub fn render(query: &str, results: &[ExplainedResult], explain: bool) -> String {
+pub fn render(query: &str, results: &[ExplainedResult], explain: bool, mode: RankMode) -> String {
     if results.is_empty() {
         return format!("no matches for {query}\n");
     }
@@ -139,9 +150,15 @@ pub fn render(query: &str, results: &[ExplainedResult], explain: bool) -> String
         if explain {
             let b = &item.breakdown;
             out.push_str(&format!(
-                "  score = (semantic_rrf {:.6} [rank {:?}] + lexical_rrf {:.6} [rank {:?}] + exact_definition {:.6}) × definition {:.1} × name {:.2} × noise {:.1}\n\n",
-                b.semantic_rrf, b.semantic_rank, b.lexical_rrf, b.lexical_rank,
-                b.exact_definition_rrf, b.definition_boost, b.name_boost, b.noise_penalty,
+                "  score = (semantic_rrf {:.6} [rank {}] + lexical_rrf {:.6} [rank {}] + exact_definition {:.6}) × definition {:.1} × name {:.2} × noise {:.1}\n\n",
+                b.semantic_rrf,
+                rank_label(b.semantic_rank, mode.runs_semantic()),
+                b.lexical_rrf,
+                rank_label(b.lexical_rank, mode.runs_lexical()),
+                b.exact_definition_rrf,
+                b.definition_boost,
+                b.name_boost,
+                b.noise_penalty,
             ));
         }
     }
@@ -167,12 +184,12 @@ fn object<T: serde::Serialize + ?Sized>(query: &str, results: &T) -> String {
 }
 
 /// Print what [`render`] rendered, or the JSON object when `json` is set.
-pub fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool) {
+pub fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool, rank: RankMode) {
     if json {
         println!("{}", self::json(query, results));
         return;
     }
-    print!("{}", render(query, results, explain));
+    print!("{}", render(query, results, explain, rank));
 }
 
 /// The `related` output: raw cosine similarity, and no score scale, because every
@@ -368,7 +385,7 @@ mod tests {
         second.result.chunk.content = "const beta = 1;".into();
 
         assert_eq!(
-            render("alpha", &[top, second], false),
+            render("alpha", &[top, second], false, RankMode::Hybrid),
             concat!(
                 "2 hits for alpha (100 = best match):\n",
                 " 1 100  src/a.ts:3-9  export function alpha() {}\n",
@@ -382,7 +399,10 @@ mod tests {
 
     #[test]
     fn an_empty_result_set_says_so_rather_than_printing_a_header() {
-        assert_eq!(render("nothing", &[], false), "no matches for nothing\n");
+        assert_eq!(
+            render("nothing", &[], false, RankMode::Hybrid),
+            "no matches for nothing\n"
+        );
         assert_eq!(
             render_related("src/a.ts", 3, &[]),
             "no related chunks for src/a.ts:3\n"
@@ -393,9 +413,50 @@ mod tests {
     /// means nothing on its own.
     #[test]
     fn explain_prints_the_multipliers() {
-        let text = render("alpha", &[result("src/a.ts", 1, 0.02)], true);
+        let text = render(
+            "alpha",
+            &[result("src/a.ts", 1, 0.02)],
+            true,
+            RankMode::Hybrid,
+        );
         assert!(
             text.contains("× definition 1.0 × name 1.00 × noise 1.0"),
+            "{text}"
+        );
+    }
+
+    /// A skipped half is named as such; `None` is reserved for "ran, but this
+    /// chunk wasn't in its candidate pool".
+    #[test]
+    fn explain_names_a_retriever_that_was_not_run() {
+        let mut lexical_item = result("src/a.ts", 1, 0.02);
+        lexical_item.breakdown = ScoreBreakdown {
+            lexical_rank: Some(1),
+            lexical_rrf: 0.02,
+            ..ScoreBreakdown::default()
+        };
+        let text = render("alpha", &[lexical_item], true, RankMode::Lexical);
+        assert!(
+            text.contains("semantic_rrf 0.000000 [rank not run]"),
+            "{text}"
+        );
+        assert!(
+            text.contains("lexical_rrf 0.020000 [rank Some(1)]"),
+            "{text}"
+        );
+
+        let text = render(
+            "alpha",
+            &[result("src/a.ts", 1, 0.02)],
+            true,
+            RankMode::Semantic,
+        );
+        assert!(
+            text.contains("semantic_rrf 0.020000 [rank Some(1)]"),
+            "{text}"
+        );
+        assert!(
+            text.contains("lexical_rrf 0.000000 [rank not run]"),
             "{text}"
         );
     }
@@ -404,7 +465,12 @@ mod tests {
     /// always 100 rather than its raw ~0.01.
     #[test]
     fn one_hit_is_scaled_to_one_hundred() {
-        let text = render("alpha", &[result("src/a.ts", 1, 0.0123)], false);
+        let text = render(
+            "alpha",
+            &[result("src/a.ts", 1, 0.0123)],
+            false,
+            RankMode::Hybrid,
+        );
         assert!(text.contains(" 1 100  src/a.ts:1-5"), "{text}");
     }
 
