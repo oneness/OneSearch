@@ -10,17 +10,18 @@ use std::path::PathBuf;
 #[command(
     name = "onesearch",
     version,
-    about = "Search a repository's indexed code and OneLoop session logs.",
+    about = "Search a repository's indexed code and coding-agent session logs.",
     arg_required_else_help = true
 )]
 struct Cli {
     /// Repository to index as code; must be a Git checkout.
     #[arg(long, global = true, default_value = ".", value_name = "DIR")]
     repo_dir: PathBuf,
-    /// Directory of `.jsonl` session logs [default: <REPO-DIR>/.oneloop/sessions].
-    /// A relative path is taken from `--repo-dir`.
+    /// Session-log directory. Repeat to index several stores; with no
+    /// override, only `<REPO-DIR>/.oneloop/sessions` is indexed.
+    /// Relative paths are taken from `--repo-dir`.
     #[arg(long, global = true, value_name = "DIR")]
-    session_dir: Option<PathBuf>,
+    session_dir: Vec<PathBuf>,
     /// Which chunks to search: `code` (the default), `docs`, `config`,
     /// `session` or `all`. Documentation and configuration repeat a question's
     /// words, so they are searched only when asked for.
@@ -399,12 +400,12 @@ mod tests {
 
         let cli = Cli::try_parse_from(["onesearch", "search", "query"]).unwrap();
         assert_eq!(cli.repo_dir, PathBuf::from("."));
-        assert_eq!(cli.session_dir, None);
+        assert_eq!(cli.session_dir, Vec::<PathBuf>::new());
 
         let cli =
             Cli::try_parse_from(["onesearch", "--repo-dir", "/repo", "search", "query"]).unwrap();
         assert_eq!(cli.repo_dir, PathBuf::from("/repo"));
-        assert_eq!(cli.session_dir, None);
+        assert_eq!(cli.session_dir, Vec::<PathBuf>::new());
 
         let cli = Cli::try_parse_from([
             "onesearch",
@@ -417,7 +418,22 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(cli.repo_dir, PathBuf::from("/repo"));
-        assert_eq!(cli.session_dir, Some(PathBuf::from("logs")));
+        assert_eq!(cli.session_dir, vec![PathBuf::from("logs")]);
+
+        let cli = Cli::try_parse_from([
+            "onesearch",
+            "--session-dir",
+            "logs",
+            "--session-dir",
+            "/elsewhere/codex",
+            "search",
+            "query",
+        ])
+        .unwrap();
+        assert_eq!(
+            cli.session_dir,
+            vec![PathBuf::from("logs"), PathBuf::from("/elsewhere/codex")]
+        );
     }
 
     #[test]

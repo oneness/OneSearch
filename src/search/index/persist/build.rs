@@ -257,16 +257,21 @@ impl Build {
         Ok(())
     }
 
-    /// The session half: one directory of `.jsonl` logs. The same shape as the
-    /// code half, with the walk and the reader swapped.
+    /// The session half: every `.jsonl` under each directory, nested stores
+    /// included. The same shape as the code half, with the walk and the reader
+    /// swapped.
     pub(super) fn refresh_sessions(&mut self, dir: &Path, code_root: Option<&Path>) -> Result<()> {
         let paths = self.walk.time(|| session::paths(dir))?;
         let mut pending: Vec<Pending> = Vec::new();
         for file in paths {
-            let key = EntryKey::session(&file)?;
-            // Two session directories may hold the same file name. The name is
-            // the key a reader sees, so one cannot stand in for the other; fail
-            // rather than silently drop a log.
+            // The path under `dir`, not the file name: nested agent stores
+            // repeat names, and a reader must be able to tell which one a hit
+            // came from.
+            let relative = file.strip_prefix(dir)?;
+            let key = EntryKey::session(relative)?;
+            // Two session directories may hold the same relative path. The name
+            // is the key a reader sees, so one cannot stand in for the other;
+            // fail rather than silently drop a log.
             anyhow::ensure!(
                 !self.files.contains_key(&key),
                 "duplicate session log name: {}",

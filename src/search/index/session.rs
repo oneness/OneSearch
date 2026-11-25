@@ -1,4 +1,7 @@
-//! OneLoop JSONL to session chunks, with per-record-kind resolution.
+//! Session logs from OneLoop and three coding agents, with per-record-kind
+//! resolution.
+
+mod agents;
 
 use crate::search::index::entry_key::EntryKey;
 use crate::search::types::{Chunk, SourceType};
@@ -16,15 +19,67 @@ const RESULT_HEAD: usize = 400;
 const RESULT_TAIL: usize = 400;
 
 /// Argument keys that say what a tool call was aimed at. Every other key is
-/// dropped, and the ones that matter most are the biggest: `write.content`
-/// and `edit.old_text`/`new_text` carry whole file bodies, which the code
-/// index already holds with real syntax boundaries under [`SourceType::Code`].
+/// dropped, and the ones that matter most are the biggest: `write.content`,
+/// `edit.old_text`/`new_text` and Antigravity's `ReplacementContent` carry whole
+/// file bodies, which the code index already holds with real syntax boundaries.
 /// Indexing them here would add a copy of the repository that competes with
 /// the original, and would make a session log the only path to a file that
 /// `--filter code` is supposed to answer.
-/// `target` is included though no OneLoop tool writes it today: it is the
-/// obvious name for the thing a call acts on, and an unknown key costs a lookup.
-const TARGET_KEYS: &[&str] = &["path", "command", "query", "target", "expression", "name"];
+/// The remaining keys are the target spellings used by Codex (`cmd`), Claude
+/// (`file_path`, `pattern`) and Antigravity (`AbsolutePath`, `CommandLine`).
+const TARGET_KEYS: &[&str] = &[
+    "path",
+    "file_path",
+    "command",
+    "cmd",
+    "query",
+    "pattern",
+    "url",
+    "target",
+    "expression",
+    "name",
+    "AbsolutePath",
+    "TargetFile",
+    "CommandLine",
+];
+
+/// Parse whatever JSONL dialect a log uses: OneLoop's message records, or one
+/// of the three agent formats. Detection reads records until one identifies
+/// the dialect, rather than using the directory name, so a log can be pointed
+/// at directly with `--session-dir` without also having to name its agent.
+///
+/// `chunk_jsonl` stays the OneLoop parser the fixtures exercise; this is the
+/// one [`read_chunks`] uses, so the path from disk to chunks has a single entry
+/// point.
+pub fn chunk_any(content: &str, path: &str, code_root: Option<&Path>) -> Vec<Chunk> {
+    match agents::detect(content) {
+        None => chunk_jsonl(content, path, code_root),
+        Some(format) => agents::chunk_format(content, path, code_root, format),
+    }
+}
+
+/// A `read`-like tool's result is a copy when its target is inside the code
+/// corpus. A missing target counts as a copy: the call still says the file was
+/// read, so treating it as unique would make an unmatched result the only
+/// record of that text.
+pub(super) fn duplicated_by_code(path: Option<&str>, name: &str, code_root: Option<&Path>) -> bool {
+    if !matches!(
+        name.to_ascii_lowercase().as_str(),
+        "read" | "view_file" | "view" | "cat"
+    ) {
+        return false;
+    }
+    let Some(root) = code_root else {
+        return false;
+    };
+    let Some(path) = path else {
+        return true;
+    };
+    if path.is_empty() {
+        return true;
+    }
+    EntryKey::within_root(Path::new(path), root)
+}
 
 /// Parse OneLoop's `{ "message": { "User" | "Assistant" | "ToolCall" |
 /// "ToolResult": ... } }` JSONL format into chunks.
@@ -100,6 +155,19 @@ fn message_chunks(
     // Chunk by UTF-8 character boundaries. Each chunk points to the original
     // JSONL record so `path:line` remains useful when reviewing results.
     let mut chunks = Vec::new();
+    push_chunks(&mut chunks, &label, &text, path, line_number);
+    chunks
+}
+
+/// One record's text as chunks, with the speaker kept in every chunk: a chunk
+/// is read on its own, out of a ranked list.
+pub(super) fn push_chunks(
+    out: &mut Vec<Chunk>,
+    label: &str,
+    text: &str,
+    path: &str,
+    line_number: u32,
+) {
     let mut start = 0;
     while start < text.len() {
         let mut end = text.len().min(start + MAX_CHARS);
@@ -108,7 +176,7 @@ fn message_chunks(
         }
         let slice = text[start..end].trim();
         if !slice.is_empty() {
-            chunks.push(Chunk {
+            out.push(Chunk {
                 content: format!("{label}: {slice}"),
                 file_path: path.to_owned(),
                 source_type: SourceType::Session,
@@ -120,7 +188,6 @@ fn message_chunks(
         }
         start = end;
     }
-    chunks
 }
 
 /// One record as `(speaker, text)`, or `None` when there is nothing worth
@@ -197,20 +264,7 @@ fn render_record(
 /// A result whose call is unreadable is treated as a copy: the call still says
 /// the file was read, so nothing matches as "never seen".
 fn indexed_by_the_code_corpus(result: &Value, code_root: Option<&Path>, cursor: &Cursor) -> bool {
-    let Some(root) = code_root else {
-        // No code corpus in this snapshot: nothing is duplicated.
-        return false;
-    };
-    let Some(path) = cursor.path_of(result) else {
-        return true;
-    };
-    let path = Path::new(path);
-    if path.as_os_str().is_empty() {
-        return true;
-    }
-    // The shared containment rule: a relative path is recorded against the
-    // working directory the log was written in, so it is inside by definition.
-    !path.is_absolute() || EntryKey::within_root(path, root)
+    duplicated_by_code(cursor.path_of(result), "read", code_root)
 }
 
 /// A `User` or `Assistant` record's prose. `Assistant.content` only: its
@@ -221,7 +275,7 @@ fn speech(message: &Value, role: &str) -> Option<String> {
 }
 
 /// What a call was aimed at, on one line.
-fn render_targets(arguments: Option<&Value>) -> String {
+pub(super) fn render_targets(arguments: Option<&Value>) -> String {
     let Some(object) = arguments.and_then(Value::as_object) else {
         return String::new();
     };
@@ -244,7 +298,7 @@ fn render_targets(arguments: Option<&Value>) -> String {
 /// Keep the head of a line and mark the cut, so one call is one chunk. The
 /// marker counts against the budget: an ellipsis is three bytes, and text that
 /// fills the chunk exactly would spill it into a second, useless one.
-fn clip_flat(text: &str) -> String {
+pub(super) fn clip_flat(text: &str) -> String {
     const MARK: &str = "…";
     if text.len() <= MAX_CHARS {
         return text.to_owned();
@@ -254,7 +308,7 @@ fn clip_flat(text: &str) -> String {
 }
 
 /// Head and tail, with the elision marked so a reader knows output is missing.
-fn clip(text: &str) -> String {
+pub(super) fn clip(text: &str) -> String {
     if text.len() <= RESULT_HEAD + RESULT_TAIL {
         return text.to_owned();
     }
@@ -288,22 +342,56 @@ pub fn paths(root: &Path) -> Result<Vec<std::path::PathBuf>> {
     if !root.exists() {
         return Ok(vec![]);
     }
-    let mut files = std::fs::read_dir(root)?
-        .collect::<std::io::Result<Vec<_>>>()?
-        .into_iter()
-        .map(|f| f.path())
-        .filter(|p| p.is_file() && p.extension().is_some_and(|ext| ext == "jsonl"))
-        .collect::<Vec<_>>();
+    let mut files = Vec::new();
+    visit(root, &mut files)?;
     files.sort();
     Ok(files)
 }
 
+/// Recurse through a session store. Symlinked directories are not followed:
+/// like the code half, a link would report bytes from outside the root under a
+/// path inside it.
+fn visit(dir: &Path, out: &mut Vec<std::path::PathBuf>) -> Result<()> {
+    let mut entries = std::fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(std::fs::DirEntry::file_name);
+    for entry in entries {
+        let path = entry.path();
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            visit(&path, out)?;
+        } else if kind.is_file()
+            && path.extension().is_some_and(|ext| ext == "jsonl")
+            && !duplicate_transcript(&path)
+        {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// Antigravity keeps two transcripts of one session and splits the full one
+/// into byte-sized pieces under `chunks/`. The pieces are not JSONL records —
+/// a record can be cut in half — and the clipped transcript has a complete
+/// sibling, so both would duplicate what one file already holds.
+fn duplicate_transcript(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if name == "transcript.jsonl" && path.with_file_name("transcript_full.jsonl").is_file() {
+        return true;
+    }
+    let digits = name
+        .strip_suffix(".jsonl")
+        .is_some_and(|stem| !stem.is_empty() && stem.bytes().all(|byte| byte.is_ascii_digit()));
+    digits && path.components().any(|part| part.as_os_str() == "chunks")
+}
+
 /// Read a log from disk and chunk it.
 ///
-/// The whole file is read and then handed to [`chunk_jsonl`], which is the one
-/// parser: a streaming loop here was a second copy of the same line walk, and the
-/// copy the tests exercised was this one's twin rather than itself. A log is a
-/// few megabytes and every one of its chunks is held in memory anyway.
+/// The whole file is read and then handed to [`chunk_any`], which dispatches
+/// to the dialect's parser. A streaming loop would be a second copy of the
+/// line walk for each format; a log is a few megabytes and every one of its
+/// chunks is held in memory anyway.
 pub fn read_chunks(
     path: &Path,
     display_path: &str,
@@ -311,7 +399,7 @@ pub fn read_chunks(
 ) -> Result<Vec<Chunk>> {
     let content =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    Ok(chunk_jsonl(&content, display_path, code_root))
+    Ok(chunk_any(&content, display_path, code_root))
 }
 
 #[cfg(test)]
@@ -342,6 +430,25 @@ mod tests {
         let chunks = chunk_jsonl(&input.to_string(), "day.jsonl", None);
         assert!(chunks.len() > 1);
         assert!(chunks.iter().all(|c| c.start_line == 1));
+    }
+
+    #[test]
+    fn walks_nested_stores_without_indexing_duplicate_transcripts() {
+        let root = tempfile::tempdir().unwrap();
+        let rollout = root.path().join("2026/03/07/rollout-one.jsonl");
+        let logs = root.path().join("brain/one/.system_generated/logs");
+        let full = logs.join("transcript_full.jsonl");
+        let clipped = logs.join("transcript.jsonl");
+        let piece = logs.join("chunks/transcript_full/00000000.jsonl");
+        for path in [&rollout, &full, &clipped, &piece] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "{}\n").unwrap();
+        }
+        let mut found = paths(root.path()).unwrap();
+        found.sort();
+        let mut expected = vec![rollout, full];
+        expected.sort();
+        assert_eq!(found, expected);
     }
 }
 

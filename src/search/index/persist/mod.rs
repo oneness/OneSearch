@@ -356,18 +356,25 @@ mod tests {
     }
 
     #[test]
-    fn session_dir_override_resolves_against_the_repo() {
+    fn session_dir_overrides_resolve_against_the_repo() {
         let repo = Path::new("/repo");
         let default = repo.join(".oneloop/sessions");
         assert_eq!(Corpus::checkout(repo).sessions, vec![default.clone()]);
-        assert_eq!(Corpus::checkout_with(repo, None).sessions, vec![default]);
         assert_eq!(
-            Corpus::checkout_with(repo, Some(PathBuf::from("logs"))).sessions,
+            Corpus::checkout_with(repo, Vec::new()).sessions,
+            vec![default]
+        );
+        assert_eq!(
+            Corpus::checkout_with(repo, vec![PathBuf::from("logs")]).sessions,
             vec![repo.join("logs")]
         );
         assert_eq!(
-            Corpus::checkout_with(repo, Some(PathBuf::from("/elsewhere/logs"))).sessions,
-            vec![PathBuf::from("/elsewhere/logs")]
+            Corpus::checkout_with(
+                repo,
+                vec![PathBuf::from("logs"), PathBuf::from("/elsewhere/codex")]
+            )
+            .sessions,
+            vec![repo.join("logs"), PathBuf::from("/elsewhere/codex")]
         );
     }
 
@@ -870,6 +877,64 @@ mod tests {
             error.contains("duplicate session log name: day.jsonl"),
             "{error}"
         );
+    }
+
+    /// Agent stores repeat `transcript_full.jsonl` under one conversation UUID
+    /// per directory. The relative path, not the file name, is the identity a
+    /// reader sees.
+    #[test]
+    fn nested_session_logs_keep_separate_entries() {
+        let cache = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        for conversation in ["one", "two"] {
+            let logs = root.path().join(conversation).join("logs");
+            fs::create_dir_all(&logs).unwrap();
+            fs::write(
+                logs.join("transcript_full.jsonl"),
+                format!(
+                    "{{\"step_index\":0,\"source\":\"USER_EXPLICIT\",\"type\":\"USER_INPUT\",\"content\":\"prompt {conversation}\"}}\n"
+                ),
+            )
+            .unwrap();
+        }
+        let corpus = Corpus::sessions_only(root.path());
+        let (index, stats) = refresh_test(&corpus, cache.path(), Config::default()).unwrap();
+        assert_eq!((stats.rebuilt, stats.deleted), (2, 0));
+        let paths: Vec<&str> = index
+            .chunks()
+            .iter()
+            .map(|chunk| chunk.file_path.as_str())
+            .collect();
+        assert_eq!(
+            paths,
+            vec![
+                "one/logs/transcript_full.jsonl",
+                "two/logs/transcript_full.jsonl"
+            ]
+        );
+    }
+
+    /// Repeated `--session-dir` becomes more than one root in the corpus, and
+    /// the cache identity changes with them.
+    #[test]
+    fn two_session_roots_have_their_own_snapshot() {
+        let root = tempdir().unwrap();
+        let one = root.path().join("one");
+        let two = root.path().join("two");
+        for (dir, name) in [(&one, "first"), (&two, "second")] {
+            fs::create_dir_all(dir).unwrap();
+            fs::write(
+                dir.join(format!("{name}.jsonl")),
+                format!("{{\"message\":{{\"User\":{{\"content\":\"{name}\"}}}}}}\n"),
+            )
+            .unwrap();
+        }
+        let corpus = Corpus {
+            code: None,
+            sessions: vec![one.clone(), two.clone()],
+        };
+        assert_eq!(corpus.sessions, vec![one, two]);
+        assert!(Corpus::sessions_only(root.path().join("one")).identity() != corpus.identity());
     }
 
     /// A tracked symlink used to be followed: the target's bytes were indexed

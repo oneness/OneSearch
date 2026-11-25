@@ -1,7 +1,7 @@
 # OneSearch
 
 Code and session search in Rust: hybrid lexical + vector retrieval over a
-repository and over OneLoop's session logs, with no Python and no server. The
+repository and over coding-agent session logs, with no Python and no server. The
 only subprocess is `git ls-files`, once per index build; queries never leave the
 process.
 
@@ -35,9 +35,18 @@ guessed as a search. That is deliberate: it keeps `clear` from shadowing the
 word, so `onesearch search "clear"` searches for it.
 
 `--repo-dir` is the code root and must be a Git checkout; it defaults to `.`.
-`--session-dir` is the directory of session logs and defaults to
-`<repo-dir>/.oneloop/sessions`; a relative override is taken from the repo dir.
-All three are global, so they may come before or after the subcommand.
+`--session-dir` names a session-log directory and defaults to
+`<repo-dir>/.oneloop/sessions`. Repeat it to index several stores at once
+(agent logs live under the home directory, not the checkout); a relative path
+is taken from the repo dir. All three are global, so they may come before or
+after the subcommand. For example:
+
+```sh
+cargo run --release -- --session-dir ~/.codex/sessions \
+  --session-dir ~/.claude/projects \
+  search 'where we decided to drop the cache' --filter session
+```
+
 `--filter` chooses what may be returned: `code` (the default), `docs`, `config`, `session`
 or `all`. Documentation and configuration repeat a question's vocabulary and win
 on words alone, so they are searched only when asked for. `--explain` prints the 1-based semantic and lexical
@@ -55,17 +64,24 @@ prints fewer than 20 when the ranked candidates name fewer than 20 distinct
 files; the header reports how many were printed, and the tool does not reach
 further down the ranking to fill the count with worse answers.
 
-Sessions are read from `*.jsonl` in the session directory, original line numbers
-preserved, every record kind indexed — but not at the same resolution. `User` and
-`Assistant` prose is kept whole; `ToolCall` keeps the tool name and its target
-(`path`, `command`, `query`, `expression`, `name`) and drops bulk bodies like
-`write.content` and `edit.old_text`, which the code index already holds;
-`ToolResult` keeps the head and tail of the output, because a command's verdict
-lands at the end; a successful `read` result is skipped only when the file it
-names sits inside the code root, where the code corpus may already hold it — a
-read of a file outside the repository keeps its text, because nothing else has
-it.
-`Assistant.reasoning_content` is not indexed.
+Sessions are read recursively from `*.jsonl` under each session directory,
+keyed by their path relative to that directory and keeping original line
+numbers. The format is detected from the records, so one store can hold logs
+from OneLoop, Codex CLI, Claude Code and Antigravity CLI. Every record kind is
+indexed — but not at the same resolution. `User` and `Assistant` prose is kept
+whole; `ToolCall` keeps the tool name and its target (`path`, `file_path`,
+`command`, `cmd`, `query`, `pattern`, `AbsolutePath`) and drops bulk bodies like
+`write.content`, `edit.old_text` and `ReplacementContent`, which the code index
+already holds; `ToolResult` keeps the head and tail of the output, because a
+command's verdict lands at the end; a successful read of a file inside the code
+root is skipped, because the corpus may already hold it — a read outside the
+repository keeps its text. Reasoning and thinking scratchpads are not indexed.
+
+Where an agent writes two transcripts of one session, the complete one wins:
+Antigravity's `transcript_full.jsonl` is indexed instead of its clipped
+`transcript.jsonl`, and its byte-split `chunks/` are skipped. Codex rollouts
+compressed to `.jsonl.zst` are not indexed. Results name the nested path, e.g.
+`2026/03/07/rollout-….jsonl:8`.
 **Session results can contain private conversation text** — review before
 sharing.
 

@@ -19,7 +19,7 @@ pub enum Filter {
     Docs,
     /// Configuration and data files.
     Config,
-    /// OneLoop session logs only.
+    /// Session logs from the indexed stores only.
     Session,
     /// Everything the index holds.
     All,

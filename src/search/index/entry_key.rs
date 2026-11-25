@@ -41,14 +41,15 @@ impl EntryKey {
         Self::Code(path.into())
     }
 
-    /// A session is keyed by file name, which is what a reader sees in results.
+    /// A session is keyed by its path relative to the session directory, which
+    /// is what a reader sees in results. Nested stores repeat names such as
+    /// `transcript_full.jsonl`, so a bare file name is not an identity.
     pub fn session(path: &Path) -> Result<Self> {
         let name = path
-            .file_name()
-            .filter(|name| !name.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("session log has no file name: {}", path.display()))?
-            .to_string_lossy()
-            .into_owned();
+            .to_str()
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("session log has no relative path: {}", path.display()))?
+            .to_owned();
         Ok(Self::Session(name))
     }
 
@@ -112,7 +113,15 @@ mod tests {
         assert_eq!(session.source_type(), SourceType::Session);
         assert_ne!(code, session);
         assert_eq!(code.encode(), (0, "session/day.jsonl"));
-        assert_eq!(session.encode(), (1, "day.jsonl"));
+        assert_eq!(session.encode(), (1, "/logs/day.jsonl"));
+    }
+
+    #[test]
+    fn nested_session_paths_are_distinct_keys() {
+        let first = EntryKey::session(Path::new("a/transcript_full.jsonl")).unwrap();
+        let second = EntryKey::session(Path::new("b/transcript_full.jsonl")).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(first.encode(), (1, "a/transcript_full.jsonl"));
     }
 
     #[test]

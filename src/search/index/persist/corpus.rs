@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 pub struct Corpus {
     /// Git-tracked files under this directory are indexed as code.
     pub code: Option<PathBuf>,
-    /// `.jsonl` session logs directly inside each directory are indexed as
-    /// sessions, keyed by file name. Names must be unique across the corpus.
+    /// `.jsonl` session logs anywhere under each directory are indexed as
+    /// sessions, keyed by their path relative to that directory. An empty list
+    /// means the checkout's default OneLoop log directory.
     pub sessions: Vec<PathBuf>,
 }
 
@@ -30,26 +31,32 @@ impl Corpus {
     /// A checkout: its tracked files plus the logs in its data directory,
     /// `.oneloop/sessions`.
     pub fn checkout(root: impl Into<PathBuf>) -> Self {
-        Self::checkout_with(root, None)
+        Self::checkout_with(root, Vec::new())
     }
 
-    /// A checkout with an explicit session-log directory. `None` uses the
+    /// A checkout with explicit session-log directories. An empty list uses the
     /// default `<root>/.oneloop/sessions`; a relative override is taken from
-    /// `root`, so `--session-dir logs` means `<root>/logs`.
-    pub fn checkout_with(root: impl Into<PathBuf>, sessions: Option<PathBuf>) -> Self {
+    /// `root`, so `--session-dir logs` means `<root>/logs`. Repeated overrides
+    /// are kept as separate roots, so two session stores can be searched in one
+    /// index.
+    pub fn checkout_with(root: impl Into<PathBuf>, sessions: Vec<PathBuf>) -> Self {
         let root = root.into();
-        let sessions = sessions.map_or_else(
-            || root.join(code::DATA_DIR).join("sessions"),
-            |dir| {
-                if dir.is_absolute() {
-                    dir
-                } else {
-                    root.join(dir)
-                }
-            },
-        );
+        let sessions = if sessions.is_empty() {
+            vec![root.join(code::DATA_DIR).join("sessions")]
+        } else {
+            sessions
+                .into_iter()
+                .map(|dir| {
+                    if dir.is_absolute() {
+                        dir
+                    } else {
+                        root.join(dir)
+                    }
+                })
+                .collect()
+        };
         Self {
-            sessions: vec![sessions],
+            sessions,
             code: Some(root),
         }
     }
