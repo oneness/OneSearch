@@ -108,7 +108,13 @@ fn is_exported(node: &Node, ext: &str, name: &str, header: &str) -> bool {
 /// read from that field. A grouped declaration contributes one entry per
 /// specifier, so `CategoryMessage` is found even though its line has no keyword.
 pub(crate) fn from_tree(root: &Node, content: &str, ext: &str) -> Vec<Located> {
-    fn visit(node: Node, content: &str, ext: &str, out: &mut Vec<Located>) {
+    let mut out: Vec<Located> = Vec::new();
+    // Iterative, not recursive: a deeply nested token tree in the Rust
+    // repository overflowed the 2 MB worker stack when every AST node took a
+    // frame. An explicit stack costs one allocation per visited node at most,
+    // and the depth of the file no longer decides whether indexing works.
+    let mut pending = vec![*root];
+    while let Some(node) = pending.pop() {
         if languages::is_declaration_kind(node.kind()) {
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = &content[name_node.byte_range()];
@@ -132,13 +138,8 @@ pub(crate) fn from_tree(root: &Node, content: &str, ext: &str) -> Vec<Located> {
             }
         }
         let mut cursor = node.walk();
-        for child in node.children(&mut cursor) {
-            visit(child, content, ext, out);
-        }
+        pending.extend(node.children(&mut cursor));
     }
-
-    let mut out = Vec::new();
-    visit(*root, content, ext, &mut out);
     out.sort_by_key(|item| item.start_byte);
     out
 }
@@ -221,6 +222,24 @@ mod tests {
             .find(|item| item.declaration.name == "helper")
             .expect("function_item");
         assert!(!helper.declaration.exported);
+    }
+
+    #[test]
+    fn a_deeply_nested_token_tree_does_not_overflow_the_stack() {
+        // The Rust repository has macro bodies nested deep enough that
+        // recursing once per AST node overflowed a worker's 2 MB stack.
+        let mut source = String::from("macro_rules! deep { () => { ");
+        for _ in 0..3000 {
+            source.push('(');
+        }
+        source.push('1');
+        for _ in 0..3000 {
+            source.push(')');
+        }
+        source.push_str(" }; }\nfn after() {}\n");
+        let (tree, _) = parse(&source, "rs");
+        let found = from_tree(&tree.root_node(), &source, "rs");
+        assert!(found.iter().any(|item| item.declaration.name == "after"));
     }
 
     #[test]
