@@ -16,6 +16,7 @@ root=$(cd -P -- "$(dirname -- "$source")" && pwd)
 # describe the compiler.
 for profile in release debug; do
   binary="$root/target/$profile/onesearch"
+  echo "Using $binary"  
   if [[ -x $binary ]]; then
     exec "$binary" "$@"
   fi

@@ -164,6 +164,37 @@ mod tests {
         );
         assert!(chunks.iter().all(|c| c.start_line <= c.end_line));
     }
+
+    /// Two boundaries can share a line: `fn foo(){} fn bar(){}`, or two
+    /// `const` declarations on one line. The floor after the first is the start
+    /// of the next line, past the second node's start byte, which used to invert
+    /// `&content[start..node.start_byte()]` and abort the whole index build.
+    #[test]
+    fn boundaries_on_one_line_do_not_invert_the_header_slice() {
+        for (path, source) in [
+            ("src/tiny.rs", "fn foo(){} unsafe { } fn bar(){}\n"),
+            ("src/tiny.ts", "const x = null; const y: string = x;\n"),
+        ] {
+            let chunks = chunk(source, path).unwrap();
+            assert!(!chunks.is_empty(), "{path}: no chunks");
+            let text: String = chunks.iter().map(|c| c.content.as_str()).collect();
+            let without_space = |text: &str| -> String {
+                text.chars().filter(|c| !c.is_whitespace()).collect()
+            };
+            assert_eq!(
+                without_space(&text),
+                without_space(source),
+                "{path}: source lost between chunks: {chunks:?}"
+            );
+            assert!(
+                chunks
+                    .iter()
+                    .all(|c| c.start_line >= 1 && c.start_line <= c.end_line),
+                "{path}: inverted or out-of-range line span: {chunks:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_documented_declaration_keeps_its_documentation() {
         // Without this, the doc comment above a declaration became its own

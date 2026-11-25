@@ -52,7 +52,14 @@ pub fn chunk_with(
     for node in root.children(&mut cursor) {
         let test_block = opens_test_block(&node, content);
         if is_boundary(node.kind()) || test_block {
-            let start = super::header_start(&line_starts, content, node.start_byte()).max(floor);
+            // `floor` is the first line start after the previous boundary, but
+            // two boundaries can share a line (`fn a(){} fn b(){}`). There the
+            // floor is past this node's start, so clamping keeps the header
+            // slice below from inverting. The boundary itself is still pushed
+            // as far forward as the floor in the ordinary case.
+            let start = super::header_start(&line_starts, content, node.start_byte())
+                .max(floor)
+                .min(node.start_byte());
             // A `#[cfg(test)]` attribute belongs to the header block above the
             // declaration, which is exactly the block just walked; a
             // `describe(...)` call is its own evidence.
