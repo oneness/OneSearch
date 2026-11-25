@@ -178,9 +178,8 @@ mod tests {
             let chunks = chunk(source, path).unwrap();
             assert!(!chunks.is_empty(), "{path}: no chunks");
             let text: String = chunks.iter().map(|c| c.content.as_str()).collect();
-            let without_space = |text: &str| -> String {
-                text.chars().filter(|c| !c.is_whitespace()).collect()
-            };
+            let without_space =
+                |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace()).collect() };
             assert_eq!(
                 without_space(&text),
                 without_space(source),

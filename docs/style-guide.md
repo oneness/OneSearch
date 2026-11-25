@@ -200,8 +200,11 @@ There is no silent fallback for a malformed `ONESEARCH_*` value.
 Run before every commit:
 
 ```sh
-cargo clippy --all-targets -- -D warnings
+./check
 ```
+
+It runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test` — the same three steps as CI.
 
 The project's `[lints.clippy]` config in `Cargo.toml` denies key lints
 (`unwrap_used`, `expect_used`, `redundant_clone`, `uninlined_format_args`,

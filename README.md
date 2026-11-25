@@ -15,7 +15,14 @@ curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install
 
 # Contributing
 
-TBD
+Run the checks CI runs before committing:
+
+```sh
+./check
+```
+
+It runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+`cargo test`. See the [style guide](docs/style-guide.md) for conventions.
 
 # License
 

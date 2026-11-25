@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Run the CI checks locally before committing. Keep these commands in sync with
+# .github/workflows/ci.yml: CI fails a commit on any one of them.
+set -euo pipefail
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cd "$root"
+
+echo '==> cargo fmt --check'
+cargo fmt --check
+
+echo '==> cargo clippy --all-targets -- -D warnings'
+cargo clippy --all-targets -- -D warnings
+
+echo '==> cargo test'
+cargo test
