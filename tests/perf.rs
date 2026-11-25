@@ -4,7 +4,7 @@
 //! library directly, so it measures the shape a OneLoop tool would have (one
 //! process, one index, many queries) rather than process startup. It is
 //! `#[ignore]`d because wall-clock numbers are machine-dependent and must never
-//! fail a build; run it explicitly and read them against `docs/baseline.md`:
+//! fail a build; run it explicitly and read the numbers it prints:
 //!
 //! ```text
 //! cargo test --release --test perf -- --ignored --nocapture

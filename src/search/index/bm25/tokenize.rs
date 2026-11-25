@@ -7,8 +7,8 @@
 //!
 //! This is the half of the lexical index that is *measured*: the emphasis and the
 //! splitting rules were swept against the benchmark, and `build.rs` hashes this
-//! source because the stored postings are its output. Change it with
-//! `docs/baseline.md` open.
+//! source because the stored postings are its output. Change it only with the
+//! frozen suites at hand, and re-measure before accepting a rank change.
 
 /// Emit each token of `input`, lowercased, in the same order and with the same
 /// content as [`tokenize`]. `emit` must not retain the slice it is given.

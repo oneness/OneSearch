@@ -5,11 +5,8 @@
 //! environment, and tests can build a configuration without mutating the
 //! process environment.
 //!
-//! The variable/default/effect table is in `README.md#configuration` and is
-//! deliberately not repeated here: a second hand-typed copy is a second thing
-//! to forget. A test parses that table, so a default that drifts from the
-//! documentation fails the build. An environment override that is not a valid
-//! value for its variable is an error — there is no silent fallback.
+//! An environment override that is not a valid value for its variable is an
+//! error — there is no silent fallback.
 //!
 //! Under the current BM25 defaults, `ONESEARCH_QUERY_TF` and
 //! `ONESEARCH_METADATA_PENALTY` both help and are on. The matrix is cheap to
@@ -19,13 +16,12 @@
 //! Four reranking boosts (file coherence, file-stem match, embedded symbol,
 //! signature match) and an additive path boost were **removed** rather than
 //! kept behind switches: measurement rejected them, file coherence most of all.
-//! The reasoning is recorded in `docs/baseline.md`.
+//! The verdict came from the frozen suites; the mechanisms were deleted rather
+//! than disabled.
 
 use crate::search::chunking;
 use crate::search::index::bm25::Bm25Params;
 use anyhow::{bail, Context, Result};
-#[cfg(test)]
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -217,92 +213,9 @@ impl Config {
     }
 }
 
-/// The `## Configuration` table, as variable -> documented default.
-#[cfg(test)]
-fn documented_defaults() -> BTreeMap<String, String> {
-    let doc = include_str!("../../README.md");
-    let section = doc
-        .split("## Configuration")
-        .nth(1)
-        .expect("README.md has a `## Configuration` section");
-    let section = section.split("\n## ").next().unwrap_or(section);
-    let mut map = BTreeMap::new();
-    for line in section.lines().map(str::trim) {
-        if !line.starts_with('|') {
-            continue;
-        }
-        let cells: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
-        if cells.len() < 2 {
-            continue;
-        }
-        let names = cells[0]
-            .split(',')
-            .map(|cell| cell.trim().trim_matches('`'));
-        let values = cells[1].split(',').map(str::trim);
-        for (name, value) in names.zip(values) {
-            if name.starts_with("ONESEARCH_") || name.starts_with("ONELOOP_") {
-                map.insert(name.to_owned(), value.to_owned());
-            }
-        }
-    }
-    map
-}
-
-#[cfg(test)]
-fn on_off(value: bool) -> String {
-    if value {
-        "on".to_owned()
-    } else {
-        "off".to_owned()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn defaults_match_the_documented_table() {
-        let doc = documented_defaults();
-        let config = Config::default();
-        let expected = [
-            ("ONESEARCH_PATH_TERMS", on_off(config.path_terms)),
-            ("ONESEARCH_ALPHA", "auto".to_owned()),
-            (
-                "ONESEARCH_MIN_CANDIDATES",
-                config.min_candidates.to_string(),
-            ),
-            (
-                "ONESEARCH_SYMBOL_CANDIDATES",
-                config.symbol_candidates.to_string(),
-            ),
-            ("ONESEARCH_CHUNK_CHARS", config.chunk_chars.to_string()),
-            ("ONESEARCH_BM25_K1", config.bm25.k1.to_string()),
-            ("ONESEARCH_BM25_B", config.bm25.b.to_string()),
-            (
-                "ONESEARCH_PLAIN_EMPHASIS",
-                config.bm25.plain_emphasis.to_string(),
-            ),
-            ("ONESEARCH_QUERY_TF", on_off(config.bm25.query_tf)),
-            (
-                "ONESEARCH_METADATA_PENALTY",
-                on_off(config.metadata_penalty),
-            ),
-            ("ONESEARCH_PROGRESS", on_off(config.progress)),
-            ("ONESEARCH_TIMING", on_off(config.timing)),
-        ];
-        for (name, value) in expected {
-            assert_eq!(
-                doc.get(name).map(String::as_str),
-                Some(value.as_str()),
-                "{name}"
-            );
-        }
-        let model = doc
-            .get("ONESEARCH_MODEL_PATH")
-            .expect("README documents the model override");
-        assert!(model.starts_with("unset"), "ONESEARCH_MODEL_PATH: {model}");
-    }
 
     #[test]
     fn valid_overrides_are_accepted() {

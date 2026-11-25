@@ -11,10 +11,11 @@ you. (After the [Google Rust style guide](https://google.github.io/styleguide/ru
 
 ## References
 
-- [`README.md`](../README.md) — the tool, its commands, and its configuration
+- [`README.md`](../README.md) — what the tool is and how to try it
 - [`docs/mental-model.md`](mental-model.md) — how indexing, ranking and the
   query path fit together; its module map and numbers are generated
-- [`docs/baseline.md`](baseline.md) — the retrieval contract and current numbers
+- [`tests/baseline/main.rs`](../tests/baseline/main.rs) — the retrieval contract
+  and the gates that enforce it
 - [Apollo Rust Best Practices](https://github.com/apollographql/rust-best-practices)
 - [Rust API Guidelines](https://rust-lang.github.io/api-guidelines/)
 - [Rust Analyzer Style Guide](https://rust-analyzer.github.io/book/contributing/style.html)
@@ -227,9 +228,9 @@ modules, so the tests holding the suite together go unchecked.
 - One primary assertion per test when practical.
 - `assert_eq!(got, expected)` — expected on the right.
 - Unit tests live beside the code under `#[cfg(test)] mod tests {}`.
-- The retrieval baseline is a contract with golden records (`tests/baseline*`,
-  `docs/baseline.md`); a judged answer that ranks worse than recorded fails the
-  build. Regenerate the goldens only for a deliberate, measured change.
+- The retrieval baseline is a contract with golden records
+  (`tests/baseline*.json`); a judged answer that ranks worse than recorded fails
+  the build. Regenerate the goldens only for a deliberate, measured change.
 
 ## Naming
 

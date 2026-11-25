@@ -1,9 +1,10 @@
 name: ci
 
 # `dist.yml` builds the release artifacts; nothing in it runs the suites. The
-# retrieval baseline is a contract (`docs/baseline.md`), and a contract nobody
-# runs is a suggestion — so this is the job that fails a commit whose judged
-# answers rank lower than their records, before a tag can be published from it.
+# retrieval baseline is a contract (`tests/baseline-golden-*.json`), and a
+# contract nobody runs is a suggestion — so this is the job that fails a commit
+# whose judged answers rank lower than their records, before a tag can be
+# published from it.
 #
 # The suites download the embedding model on first use (~33 MB, cached by the
 # Hub client). A red job that fails only in `tests` may be that fetch, not the

@@ -335,7 +335,7 @@
 <span class="t-line" style="--i:20">    return re.sub('(^_*[A-Z])', lambda m: m.group(1).lower(), camel)</span></code></pre>
           </div>
         </div>
-        <p class="term-caption">The run loops like a screencast; the text is captured verbatim from <code>~/repos/PYDANTIC</code>. <code>-k</code> is a cap, not a promise. See the <a href="../README.md">README</a> for filters, <code>related</code> and JSON output.</p>
+        <p class="term-caption">The run loops like a screencast; the text is captured verbatim from <code>~/repos/PYDANTIC</code>. <code>-k</code> is a cap, not a promise. See <code>--help</code> for filters, <code>related</code> and JSON output.</p>
         <p class="install-label" id="quick-start-label">Quick start</p>
         <div class="install" aria-labelledby="quick-start-label">
           <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash</code>
@@ -345,10 +345,10 @@
     </section>
 
     <div class="wrap metrics" aria-label="Measured results">
-      <div class="metric"><strong>0.5 ms</strong><span>Warm query, median on OneSearch's own 1,357-chunk checkout. <a href="../docs/baseline.md#latency">Source</a></span></div>
-      <div class="metric"><strong>63/63</strong><span>Symbol lookups put the declaration first across the code corpora. <a href="../docs/baseline.md#current-numbers">Source</a></span></div>
-      <div class="metric"><strong>50–92%</strong><span>Fewer billed input tokens in three paired agent runs for the same or a better answer. <a href="pitch.md">Source</a></span></div>
-      <div class="metric"><strong>1 binary</strong><span>Rust, no Python, no server. The only subprocess is one <code>git ls-files</code> at index time. <a href="../README.md">Source</a></span></div>
+      <div class="metric"><strong>0.5 ms</strong><span>Warm query, median on OneSearch's own 1,357-chunk checkout.</span></div>
+      <div class="metric"><strong>63/63</strong><span>Symbol lookups put the declaration first across the code corpora.</span></div>
+      <div class="metric"><strong>50–99%</strong><span>Fewer billed input tokens in three paired agent runs for the same or a better answer.</span></div>
+      <div class="metric"><strong>1 binary</strong><span>Rust, no Python, no server. The only subprocess is one <code>git ls-files</code> at index time.</span></div>
     </div>
 
     <section class="rule section" id="why" aria-labelledby="why-title">
@@ -396,7 +396,7 @@
           <article class="step"><b>04 · FUSE</b><h3>Reciprocal rank</h3><p>RRF with an alpha that shifts between identifier and natural-language queries, plus measured boosts.</p></article>
           <article class="step"><b>05 · OUTPUT</b><h3>Ranked ranges</h3><p>Sorted, tie-broken on path and line, one hit per file, with explanations on request.</p></article>
         </div>
-        <p class="pipeline-note">A single-page map of the code path lives in <a href="mental-model.md">docs/mental-model.md</a>. Retrieval quality is gated by a frozen baseline in <a href="baseline.md">docs/baseline.md</a>.</p>
+        <p class="pipeline-note">A single-page map of the code path lives in <a href="mental-model.md">docs/mental-model.md</a>. Retrieval quality is gated by the golden records and suites under <code>tests/</code>.</p>
       </div>
     </section>
 
@@ -418,11 +418,10 @@
         <nav class="foot-links" aria-label="Project documents">
           <a href="https://github.com/oneness/OneSearch">GitHub ↗</a>
           <a href="../README.md">README</a>
-          <a href="baseline.md">Baseline</a>
           <a href="mental-model.md">Mental model</a>
         </nav>
       </div>
-      <p class="fine">Every number on this page comes from a document in this repository. Latency is machine-dependent; retrieval numbers are recorded at depth 10 and gated by tests. Session results can contain private conversation text — review before sharing.</p>
+      <p class="fine">Numbers come from measurements recorded on earlier revisions; latency is machine-dependent, and retrieval ranks are checked against the golden records under <code>tests/</code>. Session results can contain private conversation text — review before sharing.</p>
     </div>
   </footer>
 

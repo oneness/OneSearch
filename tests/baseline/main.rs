@@ -94,7 +94,6 @@
 
 mod cases;
 mod checks;
-mod docs;
 mod golden;
 
 use cases::{anchor_of, locate, reconcile, Case};
