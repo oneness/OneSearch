@@ -12,15 +12,18 @@ pub enum Kind {
     Config,
 }
 
+fn extension_of(path: &std::path::Path) -> String {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
 /// Classify a repository-relative path by extension, and by name when there is
 /// no extension at all.
 pub fn kind(path: &str) -> Kind {
     let path = std::path::Path::new(path);
-    let extension = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    let extension = extension_of(path);
     if extension.is_empty() {
         // An extensionless file would otherwise be code by default, which put
         // `LICENSE` and `Makefile` in the code corpus undamped. Only names whose
@@ -47,6 +50,24 @@ pub fn kind(path: &str) -> Kind {
         | "cfg" | "conf" | "lock" | "desktop" | "xml" | "plist" | "properties" => Kind::Config,
         _ => Kind::Code,
     }
+}
+
+/// Extensions that describe how code is shown, not what it does. They stay
+/// `Kind::Code` so `--filter code` still finds them, but they compete with code
+/// for the same words and get the same ranking damping as docs and config.
+const PRESENTATION_EXTENSIONS: &[&str] = &["css", "scss", "sass", "less", "svg"];
+
+/// Whether a path holds text that describes code rather than being it.
+///
+/// The filter and the ranking penalty share this one classification: a new
+/// docs or config extension is damped as soon as [`kind`] knows about it, and
+/// there is no second extension list to keep in step.
+pub fn is_metadata(path: &str) -> bool {
+    if matches!(kind(path), Kind::Docs | Kind::Config) {
+        return true;
+    }
+    let extension = extension_of(std::path::Path::new(path));
+    PRESENTATION_EXTENSIONS.contains(&extension.as_str())
 }
 
 #[cfg(test)]
@@ -84,6 +105,26 @@ mod tests {
         // matter are programs.
         for path in ["os", "bin/run", "Containerfile.in"] {
             assert_eq!(kind(path), Kind::Code, "{path}");
+        }
+    }
+
+    /// The penalty must follow the filter's classification, so a path that
+    /// `--filter docs` finds is damped without a second list to update.
+    #[test]
+    fn metadata_follows_the_kind_and_adds_presentation_assets() {
+        for path in [
+            "README.md",
+            "docs/design.html",
+            "Cargo.toml",
+            "data.ndjson",
+            "Makefile",
+            "src/landing.module.css",
+            "assets/LOGO.SVG",
+        ] {
+            assert!(is_metadata(path), "{path}");
+        }
+        for path in ["src/main.rs", "bin/run", "src/story.rs"] {
+            assert!(!is_metadata(path), "{path}");
         }
     }
 }

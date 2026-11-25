@@ -62,12 +62,13 @@ one order.
 ```
 
 A snapshot is keyed by corpus and configuration, so deleting it costs a rebuild
-and nothing else. `related` skips the two halves and returns cosine neighbours
-of a seed chunk; session logs are indexed the same way, one record per chunk.
+and nothing else. `related` skips the two halves and
+returns cosine neighbours of a seed chunk; session logs — OneLoop, Codex,
+Claude Code and Antigravity — are indexed the same way, one record per chunk.
 <!-- module: search::index::code --> <!-- module: search::chunking --> <!-- module: search::embed -->
 <!-- module: search::index::vectors --> <!-- module: search::index::bm25 -->
 <!-- module: search::index::codec --> <!-- module: search::index::session -->
-<!-- module: search::ranking::fusion --> <!-- module: output -->
+<!-- module: search::index::session::agents --> <!-- module: search::ranking::fusion --> <!-- module: output -->
 <!-- fact: search::chunking::MAX_CHARS = 750 --> <!-- fact: search::index::session::MAX_CHARS = 500 -->
 <!-- fact: search::embed::MODEL_NAME = minishlab/potion-code-16M-v2 -->
 <!-- fact: search::index::codec::EMBEDDING_DIM = 256 --> <!-- fact: search::index::codec::MAGIC = ONSEARCH -->
@@ -76,7 +77,9 @@ of a seed chunk; session logs are indexed the same way, one record per chunk.
 <!-- fact: search::index::bm25::DEFAULT_B = 0.9 -->
 <!-- edge: search::index>search::embed --> <!-- edge: search::index>search::ranking -->
 <!-- edge: search::index::lexical>search::index::bm25 --> <!-- edge: search::index::persist>search::index::codec -->
+<!-- edge: search::index::session>search::index::session::agents -->
 <!-- edge: search::ranking::fusion>search::ranking::boosting -->
+<!-- edge: search::ranking::penalties>search::content -->
 
 ## Where to start reading
 

@@ -1,6 +1,7 @@
 //! The path penalty and the metadata penalty.
 
 use crate::search::config;
+use crate::search::content;
 use crate::search::types::{Chunk, SourceType};
 
 /// Multiplier for a path outside the code being searched: tests, fixtures,
@@ -104,37 +105,7 @@ pub fn noise_multiplier(chunk: &Chunk, natural_language: bool, metadata_penalty:
     if !natural_language || !metadata_penalty || chunk.source_type == SourceType::Session {
         return base;
     }
-    // Lowercased, as `content::kind` is: `README.MD` must not be documentation
-    // for one of them and source for the other.
-    let ext = std::path::Path::new(&chunk.file_path)
-        .extension()
-        .and_then(|s| s.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if matches!(
-        ext.as_str(),
-        "desktop"
-            | "lock"
-            | "toml"
-            | "json"
-            | "yaml"
-            | "yml"
-            | "ini"
-            | "cfg"
-            | "md"
-            | "mdx"
-            | "rst"
-            | "adoc"
-            | "txt"
-            | "org"
-            // Stylesheets and images describe how code is shown, not what it
-            // does, and a landing page's class names repeat the domain's words.
-            | "css"
-            | "scss"
-            | "sass"
-            | "less"
-            | "svg"
-    ) {
+    if content::is_metadata(&chunk.file_path) {
         base * METADATA_MULTIPLIER
     } else {
         base
@@ -192,6 +163,24 @@ mod tests {
             noise_multiplier(&chunk("day.jsonl", SourceType::Session), true, true),
             1.0
         );
+    }
+
+    /// The penalty reads the same classification `--filter docs` and `config`
+    /// use, including the presentation assets that stay code for filtering.
+    #[test]
+    fn every_classified_metadata_path_is_damped() {
+        for path in [
+            "docs/design.html",
+            "data.ndjson",
+            "Makefile",
+            "src/landing.module.css",
+        ] {
+            assert_eq!(
+                noise_multiplier(&chunk(path, SourceType::Code), true, true),
+                0.5,
+                "{path}"
+            );
+        }
     }
 }
 

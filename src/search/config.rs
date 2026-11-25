@@ -137,6 +137,22 @@ fn size<F: Fn(&str) -> Option<OsString>>(
     Ok(value)
 }
 
+fn positive<F: Fn(&str) -> Option<OsString>>(get: &F, name: &str, default: f32) -> Result<f32> {
+    let value = number(get, name, default)?;
+    if !value.is_finite() || value <= 0.0 {
+        bail!("{name} must be a finite number above 0, got {value}");
+    }
+    Ok(value)
+}
+
+fn unit<F: Fn(&str) -> Option<OsString>>(get: &F, name: &str, default: f32) -> Result<f32> {
+    let value = number(get, name, default)?;
+    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+        bail!("{name} must be a number between 0 and 1, got {value}");
+    }
+    Ok(value)
+}
+
 fn alpha<F: Fn(&str) -> Option<OsString>>(
     get: &F,
     name: &str,
@@ -178,20 +194,22 @@ impl Config {
             metadata_penalty: flag(get, "ONESEARCH_METADATA_PENALTY", default.metadata_penalty)?,
             timing: flag(get, "ONESEARCH_TIMING", default.timing)?,
             progress: flag(get, "ONESEARCH_PROGRESS", default.progress)?,
-            min_candidates: number(get, "ONESEARCH_MIN_CANDIDATES", default.min_candidates)?,
-            symbol_candidates: number(
+            min_candidates: size(get, "ONESEARCH_MIN_CANDIDATES", default.min_candidates, 1)?,
+            symbol_candidates: size(
                 get,
                 "ONESEARCH_SYMBOL_CANDIDATES",
                 default.symbol_candidates,
+                1,
             )?,
             bm25: Bm25Params {
-                k1: number(get, "ONESEARCH_BM25_K1", Bm25Params::default().k1)?,
-                b: number(get, "ONESEARCH_BM25_B", Bm25Params::default().b)?,
+                k1: positive(get, "ONESEARCH_BM25_K1", Bm25Params::default().k1)?,
+                b: unit(get, "ONESEARCH_BM25_B", Bm25Params::default().b)?,
                 query_tf: flag(get, "ONESEARCH_QUERY_TF", Bm25Params::default().query_tf)?,
-                plain_emphasis: number(
+                plain_emphasis: size(
                     get,
                     "ONESEARCH_PLAIN_EMPHASIS",
                     Bm25Params::default().plain_emphasis,
+                    1,
                 )?,
             },
             alpha: alpha(get, "ONESEARCH_ALPHA", default.alpha)?,
@@ -328,6 +346,22 @@ mod tests {
                 (name == "ONESEARCH_ALPHA").then(|| OsString::from(value))
             })
             .is_err());
+        }
+        // A number is not necessarily a valid setting: depths and BM25
+        // parameters have ranges, and a bad one would silently change ranking.
+        for (name, value) in [
+            ("ONESEARCH_MIN_CANDIDATES", "0"),
+            ("ONESEARCH_SYMBOL_CANDIDATES", "0"),
+            ("ONESEARCH_BM25_K1", "0"),
+            ("ONESEARCH_BM25_K1", "-1"),
+            ("ONESEARCH_BM25_K1", "NaN"),
+            ("ONESEARCH_BM25_B", "-0.1"),
+            ("ONESEARCH_BM25_B", "1.5"),
+            ("ONESEARCH_PLAIN_EMPHASIS", "0"),
+        ] {
+            let error = Config::from_lookup(|key| (key == name).then(|| OsString::from(value)))
+                .unwrap_err();
+            assert!(error.to_string().contains(name), "{name}={value}: {error}");
         }
     }
 }

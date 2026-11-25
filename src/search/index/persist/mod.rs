@@ -608,13 +608,39 @@ mod tests {
         let root = tempdir().unwrap();
         let corpus = Corpus::checkout(root.path());
         let path = cache_path_in(cache.path(), &corpus.absolute());
+        let code_only = cache_path_in(cache.path(), &Corpus::code_only(root.path()).absolute());
         fs::write(&path, b"0123456789").unwrap();
+        fs::write(&code_only, b"code only").unwrap();
 
         let cleared = clear_in(cache.path(), &corpus, false, true).unwrap();
 
-        assert_eq!(cleared.len(), 1);
+        assert_eq!(cleared.len(), 2, "both corpus variants are reported");
         assert_eq!(cleared[0].1, 10, "reports the bytes that would be freed");
         assert!(path.is_file(), "a dry run removes nothing");
+        assert!(code_only.is_file(), "the code-only snapshot stays too");
+    }
+
+    /// Clearing a checkout must remove the code-only snapshot as well: a
+    /// `--filter code` query reads that file, and leaving it behind would keep
+    /// stale chunks after the caller forced a cold index.
+    #[test]
+    fn clear_removes_the_code_only_snapshot_too() {
+        let cache = tempdir().unwrap();
+        let root = tempdir().unwrap();
+        let corpus = Corpus::checkout(root.path());
+        let path = cache_path_in(cache.path(), &corpus.absolute());
+        let code_only = cache_path_in(cache.path(), &Corpus::code_only(root.path()).absolute());
+        fs::write(&path, b"with sessions").unwrap();
+        fs::write(&code_only, b"code only").unwrap();
+
+        let cleared = clear_in(cache.path(), &corpus, false, false).unwrap();
+
+        assert_eq!(cleared.len(), 2);
+        assert!(!path.exists());
+        assert!(
+            !code_only.exists(),
+            "the code-only snapshot must go as well"
+        );
     }
 
     #[test]

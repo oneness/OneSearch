@@ -9,7 +9,7 @@
 //! the test, the test is what says why.
 
 use onesearch::search::{
-    chunking,
+    chunking, languages,
     ranking::{boosting, penalties},
     types::{Chunk, SourceType},
 };
@@ -85,6 +85,12 @@ fn every_grammar_the_chunker_claims_is_present() {
             "{extension} should have a {name} grammar"
         );
     }
+    // The list is hand-typed so it can catch a grammar the code forgot to
+    // claim. Comparing it in both directions also catches the opposite: a new
+    // grammar in `languages` that this gate never learned about.
+    let mut listed: Vec<_> = GRAMMARS.iter().map(|(extension, _)| *extension).collect();
+    listed.sort_unstable();
+    assert_eq!(listed, languages::grammar_extensions());
 }
 
 /// A language the chunker parses must be a language the declaration boosts

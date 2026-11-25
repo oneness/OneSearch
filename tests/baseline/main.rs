@@ -206,16 +206,13 @@ const BASELINE_DEPTH: usize = 10;
 /// A cache directory owned by this test process.
 ///
 /// The baseline must not read or write the user's cache: a cold machine and a
-/// warm one then measure the same thing, and no earlier snapshot can leak into
-/// a result. The temporary directory is removed when the process exits.
+/// warm one then measure the same thing and no earlier snapshot can leak into a
+/// result. Passing the directory to `refresh_in` keeps that isolation local to
+/// the test instead of changing a process-wide environment variable.
 fn cache_dir() -> &'static Path {
     static DIR: OnceLock<TempDir> = OnceLock::new();
-    DIR.get_or_init(|| {
-        let dir = tempfile::tempdir().expect("temporary baseline cache");
-        std::env::set_var("ONELOOP_SEARCH_CACHE_DIR", dir.path());
-        dir
-    })
-    .path()
+    DIR.get_or_init(|| tempfile::tempdir().expect("temporary baseline cache"))
+        .path()
 }
 
 fn model_identity() -> String {
@@ -246,10 +243,23 @@ impl Corpus {
 fn build(corpus: &Corpus) -> (SearchIndex, persist::Stats) {
     let _ = cache_dir();
     let started = Instant::now();
-    // The recorded ranks are the default configuration's: a test binary that
+    // The recorded ranks use the default configuration: a test binary that
     // honoured ONESEARCH_ALPHA from the shell would measure something else.
-    let (index, stats) =
-        persist::refresh_with(&corpus.sources(), Config::default()).expect("corpus index builds");
+    // The model path is the exception, so an explicit local model directory
+    // still reaches the encoder.
+    let config = Config::from_lookup(|name| {
+        (name == "ONESEARCH_MODEL_PATH")
+            .then(|| std::env::var_os(name))
+            .flatten()
+    })
+    .expect("model path override");
+    let (index, stats) = persist::refresh_in(
+        &corpus.sources(),
+        config.clone(),
+        cache_dir(),
+        embed::encoder(config.model_path),
+    )
+    .expect("corpus index builds");
     eprintln!(
         "corpus {}: {} chunks in {:.2?} (reused {} rebuilt {} deleted {})",
         corpus.name,

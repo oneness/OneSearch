@@ -5,6 +5,7 @@
 //! what ranks; it decides what a reader sees of what ranked.
 
 use crate::search::{
+    chunking,
     filter::Filter,
     index::SearchIndex,
     types::{ExplainedResult, SearchResult, SourceType},
@@ -49,13 +50,7 @@ pub fn label(content: &str) -> String {
     let line = content
         .lines()
         .map(str::trim)
-        .find(|line| {
-            !line.is_empty()
-                && !line.starts_with("//")
-                && !line.starts_with('#')
-                && !line.starts_with("/*")
-                && !line.starts_with('*')
-        })
+        .find(|line| !line.is_empty() && !chunking::is_comment_line(line))
         .or_else(|| content.lines().map(str::trim).find(|line| !line.is_empty()))
         .unwrap_or("");
     let mut out: String = line.split_whitespace().collect::<Vec<_>>().join(" ");

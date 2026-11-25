@@ -114,6 +114,18 @@ pub fn grammar(ext: &str) -> Option<Language> {
         .map(|(_, build)| build())
 }
 
+/// Every extension the grammar table recognises, sorted. Exposed so the
+/// independent gate in `tests/ranking_invariants.rs` can check both directions:
+/// a grammar added here must appear there too.
+pub fn grammar_extensions() -> Vec<&'static str> {
+    let mut extensions: Vec<_> = GRAMMARS
+        .iter()
+        .flat_map(|(extensions, _)| extensions.iter().copied())
+        .collect();
+    extensions.sort_unstable();
+    extensions
+}
+
 pub fn is_boundary(kind: &str) -> bool {
     BOUNDARY_KINDS.contains(&kind)
 }

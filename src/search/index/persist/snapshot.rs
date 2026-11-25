@@ -79,9 +79,10 @@ pub(super) fn cache_path_in(dir: &Path, corpus: &Corpus) -> PathBuf {
     dir.join(format!("{hash}.osb"))
 }
 
-/// Delete cached snapshots and report what went: this corpus's snapshot alone,
-/// or — with `all` — every snapshot in the cache directory. `dry_run` reports
-/// the same list without removing anything.
+/// Delete cached snapshots and report what went: this corpus's snapshot and,
+/// for a checkout with session logs, the code-only snapshot a `--filter code`
+/// query would otherwise keep using; or — with `all` — every snapshot in the
+/// cache directory. `dry_run` reports the same list without removing anything.
 ///
 /// Returns `(path, bytes)` pairs. The bytes are what the snapshot occupies on
 /// disk, so a caller can say how much was freed rather than only how many files
@@ -99,7 +100,17 @@ pub(super) fn clear_in(
     let targets = if all {
         snapshots_in(dir)?
     } else {
-        vec![cache_path_in(dir, &corpus.absolute())]
+        let mut targets = vec![cache_path_in(dir, &corpus.absolute())];
+        // A queried filter that cannot return sessions is answered from the
+        // code-only corpus, which has its own snapshot. Clearing only the
+        // full-corpus file would leave the index the next code query reads.
+        if !corpus.sessions.is_empty() {
+            if let Some(code) = &corpus.code {
+                let code_only = Corpus::code_only(code.to_path_buf()).absolute();
+                targets.push(cache_path_in(dir, &code_only));
+            }
+        }
+        targets
     };
     let mut cleared = Vec::with_capacity(targets.len());
     for path in targets {

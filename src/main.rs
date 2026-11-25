@@ -220,17 +220,7 @@ fn build_summary(
 }
 
 fn run_clear(corpus: &index::persist::Corpus, args: &ClearArgs) -> anyhow::Result<()> {
-    let mut cleared = index::persist::clear(corpus, args.all, args.dry_run)?;
-    // A checkout keeps one snapshot per corpus variant — with its session logs,
-    // and code-only, because a query that cannot return session chunks is
-    // answered from the latter. Clearing "this checkout" has to remove both or
-    // it leaves behind the index the next `--filter code` search would use.
-    if !args.all && !corpus.sessions.is_empty() {
-        if let Some(code) = &corpus.code {
-            let code_only = index::persist::Corpus::code_only(code);
-            cleared.extend(index::persist::clear(&code_only, false, args.dry_run)?);
-        }
-    }
+    let cleared = index::persist::clear(corpus, args.all, args.dry_run)?;
     if cleared.is_empty() {
         println!("no cached snapshot to clear");
         return Ok(());

@@ -25,7 +25,9 @@ use std::{
 /// `lexical` because it builds the stored postings; `Cargo.lock` because a
 /// grammar crate upgrade changes parsing without changing our source. Only
 /// their parameters are recorded in the snapshot, not their behaviour, so a
-/// source change must invalidate stored data.
+/// source change must invalidate stored data. The session module is named twice:
+/// its root file and its child directory, whose parser holds three of the four
+/// log dialects.
 const SOURCES: &[&str] = &[
     "Cargo.lock",
     "src/search/chunking",
@@ -33,6 +35,7 @@ const SOURCES: &[&str] = &[
     "src/search/index/bm25",
     "src/search/index/lexical.rs",
     "src/search/index/session.rs",
+    "src/search/index/session",
     "src/search/languages.rs",
 ];
 
