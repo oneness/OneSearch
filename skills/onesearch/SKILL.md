@@ -20,8 +20,8 @@ symbol, and the verb it performs.** Naming the thing beats repeating the
 user's own words.
 
 Keep the user's phrasing only for genuine prose questions — "why was this
-designed this way" — and pair it with `--filter docs`. For anything about
-behavior, name the code.
+designed this way" — and pair it with `--rank semantic`; add `--filter docs`
+when the answer is likely prose. For anything about behavior, name the code.
 
 **Ask twice — two aspects, not two phrasings.** Turn the question into two
 queries that reach its core from different sides — most often the definition
@@ -77,13 +77,25 @@ returns nothing useful in code, try `--filter docs` before giving up.
   interface. It compares the seed chunk's own text by similarity and stays
   inside the seed's language. Defaults to `-k 5`.
 
-## Rank mode
+## Choose --rank before searching
 
-`hybrid` is the default: both retrievers run and their ranks are fused. Use
-`--rank lexical` for an exact identifier or a grep-like lookup — it skips the
-query embedding and admits declarations directly. Use `--rank semantic` for a
-paraphrase question whose words you do not know yet; it skips BM25. `related`
-is always semantic.
+Say what kind of question it is; do not leave it to the blend when the kind is
+clear.
+
+- **A name you already have** — symbol, error string, path, config key — search
+  the bare name with `--rank lexical`. It skips the model and admits
+  declarations directly; "where is X defined" becomes `X`.
+- **A behavior you cannot name** — prose question, paraphrase, rationale — use
+  `--rank semantic`. It skips BM25, so word frequency in generated files cannot
+  bury the answer.
+- **Unsure** — omit `--rank`; hybrid is the default. If its top hit is wrong,
+  run the other mode once with `--explain` before rewriting the query.
+  `[rank not run]` names the half that was skipped; `[rank None]` means it ran
+  and missed this chunk.
+- `related` is always semantic; `--rank` does not apply.
+
+Follow the ladder: **lexical** to find the anchor, **`related`** to walk its
+neighbors, **semantic** to understand the behavior.
 
 ## Reading the results
 
