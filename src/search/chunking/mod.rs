@@ -1,5 +1,6 @@
 //! Chunk size, the reusable chunker, line spans, and the documentation block.
 
+pub(crate) mod declarations;
 pub mod line_fallback;
 pub mod tree_sitter;
 

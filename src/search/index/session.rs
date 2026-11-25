@@ -184,6 +184,7 @@ pub(super) fn push_chunks(
                 end_line: line_number,
                 language: None,
                 is_test: false,
+                declarations: Vec::new(),
             });
         }
         start = end;

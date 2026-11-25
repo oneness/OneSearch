@@ -124,6 +124,7 @@ mod tests {
             end_line: 1,
             language: None,
             is_test: false,
+            declarations: Vec::new(),
         }
     }
     #[test]

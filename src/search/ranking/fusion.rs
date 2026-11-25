@@ -111,6 +111,7 @@ pub(crate) fn fuse(
 mod tests {
     use super::super::{ALPHA_NATURAL_LANGUAGE, ALPHA_SYMBOL};
     use super::*;
+    use crate::search::chunking::declarations;
     use crate::search::types::SourceType;
 
     fn chunk(path: &str, content: &str) -> Chunk {
@@ -122,6 +123,7 @@ mod tests {
             end_line: 1,
             language: Some("rs".into()),
             is_test: false,
+            declarations: declarations::from_text(content),
         }
     }
 

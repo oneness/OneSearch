@@ -1,10 +1,11 @@
 # OneSearch — mental model
 
 OneSearch is a snapshot and a query over it. `index` walks the tracked files,
-chunks and embeds them, and folds two retrievers into one `.osb` file; `search`
-loads that file, asks cosine and BM25 for candidates, and fuses their ranks into
-one order.
+chunks and embeds them, records what each chunk declares, and folds two
+retrievers into one `.osb` file; `search` loads that file, asks cosine and BM25
+for candidates, and fuses their ranks into one order.
 <!-- module: search --> <!-- module: search::index --> <!-- module: search::ranking -->
+<!-- module: search::chunking::declarations -->
 
 ## The flow
 
@@ -19,7 +20,8 @@ one order.
                                    v
 +--------------------------------------------------------------------+
 | chunk     tree-sitter top-level blocks, else byte-safe lines       |
-|           750 chars; Rust Python JS TS Go Swift; sessions 500      |
+|           declarations from the parse tree; 750 chars;             |
+|           Rust Python JS TS Go Swift; sessions 500                 |
 +--------------------------------------------------------------------+
                                    |
                                    v
@@ -35,7 +37,7 @@ one order.
                                    |
                                    v
 +--------------------------------------------------------------------+
-| codec     .osb: magic ONSEARCH, format 4, blake3, atomic write     |
+| codec     .osb: magic ONSEARCH, format 5, blake3, atomic write     |
 +--------------------------------------------------------------------+
                                    |  query: encode once
                                    |
@@ -62,23 +64,28 @@ one order.
 ```
 
 A snapshot is keyed by corpus and configuration, so deleting it costs a rebuild
-and nothing else. `related` skips the two halves and
-returns cosine neighbours of a seed chunk; session logs — OneLoop, Codex,
+and nothing else. A symbol query's definition boost reads the declarations
+stored on each chunk, not the words inside it. `related` skips the two halves
+and returns cosine neighbours of a seed chunk; session logs — OneLoop, Codex,
 Claude Code and Antigravity — are indexed the same way, one record per chunk.
 <!-- module: search::index::code --> <!-- module: search::chunking --> <!-- module: search::embed -->
 <!-- module: search::index::vectors --> <!-- module: search::index::bm25 -->
 <!-- module: search::index::codec --> <!-- module: search::index::session -->
-<!-- module: search::index::session::agents --> <!-- module: search::ranking::fusion --> <!-- module: output -->
+<!-- module: search::index::session::agents --> <!-- module: search::ranking::fusion -->
+<!-- module: search::ranking::boosting --> <!-- module: output -->
 <!-- fact: search::chunking::MAX_CHARS = 750 --> <!-- fact: search::index::session::MAX_CHARS = 500 -->
 <!-- fact: search::embed::MODEL_NAME = minishlab/potion-code-16M-v2 -->
 <!-- fact: search::index::codec::EMBEDDING_DIM = 256 --> <!-- fact: search::index::codec::MAGIC = ONSEARCH -->
-<!-- fact: search::index::codec::FORMAT_VERSION = 4 --> <!-- fact: search::ranking::RRF_K = 60 -->
+<!-- fact: search::index::codec::FORMAT_VERSION = 5 --> <!-- fact: search::ranking::RRF_K = 60 -->
 <!-- fact: search::ranking::ALPHA_SYMBOL = 0.3 --> <!-- fact: search::ranking::ALPHA_NATURAL_LANGUAGE = 0.4 -->
 <!-- fact: search::index::bm25::DEFAULT_B = 0.9 -->
 <!-- edge: search::index>search::embed --> <!-- edge: search::index>search::ranking -->
 <!-- edge: search::index::lexical>search::index::bm25 --> <!-- edge: search::index::persist>search::index::codec -->
 <!-- edge: search::index::session>search::index::session::agents -->
 <!-- edge: search::ranking::fusion>search::ranking::boosting -->
+<!-- edge: search::chunking>search::chunking::declarations -->
+<!-- edge: search::chunking::tree_sitter>search::chunking::declarations -->
+<!-- edge: search::ranking::boosting>search::chunking::declarations -->
 <!-- edge: search::ranking::penalties>search::content -->
 
 ## Where to start reading

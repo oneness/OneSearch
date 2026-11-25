@@ -200,6 +200,7 @@ pub(crate) fn hits_are_line_local_and_source_specific() {
             end_line: end,
             language: Some("rs".into()),
             is_test: false,
+            declarations: Vec::new(),
         },
         score: 0.1,
         match_type: onesearch::search::types::MatchType::Lexical,

@@ -17,15 +17,21 @@ use onesearch::search::{
 #[test]
 fn the_multipliers_are_the_ones_the_ranking_applies() {
     fn source(content: &str) -> Chunk {
-        Chunk {
-            content: content.into(),
-            file_path: "src/search/index/mod.rs".into(),
+        let empty = || Chunk {
+            content: String::new(),
+            file_path: String::new(),
             source_type: SourceType::Code,
             start_line: 1,
-            end_line: 2,
-            language: Some("rs".into()),
+            end_line: 1,
+            language: None,
             is_test: false,
-        }
+            declarations: Vec::new(),
+        };
+        chunking::chunk(content, "src/search/index/mod.rs")
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap_or_else(empty)
     }
 
     // A declaration of the queried identifier: exported, then private.
@@ -107,4 +113,31 @@ fn every_grammar_the_chunker_has_is_boostable() {
             "{extension} is chunked but a declaration in it is never boosted:              add it to boosting::is_source_file"
         );
     }
+}
+
+/// Declaration names come from grammar node kinds, so a kind that no linked
+/// grammar knows about is dead configuration. This checks the other direction
+/// too: a grammar upgrade that renames a kind fails here, not silently at query
+/// time.
+#[test]
+fn every_declaration_node_kind_exists_in_a_grammar() {
+    let mut found = std::collections::BTreeSet::new();
+    for (extension, _) in GRAMMARS {
+        let language = chunking::tree_sitter::language(extension).expect("grammar");
+        for kind in languages::DECLARATION_NODE_KINDS {
+            if language.id_for_node_kind(kind, true) != 0 {
+                found.insert(*kind);
+            }
+        }
+    }
+    assert_eq!(
+        found.len(),
+        languages::DECLARATION_NODE_KINDS.len(),
+        "unknown kinds: {:?}",
+        languages::DECLARATION_NODE_KINDS
+            .iter()
+            .copied()
+            .filter(|kind| !found.contains(*kind))
+            .collect::<Vec<_>>()
+    );
 }

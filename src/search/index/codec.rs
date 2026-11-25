@@ -17,6 +17,7 @@ pub use io::{read, write};
 
 use super::bm25::Bm25Snapshot;
 use super::entry_key::EntryKey;
+use crate::search::types::Declaration;
 use anyhow::{bail, Context, Result};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ use std::path::{Path, PathBuf};
 /// which read like a version beside a version field that said something else.
 pub const MAGIC: &[u8; 8] = b"ONSEARCH";
 /// Bump whenever the record layout or the meaning of a stored field changes.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 pub const EMBEDDING_DIM: usize = 256;
 const CHECKSUM_BYTES: usize = 32;
 
@@ -52,6 +53,8 @@ pub struct StoredChunk {
     pub language: Option<String>,
     /// Set for a chunk that came from a `#[cfg(test)]` block; see [`crate::search::types::Chunk`].
     pub is_test: bool,
+    /// Declarations read from the parse tree at index time.
+    pub declarations: Vec<Declaration>,
 }
 
 #[derive(Debug, Default)]
@@ -227,6 +230,11 @@ pub fn encode(
             put_u32(out, chunk.end_line);
             put_option_str(out, chunk.language.as_deref());
             out.push(u8::from(chunk.is_test));
+            put_u32(out, chunk.declarations.len() as u32);
+            for declaration in &chunk.declarations {
+                put_str(out, &declaration.name);
+                out.push(u8::from(declaration.exported));
+            }
             put_str(out, &chunk.content);
         }
         put_u32(out, (entry.vectors.len() / EMBEDDING_DIM) as u32);
@@ -298,16 +306,24 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
         let size = cursor.u64()?;
         let mtime_ns = cursor.u128()?;
         let chunk_count = cursor.u32()? as usize;
-        // Each chunk requires two line numbers, an option tag, a flag, and an
-        // empty content-length prefix at minimum. Avoid reserving from unchecked
-        // data.
-        cursor.ensure_count_fits(chunk_count, 14)?;
+        // Each chunk requires two line numbers, an option tag, a flag, a
+        // declaration count, and an empty content-length prefix at minimum.
+        cursor.ensure_count_fits(chunk_count, 18)?;
         let mut chunks = Vec::with_capacity(chunk_count);
         for _ in 0..chunk_count {
             let start_line = cursor.u32()?;
             let end_line = cursor.u32()?;
             let language = cursor.option_string()?;
             let is_test = cursor.u8()? != 0;
+            let declaration_count = cursor.u32()? as usize;
+            cursor.ensure_count_fits(declaration_count, 5)?;
+            let mut declarations = Vec::with_capacity(declaration_count);
+            for _ in 0..declaration_count {
+                declarations.push(Declaration {
+                    name: cursor.string()?,
+                    exported: cursor.u8()? != 0,
+                });
+            }
             let content = cursor.string()?;
             chunks.push(StoredChunk {
                 content,
@@ -315,6 +331,7 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
                 end_line,
                 language,
                 is_test,
+                declarations,
             });
         }
         let vector_count = cursor.u32()? as usize;
@@ -428,6 +445,7 @@ mod tests {
                     end_line: 1,
                     language: Some("rs".into()),
                     is_test: false,
+                    declarations: Vec::new(),
                 }],
                 vectors: vec![0.5; EMBEDDING_DIM],
             },
@@ -443,6 +461,7 @@ mod tests {
                     end_line: 3,
                     language: None,
                     is_test: false,
+                    declarations: Vec::new(),
                 }],
                 vectors: vec![0.25; EMBEDDING_DIM],
             },
@@ -489,6 +508,7 @@ mod tests {
             + 1
             + 4
             + 2 // Some("rs")
+            + 4 // declaration count (empty in this sample)
             + 4
             + chunk_content.len();
         let mut bad_vector_count = bytes;
@@ -540,6 +560,28 @@ mod tests {
     }
 
     #[test]
+    fn declarations_survive_a_round_trip() {
+        let (hash, root, files) = sample();
+        let mut files = files;
+        let key = EntryKey::code("src/lib.rs");
+        let expected = vec![
+            Declaration {
+                name: "main".into(),
+                exported: false,
+            },
+            Declaration {
+                name: "CategoryMessage".into(),
+                exported: true,
+            },
+        ];
+        files.get_mut(&key).expect("sample entry").chunks[0].declarations = expected.clone();
+        let mut bytes = Vec::new();
+        encode(hash, &root, &files, None, &mut bytes);
+        let decoded = decode(&bytes).unwrap();
+        assert_eq!(decoded.files[&key].chunks[0].declarations, expected);
+    }
+
+    #[test]
     fn rejects_an_entry_whose_vector_count_does_not_match_its_chunks() {
         // Misaligned rows are not corruption the checksum can see: encode writes
         // whatever counts it is given, and every later chunk would shift by one.
@@ -557,6 +599,7 @@ mod tests {
                         end_line: 1,
                         language: Some("rs".into()),
                         is_test: false,
+                        declarations: Vec::new(),
                     }],
                     vectors: vec![0.5; vectors],
                 },

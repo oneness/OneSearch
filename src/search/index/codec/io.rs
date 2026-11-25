@@ -108,6 +108,7 @@ mod tests {
                     end_line: 1,
                     language: Some("rs".into()),
                     is_test: false,
+                    declarations: Vec::new(),
                 }],
                 vectors: vec![0.5; EMBEDDING_DIM],
             },

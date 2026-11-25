@@ -2,6 +2,17 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A name a chunk declares, with the visibility the grammar gives it.
+///
+/// Read at index time from the parse tree where a grammar exists, and from the
+/// declaration keywords where one does not. A chunk may declare more than one
+/// name (a Go `const` block), so this is a list.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Declaration {
+    pub name: String,
+    pub exported: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Chunk {
     pub content: String,
@@ -20,6 +31,10 @@ pub struct Chunk {
     /// output see no change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_test: bool,
+    /// Declarations in this chunk, sorted by name. Omitted from `--json` when
+    /// empty, so files with no declarations keep their old output.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declarations: Vec<Declaration>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

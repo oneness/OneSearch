@@ -53,6 +53,7 @@ pub fn chunk(content: &str, path: &str, language: Option<&str>, max_chars: usize
                 end_line,
                 language: language.map(str::to_owned),
                 is_test: false,
+                declarations: super::declarations::from_text(text),
             });
         }
         start = end;

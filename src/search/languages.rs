@@ -43,6 +43,52 @@ pub const DECLARATION_KEYWORDS: &[&str] = &[
 /// extension or variable.
 pub const CALLABLE_KEYWORDS: &[&str] = &["fn", "def", "function", "func", "defmacro", "defun"];
 
+/// Grammar node types that introduce a named declaration.
+///
+/// These are parse-tree kinds, not source keywords: each has a `name` field in
+/// the grammar that defines it, including a bare member of a Go `const` block.
+/// A test checks that every kind here resolves in at least one linked grammar,
+/// so a grammar upgrade that renames one fails instead of silently losing a
+/// language's declarations.
+pub const DECLARATION_NODE_KINDS: &[&str] = &[
+    // Rust.
+    "const_item",
+    "enum_item",
+    "function_item",
+    "function_signature_item",
+    "macro_definition",
+    "mod_item",
+    "static_item",
+    "struct_item",
+    "trait_item",
+    "type_item",
+    "union_item",
+    // Go. The `_spec` kinds are the members of grouped declarations.
+    "const_spec",
+    "function_declaration",
+    "method_declaration",
+    "type_spec",
+    "var_spec",
+    // JavaScript and TypeScript.
+    "class_declaration",
+    "enum_declaration",
+    "generator_function_declaration",
+    "interface_declaration",
+    "method_definition",
+    "type_alias_declaration",
+    "variable_declarator",
+    // Python.
+    "class_definition",
+    "function_definition",
+    // Swift.
+    "associatedtype_declaration",
+    "init_declaration",
+    "protocol_declaration",
+    "property_declaration",
+    "subscript_declaration",
+    "typealias_declaration",
+];
+
 /// Top-level tree-sitter node kinds that start a chunk.
 pub const BOUNDARY_KINDS: &[&str] = &[
     "function_item",
@@ -132,6 +178,10 @@ pub fn is_boundary(kind: &str) -> bool {
 
 pub fn is_declaration(keyword: &str) -> bool {
     DECLARATION_KEYWORDS.contains(&keyword)
+}
+
+pub fn is_declaration_kind(kind: &str) -> bool {
+    DECLARATION_NODE_KINDS.contains(&kind)
 }
 
 pub fn is_callable(keyword: &str) -> bool {

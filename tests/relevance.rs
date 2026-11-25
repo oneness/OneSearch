@@ -33,6 +33,35 @@ fn declaration_is_not_confused_with_reference() {
 const ELISP: &str = "(defmacro k/message (format-str &optional no-echo-p &rest body)\n  \"doc\"\n  `(progn (message ,format-str ,@body)))\n\n(defun k/read-lines (file-path)\n  \"doc\"\n  (append (list file-path) nil))\n";
 const ELISP_CALLS: &str = "(defun k/other ()\n  (k/read-lines \"x\"))\n";
 
+// A Go `const` block gives its members no keyword on their own line. The name
+// has to come from the parse tree, and capitalization is Go's export marker.
+const GO_CONST: &str = "package diagnostics\n\nconst (\n\tCategoryWarning Category = iota\n\tCategoryError\n\tCategorySuggestion\n\tCategoryMessage\n)\n";
+const GO_USE: &str =
+    "package diagnostics\n\nfunc name() string {\n\treturn category(CategoryMessage)\n}\n";
+
+#[test]
+fn a_grouped_go_const_declaration_is_boosted() {
+    let chunks = chunking::chunk(GO_CONST, "diagnostics.go").unwrap();
+    let declared = chunks
+        .iter()
+        .find(|chunk| {
+            chunk
+                .declarations
+                .iter()
+                .any(|item| item.name == "CategoryMessage")
+        })
+        .expect("the bare const member is a declaration");
+    assert_eq!(
+        boosting::definition_multiplier("CategoryMessage", declared),
+        3.0
+    );
+
+    let uses = chunking::chunk(GO_USE, "use.go").unwrap();
+    assert!(uses
+        .iter()
+        .all(|chunk| boosting::definition_multiplier("CategoryMessage", chunk) == 1.0));
+}
+
 #[test]
 fn elisp_declarations_are_boosted() {
     let chunks = chunking::chunk(ELISP, ".emacs.d/util.el").unwrap();

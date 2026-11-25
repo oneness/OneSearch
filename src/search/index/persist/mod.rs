@@ -98,6 +98,7 @@ fn to_chunk(key: &EntryKey, stored: codec::StoredChunk) -> Chunk {
         end_line: stored.end_line,
         language: stored.language,
         is_test: stored.is_test,
+        declarations: stored.declarations,
     }
 }
 
@@ -108,6 +109,7 @@ pub(crate) fn stored(chunk: Chunk) -> codec::StoredChunk {
         end_line: chunk.end_line,
         language: chunk.language,
         is_test: chunk.is_test,
+        declarations: chunk.declarations,
     }
 }
 

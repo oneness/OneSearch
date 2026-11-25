@@ -392,6 +392,7 @@ mod related_tests {
             end_line: end,
             language: Some("rs".into()),
             is_test: false,
+            declarations: Vec::new(),
         }
     }
 
@@ -444,6 +445,7 @@ mod related_tests {
                     end_line: 1,
                     language: Some("rs".into()),
                     is_test: false,
+                    declarations: Vec::new(),
                 },
                 Chunk {
                     content: "impl Tool for Bash".into(),
@@ -453,6 +455,7 @@ mod related_tests {
                     end_line: 1,
                     language: Some("rs".into()),
                     is_test: false,
+                    declarations: Vec::new(),
                 },
                 Chunk {
                     content: "fn unrelated".into(),
@@ -462,6 +465,7 @@ mod related_tests {
                     end_line: 1,
                     language: Some("rs".into()),
                     is_test: false,
+                    declarations: Vec::new(),
                 },
                 Chunk {
                     content: "def tool".into(),
@@ -471,6 +475,7 @@ mod related_tests {
                     end_line: 1,
                     language: Some("py".into()),
                     is_test: false,
+                    declarations: Vec::new(),
                 },
             ],
             vec![axis(0), near(0), axis(9), axis(0)],
@@ -503,6 +508,7 @@ mod related_tests {
             end_line: 1,
             language: None,
             is_test: false,
+            declarations: Vec::new(),
         };
         let index = build(
             vec![
@@ -566,6 +572,7 @@ mod path_term_tests {
                 end_line: 1,
                 language: Some("rs".into()),
                 is_test: false,
+                declarations: Vec::new(),
             },
             Chunk {
                 content: "User: talked about recording".into(),
@@ -575,6 +582,7 @@ mod path_term_tests {
                 end_line: 1,
                 language: None,
                 is_test: false,
+                declarations: Vec::new(),
             },
         ];
         let build = |path_terms: bool| {

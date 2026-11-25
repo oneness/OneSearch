@@ -238,6 +238,7 @@ mod tests {
                     end_line: start + 4,
                     language: Some("ts".into()),
                     is_test: false,
+                    declarations: Vec::new(),
                 },
                 score,
                 match_type: MatchType::Semantic,
@@ -478,6 +479,7 @@ mod tests {
                 end_line: 1,
                 language: Some("rs".into()),
                 is_test: false,
+                declarations: Vec::new(),
             });
             let mut vector = vec![0.0; EMBEDDING_DIM];
             vector[usize::from(index == 27)] = 1.0;
@@ -530,6 +532,7 @@ mod tests {
                 end_line: 1,
                 language: Some("rs".into()),
                 is_test: false,
+                declarations: Vec::new(),
             });
             let mut vector = vec![0.0; EMBEDDING_DIM];
             vector[0] = 1.0;

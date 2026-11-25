@@ -1,6 +1,6 @@
 //! The exact-symbol scan, the definition boost, and the name-match boost.
 
-use crate::search::chunking::is_comment_line;
+use crate::search::chunking::{declarations, is_comment_line};
 use crate::search::index::bm25;
 use crate::search::languages;
 use crate::search::types::{Chunk, SourceType};
@@ -71,12 +71,11 @@ fn normalize_identifier(s: &str) -> String {
 /// a case-insensitive match let such helpers outrank the real declaration.
 /// Namespace qualifiers are dropped, so `Client::new` looks for `new`.
 ///
-/// Comment lines are skipped. The chunker keeps a declaration's documentation in
-/// the declaration's own chunk, so the comments are right there — and a comment
-/// that *mentions* a declaration (`/// Wraps fn load_messages for the tests.`)
-/// was read as one. That mattered more than the multiplier: for a symbol query
-/// the declaration scan admits every chunk above 1.0 as an exact definition, so
-/// prose about an identifier competed at first-rank weight for the answer.
+/// Comment lines are not consulted: a comment that *mentions* a declaration
+/// (`/// Wraps fn load_messages for the tests.`) used to be read as one, and for
+/// a symbol query the declaration scan admitted every chunk above 1.0 as an
+/// exact definition. The names come from the index, where they were read from
+/// the parse tree (or, without a grammar, from declaration keywords).
 pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
     if !is_source_file(&chunk.file_path, chunk.source_type) {
         return 1.0;
@@ -90,51 +89,18 @@ pub fn definition_multiplier(query: &str, chunk: &Chunk) -> f32 {
     if target.is_empty() {
         return 1.0;
     }
-    for line in chunk.content.lines() {
-        if is_comment_line(line) {
-            continue;
-        }
-        let Some(name) = declaration_name(line) else {
-            continue;
-        };
-        if name == target {
-            // Several modules may declare the same name (a public API and a
-            // private twin). Prefer the exported one, which is what a symbol
-            // lookup is normally after.
-            let exported = line.contains("pub ") || line.trim_start().starts_with("export ");
-            return if exported {
+    chunk
+        .declarations
+        .iter()
+        .find(|declaration| declaration.name == target)
+        .map(|declaration| {
+            if declaration.exported {
                 EXPORTED_DEFINITION_MULTIPLIER
             } else {
                 DEFINITION_MULTIPLIER
-            };
-        }
-    }
-    1.0
-}
-
-/// The identifier a declaration line introduces, if it is one.
-fn declaration_name(line: &str) -> Option<&str> {
-    declaration(line).map(|(_, name)| name)
-}
-
-/// The keyword and identifier a declaration line introduces, if it is one.
-fn declaration(line: &str) -> Option<(&str, &str)> {
-    let words: Vec<_> = line.split_whitespace().collect();
-    for pair in words.windows(2) {
-        // Lisp-family declarations are parenthesised: `(defmacro name`.
-        let keyword = pair[0].trim_start_matches('(');
-        if !languages::is_declaration(keyword) {
-            continue;
-        }
-        let name = pair[1]
-            .split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '/' | '-'))
-            .next()
-            .unwrap_or("");
-        if !name.is_empty() {
-            return Some((keyword, name));
-        }
-    }
-    None
+            }
+        })
+        .unwrap_or(1.0)
 }
 
 /// Words that carry no topic, so a match on one is not evidence.
@@ -185,7 +151,7 @@ pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {
         .content
         .lines()
         .filter(|line| !is_comment_line(line))
-        .find_map(declaration)
+        .find_map(declarations::declaration)
     else {
         return 1.0;
     };
@@ -265,6 +231,7 @@ mod name_tests {
             end_line: 2,
             language: Some("py".into()),
             is_test: false,
+            declarations: declarations::from_text(content),
         }
     }
 

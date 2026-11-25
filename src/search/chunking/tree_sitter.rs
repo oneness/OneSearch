@@ -1,6 +1,6 @@
 //! The grammar table and top-level-boundary chunking.
 
-use super::{line_at, line_fallback, lines};
+use super::{declarations, line_at, line_fallback, lines};
 use crate::search::languages;
 use crate::search::types::{Chunk, SourceType};
 use anyhow::Result;
@@ -129,6 +129,10 @@ pub fn chunk_with(
     if let Some((a, b, flag)) = pending {
         source.push(&mut out, a, b, flag);
     }
+    // The parse is already here; read declaration names from it once and give
+    // each to the chunk whose line span holds it. Text scanning cannot see a
+    // bare member of a grouped `const`, which is why this uses the tree.
+    declarations::assign(&mut out, &root, content, ext, &source.line_starts);
     Ok(out)
 }
 
@@ -223,6 +227,8 @@ impl Source<'_> {
             end_line,
             language: Some(self.ext.to_owned()),
             is_test,
+            // Assigned from the tree after all chunks have their line spans.
+            declarations: Vec::new(),
         });
     }
 }
