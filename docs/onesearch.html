@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>OneSearch — find the right lines, not the whole file</title>
-  <meta name="description" content="OneSearch is a local code and session search tool for coding agents: hybrid lexical and vector retrieval, millisecond warm queries, and ranked spans instead of file dumps.">
+  <title>OneSearch — start every session oriented</title>
+  <meta name="description" content="OneSearch is a local orientation layer for agents and humans: hybrid search over code and coding-agent sessions, ranked spans, batch queries and millisecond warm reads.">
   <meta name="theme-color" content="#faf9f5">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="OneSearch — find the right lines, not the whole file">
-  <meta property="og:description" content="Local code and session search for agents. One Rust binary, no server, millisecond queries.">
+  <meta property="og:title" content="OneSearch — start every session oriented">
+  <meta property="og:description" content="Local code and session search for agents and humans. One Rust binary, no server or API calls, millisecond queries.">
   <meta property="og:url" content="https://github.com/oneness/OneSearch">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='2' y='2' width='28' height='28' rx='7' fill='%231c1c1b'/%3E%3Cpath d='M11 8H7v16h4M21 8h4v16h-4' fill='none' stroke='%23faf9f5' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='15.6' cy='15.2' r='3.3' fill='none' stroke='%23faf9f5' stroke-width='1.9'/%3E%3Cpath d='m18.1 17.8 2 2' fill='none' stroke='%23faf9f5' stroke-width='1.6' stroke-linecap='round'/%3E%3Ccircle cx='15.6' cy='15.2' r='1.1' fill='%23e8895f'/%3E%3C/svg%3E">
   <style>
@@ -262,12 +262,13 @@
         <path d="m18.1 17.8 2 2" stroke="var(--paper)" stroke-width="1.6" stroke-linecap="round"/>
         <circle cx="15.6" cy="15.2" r="1.1" fill="var(--accent-bright)"/>
       </svg>
-      <span class="wordmark">onesearch<span class="wordmark-tag">local</span></span>
+      <span class="wordmark">onesearch</span>
     </a>
     <nav class="site-nav" aria-label="Page sections">
       <a href="#run">Live run</a>
       <a href="#why">Why</a>
       <a href="#how">How it works</a>
+      <a href="#next">Next up</a>
       <a href="https://github.com/oneness/OneSearch">GitHub ↗</a>
     </nav>
   </header>
@@ -275,8 +276,8 @@
   <main id="main">
     <section class="wrap hero" id="top" aria-labelledby="hero-title">
       <div class="hero-statement">
-        <p class="eyebrow">Code + session search for agents</p>
-        <h1 id="hero-title">Find the right lines, <em>not the whole file.</em></h1>
+        <p class="eyebrow">Orientation for agents and humans</p>
+        <h1 id="hero-title">Start every session <em>oriented.</em></h1>
       </div>
       <div class="hero-support">
         <div class="hero-brand" aria-label="OneSearch">
@@ -289,10 +290,13 @@
           </svg>
           <span class="hero-brand-name">onesearch</span>
         </div>
-        <p class="lede">OneSearch is a local retrieval layer for
-        coding agents. Hybrid lexical and vector search over
-        tree-sitter chunks returns ranked spans in milliseconds — one
-        Rust binary, no server, no query leaves the process.</p>
+        <p class="lede">OneSearch is a local orientation layer for agents
+        and humans. One index holds the code and the coding-agent sessions
+        that changed it — OneLoop, Codex, Claude Code and Antigravity. Ask in
+        plain language or by symbol; get ranked spans with a location, in
+        milliseconds. Everything runs locally in one binary — no server, no
+        API call. <code>--rank</code> and <code>batch</code> let you tune each
+        pass.</p>
       </div>
     </section>
 
@@ -301,8 +305,8 @@
         <div class="section-head run-head">
           <p class="num">01 / LIVE RUN</p>
           <div>
-            <h2 id="run-title">A question, one ranked span.</h2>
-            <p>Asked in a real checkout of Pydantic. OneSearch returns the declaration and its docstring — the section an agent needs, not a directory dump. The output below is captured verbatim.</p>
+            <h2 id="run-title">Ask a question. Get a place to start.</h2>
+            <p>Asked in a real checkout of Pydantic. OneSearch returns the declaration and its docstring — the section a person or an agent needs to get its bearings, not a directory dump. The output below is captured verbatim.</p>
           </div>
         </div>
 
@@ -335,7 +339,7 @@
 <span class="t-line" style="--i:20">    return re.sub('(^_*[A-Z])', lambda m: m.group(1).lower(), camel)</span></code></pre>
           </div>
         </div>
-        <p class="term-caption">The run loops like a screencast; the text is captured verbatim from <code>~/repos/PYDANTIC</code>. <code>-k</code> is a cap, not a promise. See <code>--help</code> for filters, <code>related</code> and JSON output.</p>
+        <p class="term-caption">The run loops like a screencast; the text is captured verbatim from <code>~/repos/PYDANTIC</code>. <code>-k</code> is a cap, not a promise. Hybrid is the default: reach for <code>--rank lexical</code> when you already know the symbol, <code>--rank semantic</code> when you can only describe the behavior. <code>batch</code> asks several questions in one pass; <code>--help</code> covers filters, <code>related</code> and JSON output.</p>
         <p class="install-label" id="quick-start-label">Quick start</p>
         <div class="install" aria-labelledby="quick-start-label">
           <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash</code>
@@ -348,7 +352,7 @@
       <div class="metric"><strong>0.5 ms</strong><span>Warm query, median on OneSearch's own 1,357-chunk checkout.</span></div>
       <div class="metric"><strong>63/63</strong><span>Symbol lookups put the declaration first across the code corpora.</span></div>
       <div class="metric"><strong>50–99%</strong><span>Fewer billed input tokens in three paired agent runs for the same or a better answer.</span></div>
-      <div class="metric"><strong>1 binary</strong><span>Rust, no Python, no server. The only subprocess is one <code>git ls-files</code> at index time.</span></div>
+      <div class="metric"><strong>1 binary</strong><span>A single Rust binary. No server, no API call, nothing sent off the machine.</span></div>
     </div>
 
     <section class="rule section" id="why" aria-labelledby="why-title">
@@ -356,25 +360,25 @@
         <div class="section-head">
           <p class="num">02 / WHY</p>
           <div>
-            <h2 id="why-title">The context window is the bill.</h2>
-            <p>A coding agent starts each session blank and spends its first turns rediscovering a repo it has already read. OneSearch is built around what that costs: tokens spent on code that is not relevant, and time spent waiting on an index.</p>
+            <h2 id="why-title">Every session starts from zero.</h2>
+            <p>An agent starts each session blank, and so does a person opening an unfamiliar repo. The first turns go to rediscovery — grepping for a name, opening a file just to learn its shape, paying for context that turns out not to matter. OneSearch is built for that first minute: one query across the code and the decisions recorded in past sessions, with an answer you can check.</p>
           </div>
         </div>
         <div class="cards">
           <article class="card">
             <p class="kicker">01</p>
             <h3>Reach for it before grep</h3>
-            <p>Tree-sitter chunks, 256-dimensional embeddings and BM25 in one snapshot. Natural-language questions and exact identifiers both get ranked candidates.</p>
+            <p>Hybrid lexical and vector ranking is the default, so a plain-language question and a bare symbol both get ranked candidates. Switch to <code>--rank lexical</code> or <code>--rank semantic</code> when you already know which half you need.</p>
           </article>
           <article class="card">
             <p class="kicker">02</p>
             <h3>Spans, not file dumps</h3>
-            <p>Results are ranges with a score and an explanation, folded to one hit per file. <code>--explain</code> shows the semantic rank, lexical rank and every multiplier.</p>
+            <p>Results are ranges with a score and an explanation, folded to one hit per file. <code>batch</code> asks several questions in one pass, so an agent can check two angles of a question before reading a single file. <code>--explain</code> shows every multiplier.</p>
           </article>
           <article class="card">
             <p class="kicker">03</p>
             <h3>Past sessions count too</h3>
-            <p>Coding-agent session logs are indexed alongside code, so “what did we decide last Tuesday” has a location. Session text can be private — review before sharing it.</p>
+            <p>OneLoop, Codex, Claude Code and Antigravity logs are indexed alongside code, so “what did we decide last Tuesday” has a location. Session text can be private — review before sharing it.</p>
           </article>
         </div>
       </div>
@@ -386,17 +390,46 @@
           <p class="num">03 / HOW IT WORKS</p>
           <div>
             <h2 id="how-title">One snapshot, one process, two retrievers.</h2>
-            <p>Index once, then keep the process warm. Queries never leave the machine and the hot path never touches the environment.</p>
+            <p>Building the snapshot is the only upfront cost; after that, queries run against a warm index. There is no server to start and no API to call; the hot path never touches the environment.</p>
           </div>
         </div>
         <div class="pipeline">
-          <article class="step"><b>01 · INDEX</b><h3>Tracked files</h3><p>One <code>git ls-files</code>, then tree-sitter top-level blocks with a byte-safe line fallback.</p></article>
+          <article class="step"><b>01 · INDEX</b><h3>Tracked files</h3><p>One <code>git ls-files</code> for code, plus session stores — the default <code>.oneloop/sessions</code> or any you point at. Tree-sitter top-level blocks, else a byte-safe line fallback.</p></article>
           <article class="step"><b>02 · EMBED</b><h3>One pass per file</h3><p><code>potion-code-16M-v2</code>, 256 dimensions, stored in a flat <code>.osb</code> snapshot.</p></article>
           <article class="step"><b>03 · QUERY</b><h3>Two candidate lists</h3><p>Exact cosine over vectors and BM25 over interned terms, asked in parallel.</p></article>
-          <article class="step"><b>04 · FUSE</b><h3>Reciprocal rank</h3><p>RRF with an alpha that shifts between identifier and natural-language queries, plus measured boosts.</p></article>
+          <article class="step"><b>04 · FUSE</b><h3>Reciprocal rank</h3><p>RRF with an alpha that shifts between identifier and natural-language queries, plus measured boosts. <code>--rank</code> picks lexical, semantic or hybrid.</p></article>
           <article class="step"><b>05 · OUTPUT</b><h3>Ranked ranges</h3><p>Sorted, tie-broken on path and line, one hit per file, with explanations on request.</p></article>
         </div>
-        <p class="pipeline-note">A single-page map of the code path lives in <a href="mental-model.md">docs/mental-model.md</a>. Retrieval quality is gated by the golden records and suites under <code>tests/</code>.</p>
+        <p class="pipeline-note">A single-page map of the code path lives in <a href="mental-model.md">docs/mental-model.md</a>. Retrieval quality is gated by the golden records and suites under <code>tests/</code>. <code>batch</code> answers several questions in one pass — useful when an agent needs the definition and the behavior before it reads anything.</p>
+      </div>
+    </section>
+
+    <section class="rule section" id="next" aria-labelledby="next-title">
+      <div class="wrap">
+        <div class="section-head">
+          <p class="num">04 / NEXT</p>
+          <div>
+            <h2 id="next-title">Next up: <code>orient</code>.</h2>
+            <p>Everything a map needs is already in the snapshot: the code, the session history, the ranking. The next command is <code>orient</code> — a deterministic map of any checkout that an agent can read before it starts work, instead of rebuilding the picture from scratch and guessing at the gaps.</p>
+          </div>
+        </div>
+        <div class="cards">
+          <article class="card">
+            <p class="kicker">01</p>
+            <h3>Deterministic, not improvised</h3>
+            <p>Generated from the same files and logs the index already reads, so the map can be reproduced rather than invented on the first turn of a session.</p>
+          </article>
+          <article class="card">
+            <p class="kicker">02</p>
+            <h3>Any project, not just this one</h3>
+            <p>The <code>project-map</code> folder already produces this shape for OneSearch itself. The goal is the same kind of map for an arbitrary checkout.</p>
+          </article>
+          <article class="card">
+            <p class="kicker">03</p>
+            <h3>Less reorientation, less invention</h3>
+            <p>Start with the code path and the decisions behind it; use search to fill in details when a session needs them.</p>
+          </article>
+        </div>
       </div>
     </section>
 
@@ -421,7 +454,7 @@
           <a href="mental-model.md">Mental model</a>
         </nav>
       </div>
-      <p class="fine">Numbers come from measurements recorded on earlier revisions; latency is machine-dependent, and retrieval ranks are checked against the golden records under <code>tests/</code>. Session results can contain private conversation text — review before sharing.</p>
+      <p class="fine">Numbers come from measurements recorded on earlier revisions; latency is machine-dependent, and retrieval ranks are checked against the golden records under <code>tests/</code>. Session results can contain private conversation text — review before sharing. <code>orient</code> is planned, not shipped.</p>
     </div>
   </footer>
 

@@ -1,4 +1,5 @@
 # OneSearch TODO
+- [ ] **add orient cmd option** ?
 - [ ] **Turn this into Search Agent** ?
 - [ ] **Polish and Screen Recording**
 - [ ] **Seperate Code and Prose indexing** ?
