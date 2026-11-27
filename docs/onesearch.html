@@ -268,7 +268,7 @@
       <a href="#run">Live run</a>
       <a href="#why">Why</a>
       <a href="#how">How it works</a>
-      <a href="#next">Next up</a>
+      <a href="#orient">Orient</a>
       <a href="https://github.com/oneness/OneSearch">GitHub ↗</a>
     </nav>
   </header>
@@ -404,30 +404,30 @@
       </div>
     </section>
 
-    <section class="rule section" id="next" aria-labelledby="next-title">
+    <section class="rule section" id="orient" aria-labelledby="orient-title">
       <div class="wrap">
         <div class="section-head">
-          <p class="num">04 / NEXT</p>
+          <p class="num">04 / ORIENT</p>
           <div>
-            <h2 id="next-title">Next up: <code>orient</code>.</h2>
-            <p>Everything a map needs is already in the snapshot: the code, the session history, the ranking. The next command is <code>orient</code> — a deterministic map of any checkout that an agent can read before it starts work, instead of rebuilding the picture from scratch and guessing at the gaps.</p>
+            <h2 id="orient-title"><code>orient</code>: a map of the flow.</h2>
+            <p>The <code>orient</code> command parses source with the same tree-sitter grammars search uses — Rust, Python, JavaScript, TypeScript, Go and Swift. It follows calls from a root to a leaf and draws the flow as an ASCII diagram. No config, no model, no index: the same checkout always produces the same map. It writes <code>.oneloop/mental-model.md</code>; it does not replace the cited map in <code>docs/</code>.</p>
           </div>
         </div>
         <div class="cards">
           <article class="card">
             <p class="kicker">01</p>
             <h3>Deterministic, not improvised</h3>
-            <p>Generated from the same files and logs the index already reads, so the map can be reproduced rather than invented on the first turn of a session.</p>
+            <p>Declarations and calls are read from the parse tree, not guessed by a model. The same checkout yields the same bytes.</p>
           </article>
           <article class="card">
             <p class="kicker">02</p>
-            <h3>Any project, not just this one</h3>
-            <p>The <code>project-map</code> folder already produces this shape for OneSearch itself. The goal is the same kind of map for an arbitrary checkout.</p>
+            <h3>Any linked language</h3>
+            <p>No config file: sources come from <code>src/</code>, Cargo workspace members, or the checkout root. A Rust workspace and a TypeScript project both get a flow.</p>
           </article>
           <article class="card">
             <p class="kicker">03</p>
             <h3>Less reorientation, less invention</h3>
-            <p>Start with the code path and the decisions behind it; use search to fill in details when a session needs them.</p>
+            <p>Start with the flow through the code; use <code>search</code> for details, including past sessions when the question needs them.</p>
           </article>
         </div>
       </div>
@@ -454,7 +454,7 @@
           <a href="mental-model.md">Mental model</a>
         </nav>
       </div>
-      <p class="fine">Numbers come from measurements recorded on earlier revisions; latency is machine-dependent, and retrieval ranks are checked against the golden records under <code>tests/</code>. Session results can contain private conversation text — review before sharing. <code>orient</code> is planned, not shipped.</p>
+      <p class="fine">Numbers come from measurements recorded on earlier revisions; latency is machine-dependent, and retrieval ranks are checked against the golden records under <code>tests/</code>. Session results can contain private conversation text — review before sharing. <code>orient</code> is experimental; it writes <code>.oneloop/mental-model.md</code> and is not the cited mental model.</p>
     </div>
   </footer>
 

@@ -1,11 +1,8 @@
 //! The project map data model and its settings.
 
-use anyhow::{Context, Result};
-use std::fs;
-use std::path::Path;
+use anyhow::Result;
 
 pub(crate) const ROOT: &str = env!("CARGO_MANIFEST_DIR");
-pub(crate) const CONFIG: &str = "project-map/config.json";
 
 pub(crate) struct Settings {
     pub(crate) roots: Vec<String>,
@@ -36,35 +33,16 @@ pub(crate) struct Map {
     pub(crate) settings: Settings,
 }
 
+/// The tool's built-in scan and output paths. No config file is required;
+/// these are the only values, and the map is otherwise read from the code.
 pub(crate) fn read_settings() -> Result<Settings> {
-    let path = Path::new(ROOT).join(CONFIG);
-    let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    let value: serde_json::Value =
-        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
-    let strings = |key: &str| -> Result<Vec<String>> {
-        value
-            .get(key)
-            .and_then(|v| v.as_array())
-            .with_context(|| format!("{CONFIG}: '{key}' must be an array of strings"))?
-            .iter()
-            .map(|v| {
-                v.as_str()
-                    .map(str::to_owned)
-                    .with_context(|| format!("{CONFIG}: '{key}' must be an array of strings"))
-            })
-            .collect()
-    };
-    let string = |key: &str| -> Result<String> {
-        value
-            .get(key)
-            .and_then(|v| v.as_str())
-            .map(str::to_owned)
-            .with_context(|| format!("{CONFIG}: '{key}' must be a string"))
+    let strings = |default: &[&str]| -> Vec<String> {
+        default.iter().map(|value| (*value).to_owned()).collect()
     };
     Ok(Settings {
-        roots: strings("roots")?,
-        entry_points: strings("entry_points")?,
-        artifact: string("artifact")?,
-        doc: string("doc")?,
+        roots: strings(&["src"]),
+        entry_points: strings(&["src/main.rs"]),
+        artifact: ".oneloop/project-map.json".to_owned(),
+        doc: "docs/mental-model.md".to_owned(),
     })
 }

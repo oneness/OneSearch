@@ -6,6 +6,11 @@ use onesearch::{
 use std::io::BufRead;
 use std::path::PathBuf;
 
+// The orient generator lives beside the project-map tool it will eventually
+// share a scan with; it has no search state, so it stays out of the library.
+#[path = "../project-map/orient/mod.rs"]
+mod orient;
+
 #[derive(Parser)]
 #[command(
     name = "onesearch",
@@ -99,6 +104,13 @@ struct ClearArgs {
     dry_run: bool,
 }
 
+#[derive(Args)]
+struct OrientArgs {
+    /// Write the document somewhere other than .oneloop/mental-model.md.
+    #[arg(long, value_name = "FILE")]
+    out: Option<PathBuf>,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Answer one query.
@@ -112,6 +124,11 @@ enum Command {
     /// older `find-related` are accepted as aliases.
     #[command(visible_alias = "rel", alias = "find-related")]
     Related(RelatedArgs),
+    /// Generate a deterministic ASCII flow diagram from source files.
+    ///
+    /// Parses Rust, Python, JavaScript, TypeScript, Go and Swift with the
+    /// linked grammars; no search index or embedding model is loaded.
+    Orient(OrientArgs),
     /// Build or refresh the index and print its size and cache path.
     Index,
     /// Delete the cached index so the next search rebuilds it.
@@ -295,6 +312,12 @@ fn main() -> anyhow::Result<()> {
         }
     };
     let repo_dir = cli.repo_dir.canonicalize()?;
+    // `orient` reads source only: it must not build a search index or load the
+    // embedding model. It is answered here, before the shared refresh.
+    if let Command::Orient(args) = &cli.command {
+        orient::generate(&repo_dir, args.out.as_deref())?;
+        return Ok(());
+    }
     let filter = cli.filter;
     // A query that cannot return session chunks is answered from a code-only
     // corpus: its own snapshot, keyed without the session directories. That
@@ -337,7 +360,7 @@ fn main() -> anyhow::Result<()> {
         Command::Batch(args) => run_batch(&index, args, filter, cli.rank)?,
         Command::Related(args) => run_related(&index, args, filter, &repo_dir)?,
         // Answered above, before anything was built.
-        Command::Clear(_) => unreachable!(),
+        Command::Clear(_) | Command::Orient(_) => unreachable!(),
     }
     Ok(())
 }
@@ -393,6 +416,27 @@ mod tests {
         match cli.command {
             Command::Clear(args) => assert!(args.all && args.dry_run),
             _ => panic!("`clear --all --dry-run` did not dispatch to Command::Clear"),
+        }
+    }
+
+    /// `orient` has no query and no ranking flags; only its output path is local.
+    #[test]
+    fn cli_dispatches_orient_with_an_optional_output_path() {
+        use super::Command;
+        use std::path::PathBuf;
+
+        let cli = Cli::try_parse_from(["onesearch", "orient"]).unwrap();
+        match cli.command {
+            Command::Orient(args) => assert_eq!(args.out, None),
+            _ => panic!("`orient` did not dispatch to Command::Orient"),
+        }
+
+        let cli = Cli::try_parse_from(["onesearch", "orient", "--out", "notes/model.md"]).unwrap();
+        match cli.command {
+            Command::Orient(args) => {
+                assert_eq!(args.out, Some(PathBuf::from("notes/model.md")));
+            }
+            _ => panic!("`orient --out` did not dispatch to Command::Orient"),
         }
     }
 

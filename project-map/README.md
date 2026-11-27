@@ -49,18 +49,12 @@ byte-identical across runs. It holds:
 
 Identity never depends on a line number, and every list is sorted.
 
-## Configuration
+## Defaults
 
-`config.json` names what to scan and where the result goes:
-
-```json
-{
-  "roots": ["src"],
-  "entry_points": ["src/main.rs"],
-  "artifact": ".oneloop/project-map.json",
-  "doc": "docs/mental-model.md"
-}
-```
+There is no configuration file. The tool scans `src`, treats `src/main.rs` as
+the entry point, writes `.oneloop/project-map.json`, and checks
+`docs/mental-model.md`. Those paths are built in; the facts and the graph come
+from the code.
 
 ## Workflow
 
