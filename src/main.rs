@@ -104,13 +104,6 @@ struct ClearArgs {
     dry_run: bool,
 }
 
-#[derive(Args)]
-struct OrientArgs {
-    /// Write the document somewhere other than .oneloop/mental-model.md.
-    #[arg(long, value_name = "FILE")]
-    out: Option<PathBuf>,
-}
-
 #[derive(Subcommand)]
 enum Command {
     /// Answer one query.
@@ -124,11 +117,11 @@ enum Command {
     /// older `find-related` are accepted as aliases.
     #[command(visible_alias = "rel", alias = "find-related")]
     Related(RelatedArgs),
-    /// Generate a deterministic ASCII flow diagram from source files.
+    /// Print a deterministic ASCII flow diagram from source files.
     ///
     /// Parses Rust, Python, JavaScript, TypeScript, Go and Swift with the
     /// linked grammars; no search index or embedding model is loaded.
-    Orient(OrientArgs),
+    Orient,
     /// Build or refresh the index and print its size and cache path.
     Index,
     /// Delete the cached index so the next search rebuilds it.
@@ -314,8 +307,8 @@ fn main() -> anyhow::Result<()> {
     let repo_dir = cli.repo_dir.canonicalize()?;
     // `orient` reads source only: it must not build a search index or load the
     // embedding model. It is answered here, before the shared refresh.
-    if let Command::Orient(args) = &cli.command {
-        orient::generate(&repo_dir, args.out.as_deref())?;
+    if let Command::Orient = &cli.command {
+        orient::print_flow(&repo_dir)?;
         return Ok(());
     }
     let filter = cli.filter;
@@ -360,7 +353,7 @@ fn main() -> anyhow::Result<()> {
         Command::Batch(args) => run_batch(&index, args, filter, cli.rank)?,
         Command::Related(args) => run_related(&index, args, filter, &repo_dir)?,
         // Answered above, before anything was built.
-        Command::Clear(_) | Command::Orient(_) => unreachable!(),
+        Command::Clear(_) | Command::Orient => unreachable!(),
     }
     Ok(())
 }
@@ -419,25 +412,16 @@ mod tests {
         }
     }
 
-    /// `orient` has no query and no ranking flags; only its output path is local.
+    /// `orient` takes no arguments: the diagram is stdout, not a file option.
     #[test]
-    fn cli_dispatches_orient_with_an_optional_output_path() {
+    fn orient_dispatches_without_an_output_path_option() {
         use super::Command;
-        use std::path::PathBuf;
 
         let cli = Cli::try_parse_from(["onesearch", "orient"]).unwrap();
-        match cli.command {
-            Command::Orient(args) => assert_eq!(args.out, None),
-            _ => panic!("`orient` did not dispatch to Command::Orient"),
-        }
+        assert!(matches!(cli.command, Command::Orient));
 
-        let cli = Cli::try_parse_from(["onesearch", "orient", "--out", "notes/model.md"]).unwrap();
-        match cli.command {
-            Command::Orient(args) => {
-                assert_eq!(args.out, Some(PathBuf::from("notes/model.md")));
-            }
-            _ => panic!("`orient --out` did not dispatch to Command::Orient"),
-        }
+        let err = parse_error(["onesearch", "orient", "--out", "notes/model.md"]);
+        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
     }
 
     /// The summary is the only place a skipped or unreadable file is named, so

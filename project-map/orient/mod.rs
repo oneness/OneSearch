@@ -1,9 +1,10 @@
 //! Config-free, deterministic flow diagram from static analysis.
 //!
-//! The public surface is small: [`generate`] writes the diagram. The scan and
-//! graph live in `analyze`; the ASCII rendering lives in `diagram`. Both are
-//! kept beside the `project-map` tool because that folder owns static views of
-//! a checkout, even though this generator shares no code with the citation map.
+//! The public surface is small: [`print_flow`] renders the diagram to stdout.
+//! The scan and graph live in `analyze`; the ASCII rendering lives in `diagram`.
+//! Both are kept beside the `project-map` tool because that folder owns static
+//! views of a checkout, even though this generator shares no code with the
+//! citation map.
 
 mod analyze;
 mod diagram;
@@ -11,34 +12,21 @@ mod source;
 
 pub(crate) use diagram::render;
 
-use anyhow::{Context, Result};
-use std::fs;
-use std::path::{Path, PathBuf};
+use anyhow::Result;
+use std::path::Path;
 
-/// Where the document goes unless the caller names another file. `.oneloop`
-/// is the tool's own data directory, so a first run cannot overwrite a repo's
-/// hand-written docs.
-pub(crate) const DEFAULT_OUT: &str = ".oneloop/mental-model.md";
-
-/// Render and write the document. The returned path is relative to the root.
-pub(crate) fn generate(root: &Path, out: Option<&Path>) -> Result<PathBuf> {
+/// Render the flow to stdout. Redirect to keep a copy; the tool writes no files.
+pub(crate) fn print_flow(root: &Path) -> Result<()> {
     let document = render(root)?;
-    let target = root.join(out.unwrap_or_else(|| Path::new(DEFAULT_OUT)));
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
-    }
-    fs::write(&target, &document).with_context(|| format!("writing {}", target.display()))?;
-    println!(
-        "wrote {}",
-        target.strip_prefix(root).unwrap_or(&target).display()
-    );
-    Ok(target)
+    print!("{document}");
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use onesearch::search::languages;
+    use std::fs;
 
     fn fixture() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
@@ -104,14 +92,6 @@ mod tests {
             );
             assert!(document.contains("02 · SINK · beta"), "{ext}\n{document}");
         }
-    }
-
-    #[test]
-    fn generate_writes_the_default_artifact() {
-        let dir = fixture();
-        let path = generate(dir.path(), None).unwrap();
-        assert_eq!(path, dir.path().join(DEFAULT_OUT));
-        assert!(fs::read_to_string(path).unwrap().contains("## The flow"));
     }
 
     #[test]

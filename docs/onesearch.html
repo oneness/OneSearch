@@ -201,7 +201,7 @@
 
     /* Numbers */
     .metrics {
-      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
       border-block: 1px solid var(--rule);
     }
     .metric { padding: 1.65rem 1.4rem; border-right: 1px solid var(--rule); }
@@ -295,8 +295,7 @@
         that changed it — OneLoop, Codex, Claude Code and Antigravity. Ask in
         plain language or by symbol; get ranked spans with a location, in
         milliseconds. Everything runs locally in one binary — no server, no
-        API call. <code>--rank</code> and <code>batch</code> let you tune each
-        pass.</p>
+        API call.</p>
       </div>
     </section>
 
@@ -306,7 +305,9 @@
           <p class="num">01 / LIVE RUN</p>
           <div>
             <h2 id="run-title">Ask a question. Get a place to start.</h2>
-            <p>Asked in a real checkout of Pydantic. OneSearch returns the declaration and its docstring — the section a person or an agent needs to get its bearings, not a directory dump. The output below is captured verbatim.</p>
+            <p>Asked in a real checkout of Pydantic. OneSearch returns
+            the declaration and its docstring. The output below is
+            captured verbatim.</p>
           </div>
         </div>
 
@@ -350,9 +351,8 @@
 
     <div class="wrap metrics" aria-label="Measured results">
       <div class="metric"><strong>0.5 ms</strong><span>Warm query, median on OneSearch's own 1,357-chunk checkout.</span></div>
-      <div class="metric"><strong>63/63</strong><span>Symbol lookups put the declaration first across the code corpora.</span></div>
       <div class="metric"><strong>50–99%</strong><span>Fewer billed input tokens in three paired agent runs for the same or a better answer.</span></div>
-      <div class="metric"><strong>1 binary</strong><span>A single Rust binary. No server, no API call, nothing sent off the machine.</span></div>
+      <div class="metric"><strong>orient</strong><span>Draws the longest call chain in a checkout so you can see the flow before you read — no model, no index, no config.</span></div>
     </div>
 
     <section class="rule section" id="why" aria-labelledby="why-title">
@@ -410,7 +410,7 @@
           <p class="num">04 / ORIENT</p>
           <div>
             <h2 id="orient-title"><code>orient</code>: a map of the flow.</h2>
-            <p>The <code>orient</code> command parses source with the same tree-sitter grammars search uses — Rust, Python, JavaScript, TypeScript, Go and Swift. It follows calls from a root to a leaf and draws the flow as an ASCII diagram. No config, no model, no index: the same checkout always produces the same map. It produces <code>mental-model.md</code> with the flow diagram.</p>
+            <p>The <code>orient</code> command parses source with the same tree-sitter grammars search uses — Rust, Python, JavaScript, TypeScript, Go and Swift. It follows the longest call chain it can resolve and prints the flow as an ASCII diagram to standard out. No config, no model, no index: <code>os orient</code> is enough to see how a checkout fits together, with <code>&gt; flow.md</code> if you want to keep a copy.</p>
           </div>
         </div>
         <div class="cards">

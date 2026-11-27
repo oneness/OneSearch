@@ -125,5 +125,5 @@ regenerates the mental model:
 3. Run `./project-map/generate --check` and fix every error before finishing.
 
 The check validates citations against the code, not truth: the model still owns
-the prose. Never hand-edit the artifact. `onesearch orient` produces an
-experimental `mental-model.md` flow diagram.
+the prose. Never hand-edit the artifact. `onesearch orient` prints an
+experimental flow diagram to standard out.
