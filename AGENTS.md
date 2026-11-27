@@ -3,8 +3,8 @@
 ## Principles
 
 Read [`README.md`](README.md) and [`docs/style-guide.md`](docs/style-guide.md)
-first. OneSearch is a single local binary for orientation and lookup: simple,
-fast, and private. Every decision should keep it that way. When in doubt,
+first. OneSearch is a single local context layer for agents and humans:
+simple, fast, and private. Every decision should keep it that way. When in doubt,
 simplicity wins.
 
 ## Environment
@@ -125,5 +125,5 @@ regenerates the mental model:
 3. Run `./project-map/generate --check` and fix every error before finishing.
 
 The check validates citations against the code, not truth: the model still owns
-the prose. Never hand-edit the artifact. `onesearch orient` writes a separate,
-experimental flow diagram under `.oneloop/`; it is not the cited document.
+the prose. Never hand-edit the artifact. `onesearch orient` produces an
+experimental `mental-model.md` flow diagram.
