@@ -111,4 +111,4 @@ regenerates the mental model:
 
 The check validates citations against the code, not truth: the model still owns
 the prose. Never hand-edit the artifact. `onesearch orient` prints an
-experimental flow diagram to standard out.
+experimental structural overview of the checkout to standard out.

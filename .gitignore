@@ -9,3 +9,4 @@
 .oneloop/*
 !.oneloop/skills/
 !.oneloop/skills/**
+.onesearch/

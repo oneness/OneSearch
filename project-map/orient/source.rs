@@ -1,7 +1,8 @@
 //! Find source files with a linked grammar, without a config file.
 //!
-//! A checkout with `src/` uses it. A Cargo workspace without one uses its
-//! members. Anything else is walked from the root. Hidden directories and
+//! A Git checkout contributes its tracked files, so generated and untracked
+//! trees never slow a scan. A directory without Git falls back to a walk:
+//! `src/`, then Cargo workspace members, then the checkout root. Hidden and
 //! build output directories are never source.
 
 use anyhow::{Context, Result};
@@ -20,6 +21,44 @@ const SKIP_DIRS: &[&str] = &[
     "build",
     "vendor",
 ];
+
+/// A repository-relative path with a linked grammar outside skipped dirs.
+fn is_source(relative: &str) -> bool {
+    let components: Vec<&str> = relative.split(['/', '\\']).collect();
+    if components
+        .iter()
+        .any(|part| part.starts_with('.') || SKIP_DIRS.contains(part))
+    {
+        return false;
+    }
+    components
+        .last()
+        .and_then(|name| name.rsplit_once('.'))
+        .is_some_and(|(_, ext)| languages::grammar(ext).is_some())
+}
+
+/// Tracked source files, or `None` when this is not a usable Git checkout.
+fn tracked_files(root: &Path) -> Option<Vec<String>> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "--cached", "-z"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(
+        output
+            .stdout
+            .split(|byte| *byte == 0)
+            .filter_map(|bytes| std::str::from_utf8(bytes).ok())
+            .filter(|path| !path.is_empty())
+            .filter(|path| is_source(path))
+            .map(|path| path.replace('\\', "/"))
+            .collect(),
+    )
+}
 
 /// Workspace members, used when a Cargo workspace has no top-level `src/`.
 fn workspace_roots(root: &Path) -> Vec<String> {
@@ -64,8 +103,8 @@ fn quoted(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// Source files with a linked grammar, repository-relative and forward-slashed.
-pub(crate) fn source_files(root: &Path) -> Result<Vec<String>> {
+/// Walk source files when Git has no tracked list to offer.
+fn walk(root: &Path) -> Result<Vec<String>> {
     let mut starts = vec![PathBuf::from("src")];
     if !root.join("src").is_dir() {
         starts = workspace_roots(root)
@@ -111,12 +150,31 @@ pub(crate) fn source_files(root: &Path) -> Result<Vec<String>> {
     Ok(out.into_iter().collect())
 }
 
+/// Source files with a linked grammar, repository-relative and forward-slashed.
+pub(crate) fn source_files(root: &Path) -> Result<Vec<String>> {
+    if let Some(tracked) = tracked_files(root) {
+        return Ok(tracked);
+    }
+    walk(root)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
+
+    fn git(root: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    }
 
     #[test]
-    fn a_workspace_member_without_top_level_src_is_found() {
+    fn a_workspace_member_without_top_level_src_is_found_without_git() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("crate-a/src")).unwrap();
         fs::write(
@@ -143,5 +201,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(source_files(dir.path()).unwrap(), vec!["src/keep.rs"]);
+    }
+
+    #[test]
+    fn only_tracked_source_files_are_scanned_in_a_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/tracked.rs"), "fn tracked() {}\n").unwrap();
+        fs::write(dir.path().join("src/untracked.rs"), "fn loose() {}\n").unwrap();
+        fs::write(dir.path().join("src/notes.txt"), "not source\n").unwrap();
+        git(dir.path(), &["init", "-q"]);
+        git(dir.path(), &["add", "src/tracked.rs"]);
+        assert_eq!(source_files(dir.path()).unwrap(), vec!["src/tracked.rs"]);
     }
 }

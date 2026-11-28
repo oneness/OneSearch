@@ -1,13 +1,16 @@
-//! Config-free, deterministic flow diagram from static analysis.
+//! Config-free, deterministic structural overview from static analysis.
 //!
-//! The public surface is small: [`print_flow`] renders the diagram to stdout.
+//! The public surface is small: [`print_flow`] renders the map to stdout.
 //! The scan and graph live in `analyze`; the ASCII rendering lives in `diagram`.
 //! Both are kept beside the `project-map` tool because that folder owns static
 //! views of a checkout, even though this generator shares no code with the
 //! citation map.
 
 mod analyze;
+mod cache;
 mod diagram;
+mod flow;
+mod rank;
 mod source;
 
 pub(crate) use diagram::render;

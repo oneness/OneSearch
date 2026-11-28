@@ -117,7 +117,7 @@ enum Command {
     /// older `find-related` are accepted as aliases.
     #[command(visible_alias = "rel", alias = "find-related")]
     Related(RelatedArgs),
-    /// Print a deterministic ASCII flow diagram from source files.
+    /// Print a bounded structural overview from source files.
     ///
     /// Parses Rust, Python, JavaScript, TypeScript, Go and Swift with the
     /// linked grammars; no search index or embedding model is loaded.

@@ -352,7 +352,7 @@
     <div class="wrap metrics" aria-label="Measured results">
       <div class="metric"><strong>0.5 ms</strong><span>Warm query, median on OneSearch's own 1,357-chunk checkout.</span></div>
       <div class="metric"><strong>50–99%</strong><span>Fewer billed input tokens in three paired agent runs for the same or a better answer.</span></div>
-      <div class="metric"><strong>orient</strong><span>Draws the longest call chain in a checkout so you can see the flow before you read — no model, no index, no config.</span></div>
+      <div class="metric"><strong>orient</strong><span>Maps entry points, load-bearing files and an example flow from tracked source; cached facts make reruns quick.</span></div>
     </div>
 
     <section class="rule section" id="why" aria-labelledby="why-title">
@@ -410,7 +410,7 @@
           <p class="num">04 / ORIENT</p>
           <div>
             <h2 id="orient-title"><code>orient</code>: a map of the flow.</h2>
-            <p>The <code>orient</code> command parses source with the same tree-sitter grammars search uses — Rust, Python, JavaScript, TypeScript, Go and Swift. It follows the longest call chain it can resolve and prints the flow as an ASCII diagram to standard out. No config, no model, no index: <code>os orient</code> is enough to see how a checkout fits together, with <code>&gt; flow.md</code> if you want to keep a copy.</p>
+            <p>The <code>orient</code> command parses tracked source with the same tree-sitter grammars search uses — Rust, Python, JavaScript, TypeScript, Go and Swift. It ranks files by their call relationships and prints a compact map: where to start, which files carry the flow, the main components, and one example chain. Declarations come from the parse tree, not a model; per-file facts are cached in <code>.onesearch/orient</code>, so a rerun only parses files that changed. <code>os orient</code> prints it to standard out, with <code>&gt; flow.md</code> if you want to keep a copy.</p>
           </div>
         </div>
         <div class="cards">
