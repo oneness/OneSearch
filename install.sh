@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 #
-# Install OneSearch (trial build): the `onesearch` binary, an `os` shortcut,
+# Install OneSearch: the `onesearch` binary, an `os` shortcut,
 # and the `onesearch` SKILL.md for coding agents.
 #
 # One line:
-#   curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash
 #
 # Pinned to a release:
-#   curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | ONESEARCH_VERSION=v0.1.1 bash
+#   curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | ONESEARCH_VERSION=v0.1.1 bash
 #
 # Inspect before running (recommended for the security-conscious):
-#   curl -fsSLO https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh && less install.sh
+#   curl -fsSLO https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh && less install.sh
 #
 # Environment overrides:
 #   ONESEARCH_VERSION    release tag, e.g. v0.1.1 (default: latest release)
@@ -23,7 +23,7 @@
 # macOS /bin/bash is 3.2, so this script stays to portable constructs.
 set -euo pipefail
 
-DIST_REPO="oneness/OneSearch-dist"
+REPO="oneness/OneSearch"
 VERSION="${ONESEARCH_VERSION:-latest}"
 BIN_DIR="${ONESEARCH_BIN_DIR:-$HOME/.local/bin}"
 
@@ -60,17 +60,17 @@ arch="$(uname -m)"
 case "$os_name/$arch" in
   Linux/x86_64|Linux/amd64)   target="x86_64-unknown-linux-gnu" ;;
   Darwin/arm64|Darwin/aarch64) target="aarch64-apple-darwin" ;;
-  *) fail "unsupported platform '$os_name/$arch': trial builds ship for linux-x86_64 and macOS-arm64 (tell us what you need)" ;;
+  *) fail "unsupported platform '$os_name/$arch': release builds ship for linux-x86_64 and macOS-arm64 (tell us what you need)" ;;
 esac
 
 asset="onesearch-$target.tar.gz"
 if [ "$VERSION" = "latest" ]; then
-  base="https://github.com/$DIST_REPO/releases/latest/download"
-  raw_skill="https://raw.githubusercontent.com/$DIST_REPO/main/skills/onesearch/SKILL.md"
+  base="https://github.com/$REPO/releases/latest/download"
+  raw_skill="https://raw.githubusercontent.com/$REPO/main/skills/onesearch/SKILL.md"
 else
   case "$VERSION" in v*) tag="$VERSION" ;; *) tag="v$VERSION" ;; esac
-  base="https://github.com/$DIST_REPO/releases/download/$tag"
-  raw_skill="https://raw.githubusercontent.com/$DIST_REPO/$tag/skills/onesearch/SKILL.md"
+  base="https://github.com/$REPO/releases/download/$tag"
+  raw_skill="https://raw.githubusercontent.com/$REPO/$tag/skills/onesearch/SKILL.md"
 fi
 
 need_cmd tar
@@ -153,5 +153,5 @@ next:
 
 update: re-run this installer (or pin ONESEARCH_VERSION=vX.Y.Z).
 uninstall: rm $BIN_DIR/onesearch $BIN_DIR/os
-docs: https://github.com/$DIST_REPO
+docs: https://github.com/$REPO
 EOF

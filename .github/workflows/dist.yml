@@ -1,10 +1,8 @@
 name: dist
 
-# Portable trial binaries for the public OneSearch-dist channel.
-# The source repo stays private; this workflow only *builds*. Publishing to
-# the public repo is done from a trusted machine with `dist/publish.sh`,
-# which uses the operator's own `gh` credentials — no cross-repo token lives
-# in this repo's secrets.
+# Portable release binaries for oneness/OneSearch.
+# This workflow only *builds*. Publishing is done from a trusted machine with
+# `dist/publish.sh`, using the operator's own `gh` credentials.
 #
 # Triggers: pushing a tag `v*` (the release flow), or manual dispatch for a
 # test build (artifacts only, nothing published).

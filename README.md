@@ -5,12 +5,12 @@ to start grokking on projects. It helps agents get the information they need
 quickly, with less back and forth, so they spend less time and fewer tokens
 completing a task.
 
-**Curious?**  [Overview](docs/onesearch.html) · [Mental
+**Curious?**  [Overview](docs/index.html) · [Mental
 model](docs/mental-model.md)
 
 **Want to try?**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash
 ```
 
 # Contributing

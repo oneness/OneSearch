@@ -343,8 +343,8 @@
         <p class="term-caption">The run loops like a screencast; the text is captured verbatim from <code>~/repos/PYDANTIC</code>. <code>-k</code> is a cap, not a promise. Hybrid is the default: reach for <code>--rank lexical</code> when you already know the symbol, <code>--rank semantic</code> when you can only describe the behavior. <code>batch</code> asks several questions in one pass; <code>--help</code> covers filters, <code>related</code> and JSON output.</p>
         <p class="install-label" id="quick-start-label">Quick start</p>
         <div class="install" aria-labelledby="quick-start-label">
-          <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash</code>
-          <button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch-dist/main/install.sh | bash" aria-label="Copy install command">copy</button>
+          <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash</code>
+          <button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash" aria-label="Copy install command">copy</button>
         </div>
       </div>
     </section>
@@ -400,7 +400,7 @@
           <article class="step"><b>04 · FUSE</b><h3>Reciprocal rank</h3><p>RRF with an alpha that shifts between identifier and natural-language queries, plus measured boosts. <code>--rank</code> picks lexical, semantic or hybrid.</p></article>
           <article class="step"><b>05 · OUTPUT</b><h3>Ranked ranges</h3><p>Sorted, tie-broken on path and line, one hit per file, with explanations on request.</p></article>
         </div>
-        <p class="pipeline-note">A single-page map of the code path lives in <a href="mental-model.md">docs/mental-model.md</a>. Retrieval quality is gated by the golden records and suites under <code>tests/</code>. <code>batch</code> answers several questions in one pass — useful when an agent needs the definition and the behavior before it reads anything.</p>
+        <p class="pipeline-note">A single-page map of the code path lives in <a href="https://github.com/oneness/OneSearch/blob/main/docs/mental-model.md">docs/mental-model.md</a>. Retrieval quality is gated by the golden records and suites under <code>tests/</code>. <code>batch</code> answers several questions in one pass — useful when an agent needs the definition and the behavior before it reads anything.</p>
       </div>
     </section>
 
@@ -450,8 +450,8 @@
         </a>
         <nav class="foot-links" aria-label="Project documents">
           <a href="https://github.com/oneness/OneSearch">GitHub ↗</a>
-          <a href="../README.md">README</a>
-          <a href="mental-model.md">Mental model</a>
+          <a href="https://github.com/oneness/OneSearch/blob/main/README.md">README</a>
+          <a href="https://github.com/oneness/OneSearch/blob/main/docs/mental-model.md">Mental model</a>
         </nav>
       </div>
       <p class="fine">Numbers come from measurements recorded on earlier revisions; latency is machine-dependent, and retrieval ranks are checked against the golden records under <code>tests/</code>. Session results can contain private conversation text — review before sharing. <code>orient</code> is experimental.</p>

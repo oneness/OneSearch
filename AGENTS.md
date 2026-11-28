@@ -91,7 +91,7 @@ A change is not finished until the docs say the same thing.
 
 - [`docs/mental-model.md`](docs/mental-model.md) — the short ASCII map of the
   indexing and query path, with cited facts.
-- [`docs/onesearch.html`](docs/onesearch.html) — the product page. Update the
+- [`docs/index.html`](docs/index.html) — the product page. Update the
   wording a change touches without changing its style.
 - [`docs/style-guide.md`](docs/style-guide.md) — coding conventions, lint config
   and environment variables.
