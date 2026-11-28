@@ -104,6 +104,13 @@ struct ClearArgs {
     dry_run: bool,
 }
 
+#[derive(Args)]
+struct OrientArgs {
+    /// Emit one JSON document instead of the ASCII map.
+    #[arg(long)]
+    json: bool,
+}
+
 #[derive(Subcommand)]
 enum Command {
     /// Answer one query.
@@ -121,7 +128,7 @@ enum Command {
     ///
     /// Parses Rust, Python, JavaScript, TypeScript, Go and Swift with the
     /// linked grammars; no search index or embedding model is loaded.
-    Orient,
+    Orient(OrientArgs),
     /// Build or refresh the index and print its size and cache path.
     Index,
     /// Delete the cached index so the next search rebuilds it.
@@ -307,8 +314,8 @@ fn main() -> anyhow::Result<()> {
     let repo_dir = cli.repo_dir.canonicalize()?;
     // `orient` reads source only: it must not build a search index or load the
     // embedding model. It is answered here, before the shared refresh.
-    if let Command::Orient = &cli.command {
-        orient::print_flow(&repo_dir)?;
+    if let Command::Orient(args) = &cli.command {
+        orient::print(&repo_dir, args.json)?;
         return Ok(());
     }
     let filter = cli.filter;
@@ -353,7 +360,7 @@ fn main() -> anyhow::Result<()> {
         Command::Batch(args) => run_batch(&index, args, filter, cli.rank)?,
         Command::Related(args) => run_related(&index, args, filter, &repo_dir)?,
         // Answered above, before anything was built.
-        Command::Clear(_) | Command::Orient => unreachable!(),
+        Command::Clear(_) | Command::Orient(_) => unreachable!(),
     }
     Ok(())
 }
@@ -412,13 +419,15 @@ mod tests {
         }
     }
 
-    /// `orient` takes no arguments: the diagram is stdout, not a file option.
+    /// `orient` writes to stdout: its only option is the output format.
     #[test]
     fn orient_dispatches_without_an_output_path_option() {
         use super::Command;
 
         let cli = Cli::try_parse_from(["onesearch", "orient"]).unwrap();
-        assert!(matches!(cli.command, Command::Orient));
+        assert!(matches!(cli.command, Command::Orient(args) if !args.json));
+        let cli = Cli::try_parse_from(["onesearch", "orient", "--json"]).unwrap();
+        assert!(matches!(cli.command, Command::Orient(args) if args.json));
 
         let err = parse_error(["onesearch", "orient", "--out", "notes/model.md"]);
         assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);

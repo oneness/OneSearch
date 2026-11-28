@@ -37,8 +37,8 @@ fn is_source(relative: &str) -> bool {
         .is_some_and(|(_, ext)| languages::grammar(ext).is_some())
 }
 
-/// Tracked source files, or `None` when this is not a usable Git checkout.
-fn tracked_files(root: &Path) -> Option<Vec<String>> {
+/// Tracked repository paths, or `None` when this is not a usable Git checkout.
+fn tracked_paths(root: &Path) -> Option<Vec<String>> {
     let output = std::process::Command::new("git")
         .arg("-C")
         .arg(root)
@@ -54,7 +54,6 @@ fn tracked_files(root: &Path) -> Option<Vec<String>> {
             .split(|byte| *byte == 0)
             .filter_map(|bytes| std::str::from_utf8(bytes).ok())
             .filter(|path| !path.is_empty())
-            .filter(|path| is_source(path))
             .map(|path| path.replace('\\', "/"))
             .collect(),
     )
@@ -104,13 +103,14 @@ fn quoted(line: &str) -> Vec<String> {
 }
 
 /// Walk source files when Git has no tracked list to offer.
-fn walk(root: &Path) -> Result<Vec<String>> {
-    let mut starts = vec![PathBuf::from("src")];
+fn walk(root: &Path, source_only: bool) -> Result<Vec<String>> {
+    let mut starts = vec![PathBuf::from("src"), PathBuf::from(".")];
     if !root.join("src").is_dir() {
         starts = workspace_roots(root)
             .into_iter()
             .map(PathBuf::from)
             .collect();
+        starts.push(PathBuf::from("."));
     }
     if starts.is_empty() {
         starts.push(PathBuf::from("."));
@@ -136,10 +136,11 @@ fn walk(root: &Path) -> Result<Vec<String>> {
                     if !name.starts_with('.') && !SKIP_DIRS.contains(&name) {
                         stack.push(path);
                     }
-                } else if path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .is_some_and(|ext| languages::grammar(ext).is_some())
+                } else if !source_only
+                    || path
+                        .extension()
+                        .and_then(|ext| ext.to_str())
+                        .is_some_and(|ext| languages::grammar(ext).is_some())
                 {
                     let relative = path.strip_prefix(root).unwrap_or(&path);
                     out.insert(relative.to_string_lossy().replace('\\', "/"));
@@ -152,10 +153,19 @@ fn walk(root: &Path) -> Result<Vec<String>> {
 
 /// Source files with a linked grammar, repository-relative and forward-slashed.
 pub(crate) fn source_files(root: &Path) -> Result<Vec<String>> {
-    if let Some(tracked) = tracked_files(root) {
+    if let Some(tracked) = tracked_paths(root) {
+        return Ok(tracked.into_iter().filter(|path| is_source(path)).collect());
+    }
+    walk(root, true)
+}
+
+/// Every tracked file, including framework route files whose extension has no
+/// parser (`.svelte`, `.vue`). Used only for runtime-surface detection.
+pub(crate) fn all_files(root: &Path) -> Result<Vec<String>> {
+    if let Some(tracked) = tracked_paths(root) {
         return Ok(tracked);
     }
-    walk(root)
+    walk(root, false)
 }
 
 #[cfg(test)]

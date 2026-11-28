@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const VERSION: &str = "v2";
+const VERSION: &str = "v3";
 static NONCE: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Serialize, Deserialize)]
@@ -113,6 +113,7 @@ mod tests {
         FileFacts {
             symbols: vec![],
             calls: vec![("main".to_owned(), "run".to_owned())],
+            imports: vec![],
         }
     }
 

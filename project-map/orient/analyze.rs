@@ -12,7 +12,7 @@ use onesearch::search::languages;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tree_sitter::{Node, Parser};
 
 /// Callable declaration node kinds in the grammars this binary links.
@@ -28,6 +28,34 @@ const CALLABLE_KINDS: &[&str] = &[
 
 pub(crate) type CallGraph = BTreeMap<String, BTreeSet<String>>;
 
+/// How a callee name was tied to a declaration. Shown in the flow so a reader
+/// can tell a same-file call from a unique-name guess.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Resolution {
+    SameFile,
+    Imported,
+    Unique,
+}
+
+impl Resolution {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::SameFile => "same file",
+            Self::Imported => "import",
+            Self::Unique => "unique name",
+        }
+    }
+}
+
+/// The resolved call graph plus the evidence needed to audit it.
+pub(crate) struct Graph {
+    pub(crate) root: PathBuf,
+    pub(crate) symbols: Vec<Symbol>,
+    pub(crate) calls: CallGraph,
+    pub(crate) provenance: BTreeMap<String, BTreeMap<String, Resolution>>,
+    pub(crate) ambiguous: usize,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct Symbol {
     pub(crate) name: String,
@@ -35,6 +63,8 @@ pub(crate) struct Symbol {
     pub(crate) line: usize,
     #[serde(default)]
     pub(crate) is_test: bool,
+    #[serde(default)]
+    pub(crate) is_public: bool,
 }
 
 impl Symbol {
@@ -49,6 +79,9 @@ pub(crate) struct FileFacts {
     pub(crate) symbols: Vec<Symbol>,
     /// `(caller key, callee name)` pairs; resolution happens across all files.
     pub(crate) calls: Vec<(String, String)>,
+    /// Names this file imports or `use`s, for scoped call resolution.
+    #[serde(default)]
+    pub(crate) imports: Vec<String>,
 }
 
 fn is_identifier(name: &str) -> bool {
@@ -57,6 +90,48 @@ fn is_identifier(name: &str) -> bool {
         return false;
     };
     (first.is_alphabetic() || first == '_') && characters.all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// Names a file brings into scope, so call resolution need not guess across
+/// files that happen to declare the same identifier.
+fn imported_names(content: &str) -> Vec<String> {
+    let mut names = BTreeSet::new();
+    for line in content.lines() {
+        let line = line.trim();
+        if !line.starts_with("use ")
+            && !line.starts_with("import ")
+            && !line.starts_with("from ")
+            && !line.contains(" import ")
+        {
+            continue;
+        }
+        for token in line.split(|c: char| !(c.is_alphanumeric() || c == '_')) {
+            if is_identifier(token) && !matches!(token, "use" | "import" | "from") {
+                names.insert(token.to_owned());
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+fn is_public(node: Node, name: &str, content: &str, extension: &str) -> bool {
+    if extension == "go" {
+        return name.chars().next().is_some_and(char::is_uppercase);
+    }
+    if matches!(extension, "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs") {
+        let mut current = node;
+        while let Some(parent) = current.parent() {
+            if parent.kind() == "export_statement" {
+                return true;
+            }
+            current = parent;
+        }
+    }
+    let mut cursor = node.walk();
+    let public = node.children(&mut cursor).any(|child| {
+        child.kind() == "visibility_modifier" && content[child.byte_range()].contains("pub")
+    });
+    public
 }
 
 fn is_call(node: &Node) -> bool {
@@ -144,11 +219,13 @@ fn analyze_file(path: &str, content: &str, parser: &mut Parser) -> Result<FileFa
             let is_test = is_test_node(*node, content)
                 || name.starts_with("test_")
                 || name.ends_with("_test");
+            let public = is_public(*node, &name, content, extension);
             Symbol {
                 name,
                 path: path.to_owned(),
                 line: *line,
                 is_test,
+                is_public: public,
             }
         })
         .collect();
@@ -177,11 +254,17 @@ fn analyze_file(path: &str, content: &str, parser: &mut Parser) -> Result<FileFa
             calls.push((from.clone(), callee));
         }
     }
-    Ok(FileFacts { symbols, calls })
+    Ok(FileFacts {
+        symbols,
+        calls,
+        imports: imported_names(content),
+    })
 }
 
-/// Resolve callee names to declarations: same file first, then sorted order.
-pub(crate) fn build_graph(root: &Path) -> Result<(Vec<Symbol>, CallGraph)> {
+/// Resolve callee names to declarations: same file, then a name this file
+/// imports, then a globally unique name. Ambiguous global names are dropped —
+/// guessing the first sorted file produces convincing but false chains.
+pub(crate) fn build_graph(root: &Path) -> Result<Graph> {
     let files = source_files(root)?;
     cache::prepare(root)?;
     let workers = std::thread::available_parallelism()
@@ -249,8 +332,20 @@ pub(crate) fn build_graph(root: &Path) -> Result<(Vec<Symbol>, CallGraph)> {
     for (index, symbol) in symbols.iter().enumerate() {
         by_name.entry(&symbol.name).or_default().push(index);
     }
+    let imports: BTreeMap<&str, BTreeSet<&str>> = files
+        .iter()
+        .zip(facts.iter())
+        .map(|(path, facts)| {
+            (
+                path.as_str(),
+                facts.imports.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
 
     let mut graph: CallGraph = BTreeMap::new();
+    let mut provenance: BTreeMap<String, BTreeMap<String, Resolution>> = BTreeMap::new();
+    let mut ambiguous = 0;
     for (from_key, callee) in calls {
         let Some(&from_index) = by_key.get(from_key.as_str()) else {
             continue;
@@ -259,21 +354,57 @@ pub(crate) fn build_graph(root: &Path) -> Result<(Vec<Symbol>, CallGraph)> {
             continue;
         };
         let path = &symbols[from_index].path;
-        let Some(&to_index) = targets
+        let scoped: BTreeSet<usize> = match imports.get(path.as_str()) {
+            Some(names) => targets
+                .iter()
+                .copied()
+                .filter(|index| {
+                    let target = &symbols[*index];
+                    let stem = target
+                        .path
+                        .rsplit('/')
+                        .next()
+                        .and_then(|file| file.rsplit_once('.'))
+                        .map(|(stem, _)| stem);
+                    let parent = target.path.rsplit_once('/').map(|(dir, _)| dir);
+                    names.contains(target.name.as_str())
+                        && (stem.is_some_and(|stem| names.contains(stem))
+                            || parent.is_some_and(|dir| names.contains(dir)))
+                })
+                .collect(),
+            None => BTreeSet::new(),
+        };
+        let mut scoped = scoped.iter();
+        let scoped = match (scoped.next(), scoped.next()) {
+            (Some(only), None) => Some(*only),
+            _ => None,
+        };
+        let same_file = targets
             .iter()
             .find(|index| symbols[**index].path == *path)
-            .or_else(|| targets.first())
-        else {
+            .copied();
+        let chosen = same_file
+            .map(|index| (index, Resolution::SameFile))
+            .or_else(|| scoped.map(|index| (index, Resolution::Imported)))
+            .or_else(|| (targets.len() == 1).then_some((targets[0], Resolution::Unique)));
+        let Some((to_index, resolution)) = chosen else {
+            ambiguous += 1;
             continue;
         };
         if from_index != to_index {
-            graph
-                .entry(symbols[from_index].key())
-                .or_default()
-                .insert(symbols[to_index].key());
+            let from = symbols[from_index].key();
+            let to = symbols[to_index].key();
+            graph.entry(from.clone()).or_default().insert(to.clone());
+            provenance.entry(from).or_default().insert(to, resolution);
         }
     }
-    Ok((symbols, graph))
+    Ok(Graph {
+        root: root.to_path_buf(),
+        symbols,
+        calls: graph,
+        provenance,
+        ambiguous,
+    })
 }
 
 #[cfg(test)]
@@ -317,15 +448,58 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.path().join("src/b.rs"), "fn shared() {}\n").unwrap();
-        let (symbols, graph) = build_graph(dir.path()).unwrap();
-        let caller = symbols
+        let built = build_graph(dir.path()).unwrap();
+        let caller = built
+            .symbols
             .iter()
             .find(|symbol| symbol.name == "caller")
             .unwrap();
-        let local = symbols
+        let local = built
+            .symbols
             .iter()
             .find(|symbol| symbol.name == "shared" && symbol.path == "src/a.rs")
             .unwrap();
-        assert!(graph[&caller.key()].contains(&local.key()));
+        assert!(built.calls[&caller.key()].contains(&local.key()));
+    }
+
+    #[test]
+    fn an_ambiguous_name_is_not_guessed_from_sorted_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/a.rs"), "fn shared() {}\n").unwrap();
+        fs::write(dir.path().join("src/b.rs"), "fn shared() {}\n").unwrap();
+        fs::write(dir.path().join("src/c.rs"), "fn caller() { shared(); }\n").unwrap();
+        let built = build_graph(dir.path()).unwrap();
+        let caller = built
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "caller")
+            .unwrap();
+        assert!(!built.calls.contains_key(&caller.key()));
+    }
+
+    #[test]
+    fn an_imported_path_disambiguates_a_common_name() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/a.rs"), "fn shared() {}\n").unwrap();
+        fs::write(dir.path().join("src/b.rs"), "fn shared() {}\n").unwrap();
+        fs::write(
+            dir.path().join("src/c.rs"),
+            "use crate::b::shared;\nfn caller() { shared(); }\n",
+        )
+        .unwrap();
+        let built = build_graph(dir.path()).unwrap();
+        let caller = built
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "caller")
+            .unwrap();
+        let from_b = built
+            .symbols
+            .iter()
+            .find(|symbol| symbol.name == "shared" && symbol.path == "src/b.rs")
+            .unwrap();
+        assert!(built.calls[&caller.key()].contains(&from_b.key()));
     }
 }

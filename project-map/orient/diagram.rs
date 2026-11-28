@@ -1,8 +1,10 @@
-//! Turn the resolved call graph into a bounded ASCII overview.
+//! Turn resolved structural facts into bounded orientation output.
 
-use super::analyze::{build_graph, Symbol};
+use super::analyze::build_graph;
+use super::purpose;
 use super::rank::overview;
 use anyhow::{bail, Result};
+use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -30,31 +32,87 @@ fn boxed(rows: &[String]) -> String {
 
 /// Build the Markdown document. Identical checkouts produce identical bytes.
 pub(crate) fn render(root: &Path) -> Result<String> {
-    let (symbols, graph) = build_graph(root)?;
-    if symbols.is_empty() {
+    let built = build_graph(root)?;
+    if built.symbols.is_empty() {
         bail!(
             "no source files with a linked grammar under {}",
             root.display()
         );
     }
-    let view = overview(&symbols, &graph);
-    let by_key: BTreeMap<String, &Symbol> = symbols
+    let view = overview(&built);
+    let by_key: BTreeMap<String, &super::analyze::Symbol> = built
+        .symbols
         .iter()
         .map(|symbol| (symbol.key(), symbol))
         .collect();
 
     let mut out = String::new();
-    out.push_str("# flow — mental model\n\n");
+    out.push_str("# orientation — mental model\n\n");
     out.push_str(
-        "Printed by `onesearch orient` from source. Redirect to a file to keep a copy.\n\n",
+        "Printed by `onesearch orient` from source. Every claim cites a file and line.\n\n",
     );
     out.push_str(
-        "Structural facts are cached in `.onesearch/orient`; only changed files are reparsed.\n\n",
+        "Calls resolve same-file, then by import, then by a unique global name; ambiguous calls are dropped.\n\n",
     );
+
+    let claims = purpose::brief(root);
+    if !claims.is_empty() {
+        out.push_str("## Purpose\n\n");
+        for claim in &claims {
+            out.push_str(&format!("- {} ({})\n", claim.text, claim.source));
+        }
+        out.push('\n');
+    }
+
+    if !view.workspace.members.is_empty() {
+        out.push_str("## Workspace\n\n");
+        for member in &view.workspace.members {
+            out.push_str(&format!(
+                "- {} · {}{} ({})\n",
+                member.name,
+                member.path,
+                member
+                    .description
+                    .as_ref()
+                    .map_or_else(String::new, |text| format!(" — {text}")),
+                member.source
+            ));
+        }
+        for (from, to) in &view.workspace.edges {
+            out.push_str(&format!("- {from} → {to}\n"));
+        }
+        out.push('\n');
+    }
+
+    if !view.concepts.is_empty() {
+        out.push_str("## Concepts\n\n");
+        for concept in &view.concepts {
+            let mut sentence = concept.sentence.clone();
+            if sentence.chars().count() > 180 {
+                sentence = sentence.chars().take(180).collect();
+                sentence.push('…');
+            }
+            out.push_str(&format!("- {} ({})\n", sentence, concept.source));
+            for matched in &concept.matches {
+                out.push_str(&format!(
+                    "  - {} · {} ({:.3})\n",
+                    matched.name, matched.key, matched.score
+                ));
+            }
+        }
+        out.push('\n');
+    }
+
     out.push_str("## Shape\n\n");
     out.push_str(&format!(
-        "{} files · {} symbols · {} calls · {} directories\n\n",
-        view.file_count, view.symbols, view.calls, view.directories
+        "{} files · {} symbols · {} calls · {} directories ({} production, {} test/fixture, {} ambiguous calls dropped)\n\n",
+        view.file_count,
+        view.symbols,
+        view.calls,
+        view.directories,
+        view.symbols,
+        built.symbols.len().saturating_sub(view.symbols),
+        view.ambiguous,
     ));
 
     if !view.entry_points.is_empty() {
@@ -71,13 +129,13 @@ pub(crate) fn render(root: &Path) -> Result<String> {
     }
 
     if !view.important_files.is_empty() {
-        out.push_str("## Important files\n\n");
+        out.push_str("## Landmarks\n\n");
         for (position, file) in view.important_files.iter().enumerate() {
             out.push_str(&format!(
-                "{:02}  {}  {:.4}  {}\n",
+                "{:02}  {:<14} {}  {}\n",
                 position + 1,
+                file.role,
                 file.path,
-                file.score,
                 file.symbols.join(", ")
             ));
         }
@@ -85,10 +143,11 @@ pub(crate) fn render(root: &Path) -> Result<String> {
     }
 
     if !view.components.is_empty() {
-        out.push_str("## Components\n\n");
+        out.push_str("## Subsystems\n\n");
         for component in &view.components {
             out.push_str(&format!(
-                "- {} — {} symbols — {}\n",
+                "- {} · {} — {} symbols — {}\n",
+                component.role,
                 component.directory,
                 component.symbols,
                 component.top.join(", ")
@@ -97,35 +156,247 @@ pub(crate) fn render(root: &Path) -> Result<String> {
         out.push('\n');
     }
 
-    out.push_str("## Example flow\n\n");
-    if view.flow.is_empty() {
-        out.push_str("No internal call chain found.\n");
-    }
-    for (position, key) in view.flow.iter().enumerate() {
-        let symbol = by_key.get(key.as_str()).copied();
-        let role = if position == 0 && view.flow.len() == 1 {
-            "STEP"
-        } else if position == 0 {
-            "SOURCE"
-        } else if position + 1 == view.flow.len() {
-            "SINK"
-        } else {
-            "FLOW"
-        };
-        if position > 0 {
-            out.push_str("                                   |\n");
-            out.push_str("                                   v\n");
+    if !view.layers.files.is_empty() {
+        out.push_str("## Layers\n\n");
+        for (layer, files) in &view.layers.files {
+            out.push_str(&format!("- {} — {} files\n", layer.label(), files));
         }
-        let rows = vec![
-            format!(
-                "{:02} · {role} · {}",
-                position + 1,
-                symbol.map_or(key.as_str(), |s| s.name.as_str()),
-            ),
-            symbol.map_or_else(|| key.clone(), Symbol::key),
-        ];
-        out.push_str(&boxed(&rows));
+        if !view.layers.upward.is_empty() {
+            out.push_str("Upward calls: ");
+            let examples: Vec<String> = view
+                .layers
+                .upward
+                .iter()
+                .map(|(from, to)| format!("{from} → {to}"))
+                .collect();
+            out.push_str(&examples.join("; "));
+            out.push('\n');
+        }
+        if !view.layers.cycles.is_empty() {
+            out.push_str("Cycles: ");
+            let examples: Vec<String> = view
+                .layers
+                .cycles
+                .iter()
+                .map(|members| members.join(" ↔ "))
+                .collect();
+            out.push_str(&examples.join("; "));
+            out.push('\n');
+        }
         out.push('\n');
     }
+
+    if !view.surfaces.is_empty() {
+        out.push_str("## Runtime surfaces\n\n");
+        for surface in &view.surfaces {
+            let shown_name = if surface.name == surface.kind.label() {
+                surface
+                    .framework
+                    .clone()
+                    .unwrap_or_else(|| surface.name.clone())
+            } else {
+                surface.name.clone()
+            };
+            let suffix = if surface.name == surface.kind.label() {
+                String::new()
+            } else {
+                surface
+                    .framework
+                    .as_ref()
+                    .map_or_else(String::new, |name| format!(" · {name}"))
+            };
+            out.push_str(&format!(
+                "- {} · {}{} ({})\n",
+                surface.kind.label(),
+                shown_name,
+                suffix,
+                surface.evidence
+            ));
+            for endpoint in &surface.endpoints {
+                out.push_str(&format!(
+                    "  - {} {} — {} ({})\n",
+                    endpoint.method,
+                    endpoint.path,
+                    endpoint.handler.as_deref().unwrap_or("no handler found"),
+                    endpoint.source
+                ));
+            }
+        }
+        out.push('\n');
+    }
+
+    out.push_str("## Core flow\n\n");
+    if view.flows.is_empty() {
+        out.push_str("No internal call chain found.\n\n");
+    }
+    for flow in &view.flows {
+        out.push_str(&format!("{} · {}:\n\n", flow.kind, flow.name));
+        for (position, step) in flow.steps.iter().enumerate() {
+            let symbol = by_key.get(step.key.as_str()).copied();
+            let role = if position == 0 && flow.steps.len() == 1 {
+                "STEP"
+            } else if position == 0 {
+                "SOURCE"
+            } else if position + 1 == flow.steps.len() {
+                "SINK"
+            } else {
+                "FLOW"
+            };
+            if position > 0 {
+                out.push_str("                                   |\n");
+                out.push_str("                                   v\n");
+            }
+            let mut label = format!(
+                "{:02} · {role} · {}",
+                position + 1,
+                symbol.map_or(step.key.as_str(), |s| s.name.as_str()),
+            );
+            if let Some(resolution) = step.resolution {
+                label.push_str(&format!(" ({})", resolution.label()));
+            }
+            let rows = vec![
+                label,
+                symbol.map_or_else(|| step.key.clone(), super::analyze::Symbol::key),
+            ];
+            out.push_str(&boxed(&rows));
+            out.push('\n');
+        }
+    }
     Ok(out)
+}
+
+/// The same facts as `render`, structured for an agent.
+pub(crate) fn render_json(root: &Path) -> Result<String> {
+    let built = build_graph(root)?;
+    if built.symbols.is_empty() {
+        bail!(
+            "no source files with a linked grammar under {}",
+            root.display()
+        );
+    }
+    let view = overview(&built);
+    let claims: Vec<_> = purpose::brief(root)
+        .iter()
+        .map(|claim| json!({ "text": claim.text, "source": claim.source }))
+        .collect();
+    let entry: Vec<_> = view
+        .entry_points
+        .iter()
+        .map(|symbol| json!({ "symbol": symbol.name, "location": symbol.key() }))
+        .collect();
+    let landmarks: Vec<_> = view
+        .important_files
+        .iter()
+        .map(|file| {
+            json!({
+                "role": file.role,
+                "path": file.path,
+                "score": file.score,
+                "symbols": file.symbols,
+            })
+        })
+        .collect();
+    let subsystems: Vec<_> = view
+        .components
+        .iter()
+        .map(|component| {
+            json!({
+                "role": component.role,
+                "directory": component.directory,
+                "symbols": component.symbols,
+                "top": component.top,
+            })
+        })
+        .collect();
+    let layers: Vec<_> = view
+        .layers
+        .files
+        .iter()
+        .map(|(layer, files)| json!({ "layer": layer.label(), "files": files }))
+        .collect();
+    let flows: Vec<_> = view
+        .flows
+        .iter()
+        .map(|flow| {
+            json!({
+                "name": flow.name,
+                "kind": flow.kind,
+                "steps": flow.steps.iter().map(|step| json!({
+                    "location": step.key,
+                    "resolution": step.resolution.map(super::analyze::Resolution::label),
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let workspace: Vec<_> = view
+        .workspace
+        .members
+        .iter()
+        .map(|member| {
+            json!({
+                "name": member.name,
+                "path": member.path,
+                "description": member.description,
+                "source": member.source,
+            })
+        })
+        .collect();
+    let concepts: Vec<_> = view
+        .concepts
+        .iter()
+        .map(|concept| {
+            json!({
+                "sentence": concept.sentence,
+                "source": concept.source,
+                "matches": concept.matches.iter().map(|matched| json!({
+                    "name": matched.name,
+                    "location": matched.key,
+                    "score": matched.score,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let runtime: Vec<_> = view
+        .surfaces
+        .iter()
+        .map(|surface| {
+            json!({
+                "kind": surface.kind.label(),
+                "name": surface.name,
+                "framework": surface.framework,
+                "evidence": surface.evidence,
+                "root": surface.root,
+                "endpoints": surface.endpoints.iter().map(|endpoint| json!({
+                    "method": endpoint.method,
+                    "path": endpoint.path,
+                    "handler": endpoint.handler,
+                    "source": endpoint.source,
+                })).collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    let document = json!({
+        "purpose": claims,
+        "workspace": {
+            "members": workspace,
+            "edges": view.workspace.edges,
+        },
+        "concepts": concepts,
+        "shape": {
+            "files": view.file_count,
+            "symbols": view.symbols,
+            "calls": view.calls,
+            "directories": view.directories,
+            "ambiguous_calls_dropped": view.ambiguous,
+        },
+        "entry_points": entry,
+        "landmarks": landmarks,
+        "subsystems": subsystems,
+        "layers": layers,
+        "upward_calls": view.layers.upward,
+        "cycles": view.layers.cycles,
+        "runtime": runtime,
+        "core_flow": flows,
+    });
+    Ok(format!("{}\n", serde_json::to_string_pretty(&document)?))
 }

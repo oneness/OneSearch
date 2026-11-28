@@ -110,5 +110,7 @@ regenerates the mental model:
 3. Run `./project-map/generate --check` and fix every error before finishing.
 
 The check validates citations against the code, not truth: the model still owns
-the prose. Never hand-edit the artifact. `onesearch orient` prints an
-experimental structural overview of the checkout to standard out.
+the prose. Never hand-edit the artifact. `onesearch orient` prints a cited
+purpose brief, workspace members from package manifests, TF-IDF concept-to-code
+links, role-tagged landmarks, layers, cycles and runtime surfaces. Named flows
+carry call-resolution evidence; `--json` emits the same facts.

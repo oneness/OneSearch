@@ -8,19 +8,29 @@
 
 mod analyze;
 mod cache;
+mod concepts;
 mod diagram;
 mod flow;
+mod layers;
+mod purpose;
 mod rank;
+mod runtime;
 mod source;
+mod workspace;
 
-pub(crate) use diagram::render;
+pub(crate) use diagram::{render, render_json};
 
 use anyhow::Result;
 use std::path::Path;
 
-/// Render the flow to stdout. Redirect to keep a copy; the tool writes no files.
-pub(crate) fn print_flow(root: &Path) -> Result<()> {
-    let document = render(root)?;
+/// Render the overview to stdout. Redirect to keep a copy; the tool writes
+/// no files. `--json` emits the same facts as one structured document.
+pub(crate) fn print(root: &Path, json: bool) -> Result<()> {
+    let document = if json {
+        render_json(root)?
+    } else {
+        render(root)?
+    };
     print!("{document}");
     Ok(())
 }
@@ -50,8 +60,23 @@ mod tests {
         assert!(first.contains("01 · SOURCE · input"));
         assert!(first.contains("02 · FLOW · transform"));
         assert!(first.contains("03 · SINK · output"));
+        assert!(first.contains("## Core flow"));
         assert!(first.contains("                                   v"));
         assert!(first.contains("src/main.rs:1"));
+    }
+
+    #[test]
+    fn a_readme_becomes_a_cited_purpose_brief() {
+        let dir = fixture();
+        fs::write(
+            dir.path().join("README.md"),
+            "# What\n\nA small map of a small repo.\n",
+        )
+        .unwrap();
+        let document = render(dir.path()).unwrap();
+        assert!(document.contains("## Purpose"));
+        assert!(document.contains("A small map of a small repo."));
+        assert!(document.contains("README.md:3"));
     }
 
     #[test]
@@ -66,6 +91,135 @@ mod tests {
         let document = render(dir.path()).unwrap();
         assert!(document.contains("01 · SOURCE · start"));
         assert!(document.contains("03 · SINK · finish"));
+    }
+
+    #[test]
+    fn json_output_carries_evidence_and_named_flows() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("README.md"), "# What\n\nA tiny repo.\n").unwrap();
+        fs::write(
+            dir.path().join("src/main.rs"),
+            "fn run_search() { transform(); }\nfn transform() { output(); }\nfn output() {}\n",
+        )
+        .unwrap();
+        let document = render_json(dir.path()).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&document).unwrap();
+        assert_eq!(value["purpose"][0]["source"], "README.md:3");
+        assert_eq!(value["core_flow"][0]["name"], "search");
+        assert_eq!(value["core_flow"][0]["steps"].as_array().unwrap().len(), 3);
+        assert!(value["layers"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty()));
+    }
+
+    #[test]
+    fn a_python_repo_names_a_flow_and_skips_fixtures() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::create_dir_all(dir.path().join("tests/fixtures/code")).unwrap();
+        fs::write(dir.path().join("README.md"), "# What\n\nA Python tool.\n").unwrap();
+        fs::write(
+            dir.path().join("src/main.py"),
+            "def run_search():\n    query()\n\ndef query():\n    rank()\n\ndef rank():\n    pass\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("tests/fixtures/code/sample.py"),
+            "def fixture_only():\n    pass\n",
+        )
+        .unwrap();
+        let document = render(dir.path()).unwrap();
+        assert!(document.contains("cli · search:"));
+        assert!(document.contains("## Layers"));
+        assert!(!document.contains("fixture_only"));
+    }
+
+    #[test]
+    fn a_monorepo_lists_cli_server_endpoint_and_client_flows() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("README.md"), "# What\n\nA small service.\n").unwrap();
+        fs::write(
+            dir.path().join("src/cli.js"),
+            "function runSearch() { query(); }\nfunction query() { rank(); }\nfunction rank() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("server.js"),
+            "function startServer() { app.listen(3000); }\napp.get('/users', getUsers);\nfunction getUsers() { queryUsers(); }\nfunction queryUsers() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("client.js"),
+            "function sync() { fetch('/users'); }\n",
+        )
+        .unwrap();
+        let document = render(dir.path()).unwrap();
+        assert!(document.contains("## Runtime surfaces"));
+        assert!(document.contains("server · server"));
+        assert!(document.contains("GET /users"));
+        assert!(document.contains("client · client"));
+        assert!(document.contains("CALL /users"));
+        assert!(document.contains("cli · search"));
+        assert!(document.contains("endpoint · GET /users"));
+    }
+
+    #[test]
+    fn nextjs_file_conventions_become_named_endpoints() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("app/api/users")).unwrap();
+        fs::create_dir_all(dir.path().join("app/dashboard")).unwrap();
+        fs::write(dir.path().join("README.md"), "# What\n\nA Next.js app.\n").unwrap();
+        fs::write(
+            dir.path().join("package.json"),
+            "{\n  \"scripts\": { \"dev\": \"next dev\" }\n}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app/api/users/route.ts"),
+            "export async function GET() { return users(); }\nfunction users() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app/dashboard/page.tsx"),
+            "export default function Page() { return null; }\n",
+        )
+        .unwrap();
+        let document = render(dir.path()).unwrap();
+        assert!(document.contains("server · next.js"));
+        assert!(document.contains("GET /api/users"));
+        assert!(document.contains("PAGE /dashboard"));
+        assert!(document.contains("endpoint · GET /api/users"));
+    }
+
+    #[test]
+    fn sveltekit_and_remix_route_files_are_recognized() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src/routes/users")).unwrap();
+        fs::create_dir_all(dir.path().join("app/routes")).unwrap();
+        fs::write(dir.path().join("README.md"), "# What\n\nTwo web apps.\n").unwrap();
+        fs::write(
+            dir.path().join("src/routes/users/+server.ts"),
+            "export async function GET() { return list(); }\nfunction list() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("src/routes/+page.svelte"),
+            "<h1>Home</h1>\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("app/routes/users.$id.tsx"),
+            "export async function loader() { return one(); }\nfunction one() {}\n",
+        )
+        .unwrap();
+        let document = render(dir.path()).unwrap();
+        assert!(document.contains("sveltekit"));
+        assert!(document.contains("GET /users"));
+        assert!(document.contains("LOAD /"));
+        assert!(document.contains("remix"));
+        assert!(document.contains("LOADER /users/:id"));
     }
 
     #[test]
