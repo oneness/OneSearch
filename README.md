@@ -5,7 +5,7 @@ to start grokking on projects. It helps agents get the information they need
 quickly, with less back and forth, so they spend less time and fewer tokens
 completing a task.
 
-**Curious?**  [Overview](docs/index.html) · [Mental
+**Curious?**  [Overview](https://www.birkey.co/OneSearch/) · [Mental
 model](docs/mental-model.md)
 
 **Want to try?**
