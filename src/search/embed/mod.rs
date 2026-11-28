@@ -1,10 +1,10 @@
 //! The Model2Vec wrapper: model name, revision pin, and encoding.
 
 use crate::search::index::codec::EMBEDDING_DIM;
-use anyhow::{ensure, Result};
+use anyhow::{anyhow, ensure, Result};
 use model2vec_rs::model::StaticModel;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub const MODEL_NAME: &str = "minishlab/potion-code-16M-v2";
 
@@ -23,6 +23,7 @@ pub fn identity() -> String {
 }
 
 static MODEL: OnceLock<StaticModel> = OnceLock::new();
+static LOAD: Mutex<()> = Mutex::new(());
 
 /// The model, loaded once per process.
 ///
@@ -35,6 +36,14 @@ static MODEL: OnceLock<StaticModel> = OnceLock::new();
 /// later call asks for: a static embedding model is a table lookup, and a
 /// process that re-loaded it per index would pay the model for every corpus.
 pub fn model(local: Option<&Path>) -> Result<&'static StaticModel> {
+    if let Some(model) = MODEL.get() {
+        return Ok(model);
+    }
+    // A cold Hub cache rejects concurrent downloads of the same blob, and
+    // several tests (or queries) can reach this line at once.
+    let _guard = LOAD
+        .lock()
+        .map_err(|_| anyhow!("model load lock poisoned"))?;
     if let Some(model) = MODEL.get() {
         return Ok(model);
     }
