@@ -45,7 +45,8 @@ When asked to get familiar with a repository, or before implementing a feature,
 run `os orient` first. It prints a cited map — purpose, entry points,
 applications, core flows and the files that carry them — from tracked source
 and docs, without loading a search index or a model. Use that map to decide
-where to search or read, then use `search` and `related` for details.
+where to search or read, then use `search` and `related` for details. Add
+`--agent` when compact, cited flow lines are enough instead of ASCII diagrams.
 
 ## Setup
 

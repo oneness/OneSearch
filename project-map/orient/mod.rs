@@ -22,18 +22,18 @@ mod runtime;
 mod source;
 mod workspace;
 
-pub(crate) use diagram::{render, render_json};
+pub(crate) use diagram::{render_json, render_with};
 
 use anyhow::Result;
 use std::path::Path;
 
 /// Render the overview to stdout. Redirect to keep a copy; the tool writes
 /// no files. `--json` emits the same facts as one structured document.
-pub(crate) fn print(root: &Path, json: bool) -> Result<()> {
+pub(crate) fn print(root: &Path, json: bool, agent: bool) -> Result<()> {
     let document = if json {
         render_json(root)?
     } else {
-        render(root)?
+        render_with(root, agent)?
     };
     print!("{document}");
     Ok(())
@@ -59,14 +59,25 @@ mod tests {
     #[test]
     fn render_is_deterministic_and_draws_the_call_flow() {
         let dir = fixture();
-        let first = render(dir.path()).unwrap();
-        assert_eq!(first, render(dir.path()).unwrap());
+        let first = render_with(dir.path(), false).unwrap();
+        assert_eq!(first, render_with(dir.path(), false).unwrap());
         assert!(first.contains("01 · SOURCE · input"));
         assert!(first.contains("02 · FLOW · transform"));
         assert!(first.contains("03 · SINK · output"));
         assert!(first.contains("## Core flow"));
         assert!(first.contains("                                   v"));
         assert!(first.contains("src/main.rs:1"));
+    }
+
+    #[test]
+    fn agent_output_uses_compact_flows() {
+        let dir = fixture();
+        let document = render_with(dir.path(), true).unwrap();
+        assert!(document.contains("## Core flow"));
+        assert!(!document.contains("+---"));
+        assert!(document.contains(
+            "input (src/main.rs:1) → transform (src/main.rs:2, same file) → output (src/main.rs:3, same file)"
+        ));
     }
 
     #[test]
@@ -77,7 +88,7 @@ mod tests {
             "# What\n\nA small map of a small repo.\n",
         )
         .unwrap();
-        let document = render(dir.path()).unwrap();
+        let document = render_with(dir.path(), false).unwrap();
         assert!(document.contains("## Purpose"));
         assert!(document.contains("A small map of a small repo."));
         assert!(document.contains("README.md:3"));
@@ -92,7 +103,7 @@ mod tests {
             "def start():\n    middle()\n\ndef middle():\n    finish()\n\ndef finish():\n    pass\n",
         )
         .unwrap();
-        let document = render(dir.path()).unwrap();
+        let document = render_with(dir.path(), false).unwrap();
         assert!(document.contains("01 · SOURCE · start"));
         assert!(document.contains("03 · SINK · finish"));
     }
@@ -133,7 +144,7 @@ mod tests {
             "def fixture_only():\n    pass\n",
         )
         .unwrap();
-        let document = render(dir.path()).unwrap();
+        let document = render_with(dir.path(), false).unwrap();
         assert!(document.contains("cli · search:"));
         assert!(document.contains("## Layers"));
         assert!(!document.contains("fixture_only"));
@@ -159,7 +170,7 @@ mod tests {
             "function sync() { fetch('/users'); }\n",
         )
         .unwrap();
-        let document = render(dir.path()).unwrap();
+        let document = render_with(dir.path(), false).unwrap();
         assert!(document.contains("## Runtime surfaces"));
         assert!(document.contains("server · server"));
         assert!(document.contains("GET /users"));
@@ -189,7 +200,7 @@ mod tests {
             "function sync() { fetch('/users'); }\n",
         )
         .unwrap();
-        let document = render(dir.path()).unwrap();
+        let document = render_with(dir.path(), false).unwrap();
         let structured = render_json(dir.path()).unwrap();
         let value: serde_json::Value = serde_json::from_str(&structured).unwrap();
         let expected = std::collections::BTreeSet::from([
@@ -257,7 +268,7 @@ mod tests {
             "export default function Page() { return null; }\n",
         )
         .unwrap();
-        let document = render(dir.path()).unwrap();
+        let document = render_with(dir.path(), false).unwrap();
         assert!(document.contains("server · next.js"));
         assert!(document.contains("GET /api/users"));
         assert!(document.contains("PAGE /dashboard"));
@@ -285,7 +296,7 @@ mod tests {
             "export async function loader() { return one(); }\nfunction one() {}\n",
         )
         .unwrap();
-        let document = render(dir.path()).unwrap();
+        let document = render_with(dir.path(), false).unwrap();
         assert!(document.contains("sveltekit"));
         assert!(document.contains("GET /users"));
         assert!(document.contains("LOAD /"));
@@ -313,7 +324,8 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             fs::create_dir_all(dir.path().join("src")).unwrap();
             fs::write(dir.path().join(format!("src/flow.{ext}")), source(ext)).unwrap();
-            let document = render(dir.path()).unwrap_or_else(|error| panic!("{ext}: {error}"));
+            let document =
+                render_with(dir.path(), false).unwrap_or_else(|error| panic!("{ext}: {error}"));
             assert!(
                 document.contains("01 · SOURCE · alpha"),
                 "{ext}\n{document}"
@@ -326,7 +338,7 @@ mod tests {
     fn a_checkout_without_parsable_sources_is_reported() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("notes.txt"), "nothing here").unwrap();
-        let error = render(dir.path()).unwrap_err();
+        let error = render_with(dir.path(), false).unwrap_err();
         assert!(error.to_string().contains("no source files"));
     }
 }

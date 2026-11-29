@@ -118,4 +118,5 @@ ACDC role names, role-tagged landmarks, dependency-derived layers, cycles
 and runtime surfaces. Client calls are paired with matching server routes.
 A test-only benchmark scores communities, entry points, runtime surfaces,
 layers and concept links against simple baselines. Named flows carry
-call-resolution evidence; `--json` emits the same facts.
+call-resolution evidence; `--agent` gives compact flow lines and `--json`
+emits the same facts.

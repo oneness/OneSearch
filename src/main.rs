@@ -109,6 +109,9 @@ struct OrientArgs {
     /// Emit one JSON document instead of the ASCII map.
     #[arg(long)]
     json: bool,
+    /// Replace the ASCII flow diagram with compact, cited flow lines.
+    #[arg(long)]
+    agent: bool,
 }
 
 #[derive(Subcommand)]
@@ -315,7 +318,7 @@ fn main() -> anyhow::Result<()> {
     // `orient` reads source only: it must not build a search index or load the
     // embedding model. It is answered here, before the shared refresh.
     if let Command::Orient(args) = &cli.command {
-        orient::print(&repo_dir, args.json)?;
+        orient::print(&repo_dir, args.json, args.agent)?;
         return Ok(());
     }
     let filter = cli.filter;
@@ -428,6 +431,8 @@ mod tests {
         assert!(matches!(cli.command, Command::Orient(args) if !args.json));
         let cli = Cli::try_parse_from(["onesearch", "orient", "--json"]).unwrap();
         assert!(matches!(cli.command, Command::Orient(args) if args.json));
+        let cli = Cli::try_parse_from(["onesearch", "orient", "--agent"]).unwrap();
+        assert!(matches!(cli.command, Command::Orient(args) if args.agent));
 
         let err = parse_error(["onesearch", "orient", "--out", "notes/model.md"]);
         assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);

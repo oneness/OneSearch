@@ -30,8 +30,9 @@ fn boxed(rows: &[String]) -> String {
     out
 }
 
-/// Build the Markdown document. Identical checkouts produce identical bytes.
-pub(crate) fn render(root: &Path) -> Result<String> {
+/// `--agent` keeps every section but trades the ASCII flow boxes for cited
+/// one-line paths, which are cheaper for a model to read.
+pub(crate) fn render_with(root: &Path, agent: bool) -> Result<String> {
     let built = build_graph(root)?;
     if built.symbols.is_empty() {
         bail!(
@@ -274,6 +275,30 @@ pub(crate) fn render(root: &Path) -> Result<String> {
         out.push_str("No internal call chain found.\n\n");
     }
     for flow in &view.flows {
+        if agent {
+            let steps: Vec<String> = flow
+                .steps
+                .iter()
+                .map(|step| {
+                    let name = by_key
+                        .get(step.key.as_str())
+                        .map_or(step.key.as_str(), |symbol| symbol.name.as_str());
+                    match step.resolution {
+                        Some(resolution) => {
+                            format!("{name} ({}, {})", step.key, resolution.label())
+                        }
+                        None => format!("{name} ({})", step.key),
+                    }
+                })
+                .collect();
+            out.push_str(&format!(
+                "- {} · {}: {}\n",
+                flow.kind,
+                flow.name,
+                steps.join(" → ")
+            ));
+            continue;
+        }
         out.push_str(&format!("{} · {}:\n\n", flow.kind, flow.name));
         for (position, step) in flow.steps.iter().enumerate() {
             let symbol = by_key.get(step.key.as_str()).copied();
