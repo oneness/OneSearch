@@ -19,8 +19,11 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Keep this pinned to the rustc in flake.lock so CI and `nix develop`
+      # run the same clippy.
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: 1.99.1
           components: clippy, rustfmt
       # The tree runs `cargo test`, `clippy` and `fmt` on every push; caching the
       # registry and `target` is what keeps that affordable.

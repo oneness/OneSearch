@@ -163,7 +163,7 @@ pub(crate) fn view(root: &Path) -> Result<WorkspaceView> {
         let description = field(&content, "description").map(|(value, _)| value);
         members.push(Member {
             path: directory.clone(),
-            name: name.clone(),
+            name,
             description,
             source: format!("{manifest}:{name_line}"),
         });

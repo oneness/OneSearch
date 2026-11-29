@@ -210,7 +210,7 @@ pub(crate) fn view(graph: &CallGraph) -> LayerView {
             file_graph
                 .entry(from_path.clone())
                 .or_default()
-                .insert(to_path.clone());
+                .insert(to_path);
         }
     }
     let feedback = feedback_edges(&files, &file_graph);
