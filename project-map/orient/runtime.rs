@@ -8,6 +8,7 @@
 use super::analyze::Graph;
 use super::rank::is_noise_path;
 use super::source::all_files;
+use std::collections::BTreeMap;
 use std::fs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub(crate) struct Endpoint {
     pub(crate) path: String,
     pub(crate) handler: Option<String>,
     pub(crate) source: String,
+    pub(crate) target: Option<String>,
 }
 
 pub(crate) struct Surface {
@@ -212,6 +214,7 @@ fn framework_routes(path: &str, content: &str, built: &Graph) -> Option<(String,
                     method,
                     path: url.clone(),
                     source: format!("{path}:1"),
+                    target: None,
                 })
                 .collect(),
         )
@@ -411,6 +414,7 @@ pub(crate) fn detect(built: &Graph) -> Vec<Surface> {
                         path: route_path,
                         handler: nearest_symbol(built, &path, index + 1, line),
                         source: format!("{path}:{}", index + 1),
+                        target: None,
                     });
                 }
             }
@@ -420,6 +424,7 @@ pub(crate) fn detect(built: &Graph) -> Vec<Surface> {
                     path: quoted(line).unwrap_or_else(|| "<dynamic>".to_owned()),
                     handler: nearest_symbol(built, &path, index + 1, line),
                     source: format!("{path}:{}", index + 1),
+                    target: None,
                 });
                 if client.is_none() {
                     client = Some(Surface {
@@ -456,6 +461,29 @@ pub(crate) fn detect(built: &Graph) -> Vec<Surface> {
         if let Some(mut surface) = client {
             surface.endpoints = client_calls;
             surfaces.push(surface);
+        }
+    }
+    let mut routes: BTreeMap<String, String> = BTreeMap::new();
+    for surface in &surfaces {
+        if surface.kind == SurfaceKind::Client {
+            continue;
+        }
+        for endpoint in &surface.endpoints {
+            if endpoint.path == "<dynamic>" {
+                continue;
+            }
+            routes
+                .entry(endpoint.path.clone())
+                .or_insert_with(|| format!("{} {}", endpoint.method, endpoint.path));
+        }
+    }
+    for surface in &mut surfaces {
+        if surface.kind == SurfaceKind::Client {
+            for endpoint in &mut surface.endpoints {
+                if endpoint.path != "<dynamic>" {
+                    endpoint.target = routes.get(&endpoint.path).cloned();
+                }
+            }
         }
     }
     surfaces.truncate(6);

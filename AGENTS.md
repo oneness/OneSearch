@@ -111,6 +111,11 @@ regenerates the mental model:
 
 The check validates citations against the code, not truth: the model still owns
 the prose. Never hand-edit the artifact. `onesearch orient` prints a cited
-purpose brief, workspace members from package manifests, TF-IDF concept-to-code
-links, role-tagged landmarks, layers, cycles and runtime surfaces. Named flows
-carry call-resolution evidence; `--json` emits the same facts.
+purpose brief, workspace members from package manifests, TF-IDF
+concept-to-code links with call-graph propagation and semantic-search
+handoff, community detection with connectivity and small-group merging,
+ACDC role names, role-tagged landmarks, dependency-derived layers, cycles
+and runtime surfaces. Client calls are paired with matching server routes.
+A test-only benchmark scores communities, entry points, runtime surfaces,
+layers and concept links against simple baselines. Named flows carry
+call-resolution evidence; `--json` emits the same facts.

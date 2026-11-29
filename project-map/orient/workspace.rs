@@ -19,6 +19,7 @@ pub(crate) struct Member {
 
 pub(crate) struct WorkspaceView {
     pub(crate) members: Vec<Member>,
+    pub(crate) total_members: usize,
     pub(crate) edges: Vec<(String, String)>,
 }
 
@@ -197,6 +198,7 @@ pub(crate) fn view(root: &Path) -> Result<WorkspaceView> {
             .then_with(|| a.path.cmp(&b.path))
     });
     members.dedup_by(|a, b| a.path == b.path);
+    let total_members = members.len();
     members.truncate(16);
     let names: Vec<String> = members.iter().map(|member| member.name.clone()).collect();
     let mut edges = Vec::new();
@@ -209,7 +211,11 @@ pub(crate) fn view(root: &Path) -> Result<WorkspaceView> {
     edges.dedup();
     edges.truncate(12);
 
-    Ok(WorkspaceView { members, edges })
+    Ok(WorkspaceView {
+        members,
+        total_members,
+        edges,
+    })
 }
 
 #[cfg(test)]

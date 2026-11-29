@@ -78,6 +78,12 @@ pub(crate) fn render(root: &Path) -> Result<String> {
                 member.source
             ));
         }
+        if view.workspace.total_members > view.workspace.members.len() {
+            out.push_str(&format!(
+                "- {} more workspace members in --json\n",
+                view.workspace.total_members - view.workspace.members.len()
+            ));
+        }
         for (from, to) in &view.workspace.edges {
             out.push_str(&format!("- {from} → {to}\n"));
         }
@@ -93,10 +99,22 @@ pub(crate) fn render(root: &Path) -> Result<String> {
                 sentence.push('…');
             }
             out.push_str(&format!("- {} ({})\n", sentence, concept.source));
+            if concept.matches.is_empty() {
+                let query = concept.sentence.replace('"', "'");
+                out.push_str(&format!(
+                    "  - no static link — try: os search --rank semantic \"{query}\"\n"
+                ));
+            }
             for matched in &concept.matches {
                 out.push_str(&format!(
-                    "  - {} · {} ({:.3})\n",
-                    matched.name, matched.key, matched.score
+                    "  - {} · {} ({:.3}{})\n",
+                    matched.name,
+                    matched.key,
+                    matched.score,
+                    matched
+                        .via
+                        .as_ref()
+                        .map_or_else(String::new, |via| format!(", via {via}"))
                 ));
             }
         }
@@ -146,9 +164,13 @@ pub(crate) fn render(root: &Path) -> Result<String> {
         out.push_str("## Subsystems\n\n");
         for component in &view.components {
             out.push_str(&format!(
-                "- {} · {} — {} symbols — {}\n",
+                "- {} · {}{} — {} symbols — {}\n",
                 component.role,
                 component.directory,
+                component
+                    .hub
+                    .as_ref()
+                    .map_or_else(String::new, |hub| format!(" · {hub}")),
                 component.symbols,
                 component.top.join(", ")
             ));
@@ -214,10 +236,14 @@ pub(crate) fn render(root: &Path) -> Result<String> {
             ));
             for endpoint in &surface.endpoints {
                 out.push_str(&format!(
-                    "  - {} {} — {} ({})\n",
+                    "  - {} {} — {}{} ({})\n",
                     endpoint.method,
                     endpoint.path,
                     endpoint.handler.as_deref().unwrap_or("no handler found"),
+                    endpoint
+                        .target
+                        .as_ref()
+                        .map_or_else(String::new, |target| format!(" → {target}")),
                     endpoint.source
                 ));
             }
@@ -303,6 +329,8 @@ pub(crate) fn render_json(root: &Path) -> Result<String> {
             json!({
                 "role": component.role,
                 "directory": component.directory,
+                "hub": component.hub,
+                "files": component.files,
                 "symbols": component.symbols,
                 "top": component.top,
             })
@@ -348,10 +376,15 @@ pub(crate) fn render_json(root: &Path) -> Result<String> {
             json!({
                 "sentence": concept.sentence,
                 "source": concept.source,
+                "suggested_search": concept.matches.is_empty().then(|| format!(
+                    "os search --rank semantic \"{}\"",
+                    concept.sentence.replace('"', "'")
+                )),
                 "matches": concept.matches.iter().map(|matched| json!({
                     "name": matched.name,
                     "location": matched.key,
                     "score": matched.score,
+                    "via": matched.via,
                 })).collect::<Vec<_>>(),
             })
         })
@@ -370,6 +403,7 @@ pub(crate) fn render_json(root: &Path) -> Result<String> {
                     "method": endpoint.method,
                     "path": endpoint.path,
                     "handler": endpoint.handler,
+                    "target": endpoint.target,
                     "source": endpoint.source,
                 })).collect::<Vec<_>>(),
             })
@@ -378,6 +412,7 @@ pub(crate) fn render_json(root: &Path) -> Result<String> {
     let document = json!({
         "purpose": claims,
         "workspace": {
+            "total_members": view.workspace.total_members,
             "members": workspace,
             "edges": view.workspace.edges,
         },
@@ -393,6 +428,10 @@ pub(crate) fn render_json(root: &Path) -> Result<String> {
         "landmarks": landmarks,
         "subsystems": subsystems,
         "layers": layers,
+        "layer_assignments": view.layers.assignments.iter().map(|(path, layer)| json!({
+            "path": path,
+            "layer": layer.label(),
+        })).collect::<Vec<_>>(),
         "upward_calls": view.layers.upward,
         "cycles": view.layers.cycles,
         "runtime": runtime,

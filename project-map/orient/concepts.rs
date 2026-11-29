@@ -14,6 +14,7 @@ pub(crate) struct Match {
     pub(crate) key: String,
     pub(crate) name: String,
     pub(crate) score: f64,
+    pub(crate) via: Option<String>,
 }
 
 pub(crate) struct Concept {
@@ -179,6 +180,25 @@ fn cosine(a: &BTreeMap<String, f64>, b: &BTreeMap<String, f64>) -> f64 {
     }
 }
 
+/// Callers and callees of a symbol, as file paths of interest to the reader.
+fn neighbours(graph: &crate::orient::analyze::CallGraph, key: &str) -> Vec<String> {
+    let mut out: BTreeSet<String> = graph.get(key).into_iter().flatten().cloned().collect();
+    for (from, targets) in graph {
+        if targets.contains(key) {
+            out.insert(from.clone());
+        }
+    }
+    out.into_iter()
+        .filter(|neighbour| {
+            !super::rank::is_noise_path(
+                neighbour
+                    .rsplit_once(':')
+                    .map_or(neighbour.as_str(), |(path, _)| path),
+            )
+        })
+        .collect()
+}
+
 /// Concepts that share rare words with named code, cited on both sides.
 pub(crate) fn view(built: &Graph) -> Vec<Concept> {
     let docs = sentences(&built.root);
@@ -188,6 +208,7 @@ pub(crate) fn view(built: &Graph) -> Vec<Concept> {
     let symbol_terms: Vec<(String, String, Vec<String>)> = built
         .symbols
         .iter()
+        .filter(|symbol| !super::rank::is_noise_path(&symbol.path))
         .map(|symbol| {
             let mut terms = tokens(&symbol.name);
             terms.extend(terms.clone());
@@ -248,15 +269,57 @@ pub(crate) fn view(built: &Graph) -> Vec<Concept> {
                 key: key.clone(),
                 name: name.clone(),
                 score: cosine(&vector, other),
+                via: None,
             })
-            .filter(|matched| matched.score >= 0.15)
+            .filter(|matched| matched.score >= 0.10)
             .collect();
         matches.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.key.cmp(&b.key)));
         matches.truncate(3);
-        if matches.is_empty() {
-            continue;
-        }
         used.extend(matches.iter().map(|matched| matched.key.clone()));
+
+        // A lexical anchor is often a concept's entry point, not the whole
+        // feature. Follow named call neighbours for up to two hops.
+        let mut frontier: Vec<(String, String, f64)> = matches
+            .iter()
+            .take(2)
+            .map(|matched| (matched.key.clone(), matched.name.clone(), matched.score))
+            .collect();
+        for depth in 1..=2 {
+            let mut next = Vec::new();
+            for (anchor, anchor_name, anchor_score) in &frontier {
+                for neighbour in neighbours(&built.calls, anchor) {
+                    if used.contains(&neighbour)
+                        || matches.iter().any(|matched| matched.key == neighbour)
+                    {
+                        continue;
+                    }
+                    let name = built
+                        .symbols
+                        .iter()
+                        .find(|symbol| symbol.key() == neighbour)
+                        .map_or_else(|| neighbour.clone(), |symbol| symbol.name.clone());
+                    matches.push(Match {
+                        key: neighbour.clone(),
+                        name: name.clone(),
+                        score: anchor_score * 0.7_f64.powi(depth),
+                        via: Some(anchor_name.clone()),
+                    });
+                    used.insert(neighbour.clone());
+                    next.push((neighbour, name, anchor_score * 0.7_f64.powi(depth)));
+                    if matches.len() >= 3 {
+                        break;
+                    }
+                }
+                if matches.len() >= 3 {
+                    break;
+                }
+            }
+            frontier = next;
+            if matches.len() >= 3 {
+                break;
+            }
+        }
+
         concepts.push(Concept {
             sentence: sentence.clone(),
             source: source.clone(),
@@ -279,6 +342,40 @@ mod tests {
             tokens("runPatientOnboarding_api_v2"),
             vec!["run", "patient", "onboarding", "api"]
         );
+    }
+
+    #[test]
+    fn benchmark_v2_concept_synonyms() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("README.md"),
+            "# What\n\nPatient enrollment and visit booking are handled here.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("src/patient.rs"),
+            "fn patient_intake() { onboarding_flow(); }\nfn onboarding_flow() { schedule_appointment(); }\nfn schedule_appointment() {}\n",
+        )
+        .unwrap();
+        let built = super::super::analyze::build_graph(dir.path()).unwrap();
+        let found: BTreeSet<String> = view(&built)
+            .into_iter()
+            .flat_map(|concept| concept.matches.into_iter().map(|matched| matched.name))
+            .collect();
+        let expected: BTreeSet<String> =
+            ["patient_intake", "schedule_appointment", "onboarding_flow"]
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect();
+        let scores = crate::orient::benchmark::set_scores(&expected, &found);
+        eprintln!(
+            "benchmark concepts: P={:.3} R={:.3} F1={:.3} found={found:?}",
+            scores.precision, scores.recall, scores.f1
+        );
+        // With an edge between the lexical anchor and the rest of the feature,
+        // graph propagation bridges the vocabulary gap without a model.
+        assert!(scores.f1 >= 0.9);
     }
 
     #[test]

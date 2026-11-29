@@ -7,7 +7,10 @@
 //! citation map.
 
 mod analyze;
+#[cfg(test)]
+mod benchmark;
 mod cache;
+mod communities;
 mod concepts;
 mod diagram;
 mod flow;
@@ -163,6 +166,73 @@ mod tests {
         assert!(document.contains("CALL /users"));
         assert!(document.contains("cli · search"));
         assert!(document.contains("endpoint · GET /users"));
+    }
+
+    #[test]
+    fn a_benchmark_scores_entry_points() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("README.md"), "# What\n\nA service.\n").unwrap();
+        fs::write(
+            dir.path().join("src/cli.js"),
+            "function runSearch() { query(); }\nfunction query() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("server.js"),
+            "function startServer() { app.listen(3000); }\napp.get('/users', getUsers);\nfunction getUsers() { one(); }\nfunction one() {}\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("client.js"),
+            "function sync() { fetch('/users'); }\n",
+        )
+        .unwrap();
+        let document = render(dir.path()).unwrap();
+        let structured = render_json(dir.path()).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&structured).unwrap();
+        let expected = std::collections::BTreeSet::from([
+            "src/cli.js:1".to_owned(),
+            "server.js:1".to_owned(),
+            "server.js:3".to_owned(),
+            "client.js:1".to_owned(),
+        ]);
+        let found = super::benchmark::entry_keys(&document);
+        let scores = super::benchmark::set_scores(&expected, &found);
+        eprintln!(
+            "benchmark entries: P={:.3} R={:.3} F1={:.3} found={found:?}",
+            scores.precision, scores.recall, scores.f1
+        );
+        let expected_surfaces = std::collections::BTreeSet::from([
+            "client client.js:1".to_owned(),
+            "server server.js:1".to_owned(),
+        ]);
+        let found_surfaces: std::collections::BTreeSet<String> = value["runtime"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                Some(format!(
+                    "{} {}",
+                    row["kind"].as_str()?,
+                    row["evidence"].as_str()?
+                ))
+            })
+            .collect();
+        let surface_scores = super::benchmark::set_scores(&expected_surfaces, &found_surfaces);
+        eprintln!(
+            "benchmark surfaces: P={:.3} R={:.3} F1={:.3} found={found_surfaces:?}",
+            surface_scores.precision, surface_scores.recall, surface_scores.f1
+        );
+        assert!(surface_scores.f1 > 0.5);
+        let has_route = value["runtime"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["endpoints"].as_array())
+            .flatten()
+            .any(|endpoint| endpoint["path"].as_str() == Some("/users"));
+        assert!(has_route);
     }
 
     #[test]
