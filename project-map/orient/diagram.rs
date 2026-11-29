@@ -64,6 +64,24 @@ pub(crate) fn render(root: &Path) -> Result<String> {
         out.push('\n');
     }
 
+    if !view.entrypoints.is_empty() {
+        out.push_str("## Entry points\n\n");
+        for entry in &view.entrypoints {
+            out.push_str(&format!(
+                "- {} · {}{} ({}, {:.2})\n",
+                entry.kind.label(),
+                entry.name,
+                entry
+                    .symbol
+                    .as_ref()
+                    .map_or_else(String::new, |key| format!(" · {key}")),
+                entry.evidence,
+                entry.confidence
+            ));
+        }
+        out.push('\n');
+    }
+
     if !view.workspace.members.is_empty() {
         out.push_str("## Workspace\n\n");
         for member in &view.workspace.members {
@@ -409,8 +427,23 @@ pub(crate) fn render_json(root: &Path) -> Result<String> {
             })
         })
         .collect();
+    let entrypoints: Vec<_> = view
+        .entrypoints
+        .iter()
+        .map(|entry| {
+            json!({
+                "kind": entry.kind.label(),
+                "name": entry.name,
+                "symbol": entry.symbol,
+                "path": entry.path,
+                "evidence": entry.evidence,
+                "confidence": entry.confidence,
+            })
+        })
+        .collect();
     let document = json!({
         "purpose": claims,
+        "entrypoints": entrypoints,
         "workspace": {
             "total_members": view.workspace.total_members,
             "members": workspace,

@@ -63,6 +63,7 @@ pub(crate) struct Overview {
     pub(crate) components: Vec<Component>,
     pub(crate) flows: Vec<NamedFlow>,
     pub(crate) surfaces: Vec<Surface>,
+    pub(crate) entrypoints: Vec<crate::orient::entrypoints::Entrypoint>,
     pub(crate) workspace: WorkspaceView,
     pub(crate) concepts: Vec<Concept>,
     pub(crate) layers: LayerView,

@@ -73,7 +73,7 @@ fn cargo_members(root: &Path) -> Vec<String> {
     out
 }
 
-fn field(content: &str, key: &str) -> Option<(String, usize)> {
+pub(crate) fn field(content: &str, key: &str) -> Option<(String, usize)> {
     for (number, line) in content.lines().enumerate() {
         let trimmed = line.trim();
         let line = trimmed.trim_start_matches('"');

@@ -1,6 +1,6 @@
 ---
 name: onesearch
-description: Semantic code and session search over the current repo. Use before grepping when exploring unfamiliar code or asking how something behaves.
+description: Semantic code and session search over the current repo. Use before grepping when exploring unfamiliar code; use `os orient` to get familiar with a repo before changing it.
 ---
 
 # OneSearch
@@ -38,6 +38,14 @@ printf '%s\n' \
 
 Skip the second query when the first already names the thing precisely and the
 index confirms it.
+
+## Orient before changing a repo
+
+When asked to get familiar with a repository, or before implementing a feature,
+run `os orient` first. It prints a cited map — purpose, entry points,
+applications, core flows and the files that carry them — from tracked source
+and docs, without loading a search index or a model. Use that map to decide
+where to search or read, then use `search` and `related` for details.
 
 ## Setup
 

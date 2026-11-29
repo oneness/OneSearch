@@ -36,21 +36,23 @@ pub(crate) fn overview(built: &Graph) -> Overview {
         .filter(|symbol| !noisy.contains(symbol.path.as_str()))
         .collect();
     let surfaces = runtime::detect(built);
-    let mut surface_keys: BTreeSet<String> = surfaces
+    let entrypoints = crate::orient::entrypoints::detect(built);
+    let mut surface_keys: BTreeSet<String> = entrypoints
         .iter()
-        .flat_map(|surface| {
-            surface
-                .root
-                .iter()
-                .chain(
-                    surface
-                        .endpoints
-                        .iter()
-                        .filter_map(|endpoint| endpoint.handler.as_ref()),
-                )
-                .cloned()
-        })
+        .filter_map(|entry| entry.symbol.clone())
         .collect();
+    surface_keys.extend(surfaces.iter().flat_map(|surface| {
+        surface
+            .root
+            .iter()
+            .chain(
+                surface
+                    .endpoints
+                    .iter()
+                    .filter_map(|endpoint| endpoint.handler.as_ref()),
+            )
+            .cloned()
+    }));
     let mut commands: Vec<&Symbol> = visible
         .iter()
         .copied()
@@ -112,6 +114,7 @@ pub(crate) fn overview(built: &Graph) -> Overview {
             .map(|s| (*s).clone())
             .collect::<Vec<_>>(),
         &surfaces,
+        &entrypoints,
     );
 
     let workspace = workspace::view(&built.root).unwrap_or(WorkspaceView {
@@ -138,6 +141,7 @@ pub(crate) fn overview(built: &Graph) -> Overview {
         components: subsystems,
         flows,
         surfaces,
+        entrypoints,
         workspace,
         concepts: concept_list,
         layers: layers::view(graph),

@@ -13,6 +13,7 @@ mod cache;
 mod communities;
 mod concepts;
 mod diagram;
+mod entrypoints;
 mod flow;
 mod layers;
 mod purpose;

@@ -21,7 +21,7 @@ fn built(symbols: Vec<Symbol>, edges: &[(&str, &str)]) -> Graph {
             .insert((*to).to_owned());
     }
     Graph {
-        root: std::path::PathBuf::from("."),
+        root: std::env::temp_dir().join("onesearch-orient-no-manifest"),
         symbols,
         calls,
         provenance: BTreeMap::new(),

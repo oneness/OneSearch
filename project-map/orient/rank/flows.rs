@@ -2,6 +2,7 @@
 
 use super::{command_name, FlowStep, NamedFlow};
 use crate::orient::analyze::{CallGraph, Graph, Symbol};
+use crate::orient::entrypoints::Entrypoint;
 use crate::orient::flow::dominant_flows;
 use crate::orient::runtime::{Surface, SurfaceKind};
 
@@ -11,6 +12,7 @@ pub(crate) fn named_flows(
     commands: &[&Symbol],
     entry_points: &[Symbol],
     surfaces: &[Surface],
+    entrypoints: &[Entrypoint],
 ) -> Vec<NamedFlow> {
     let mut commands: Vec<&Symbol> = commands.to_vec();
     if commands.is_empty() && surfaces.iter().all(|surface| surface.endpoints.is_empty()) {
@@ -46,6 +48,12 @@ pub(crate) fn named_flows(
             .collect();
         flows.push(NamedFlow { name, kind, steps });
     };
+
+    for entry in entrypoints.iter().take(3) {
+        if let Some(root) = &entry.symbol {
+            push_flow(entry.name.clone(), entry.kind.label(), root.clone());
+        }
+    }
 
     for command in commands.into_iter().take(3) {
         push_flow(command_name(&command.name), "cli", command.key());
