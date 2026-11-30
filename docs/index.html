@@ -304,43 +304,53 @@
         <div class="section-head run-head">
           <p class="num">01 / LIVE RUN</p>
           <div>
-            <h2 id="run-title">Ask a question. Get a place to start.</h2>
-            <p>Asked in a real checkout of Pydantic. OneSearch returns
-            the declaration and its docstring. The output below is
-            captured verbatim.</p>
+            <h2 id="run-title">Ask a real issue. Get a place to start.</h2>
+            <p>Asked in a real SWE-bench checkout of Django. The top hit is the
+            file the issue's fix belongs in, and the printed range holds the
+            lines it changes. The output below is captured verbatim.</p>
           </div>
         </div>
 
         <div class="terminal looping">
           <div class="term-bar">
-            <span><strong>onesearch</strong> · ~/repos/PYDANTIC</span>
+            <span><strong>onesearch</strong> · ~/repos/Django</span>
             <span class="term-live"><span class="pulse" aria-hidden="true"></span> looping live query</span>
           </div>
           <div class="term-body">
-<pre><code><span class="t-line cmd" style="--i:0"><span class="prompt">$</span> <span class="cmd-text">os search 'Where is snake_case converted to camelCase?' -k 1</span></span>
-<span class="t-line dim" style="--i:1">1 hits for Where is snake_case converted to camelCase? (100 = best match):</span>
-<span class="t-line" style="--i:2"> 1 100  <span class="path">pydantic/alias_generators.py:25-40</span>  <span class="sig">def to_camel(snake: str) -&gt; str:</span></span>
-<span class="t-line dim" style="--i:3"></span>
-<span class="t-line dim" style="--i:4">-- 1 pydantic/alias_generators.py:25-40</span>
-<span class="t-line" style="--i:5">def to_camel(snake: str) -&gt; str:</span>
-<span class="t-line" style="--i:6">    """Convert a snake_case string to camelCase.</span>
-<span class="t-line dim" style="--i:7"></span>
-<span class="t-line" style="--i:8">    Args:</span>
-<span class="t-line" style="--i:9">        snake: The string to convert.</span>
-<span class="t-line dim" style="--i:10"></span>
-<span class="t-line" style="--i:11">    Returns:</span>
-<span class="t-line" style="--i:12">        The converted camelCase string.</span>
-<span class="t-line" style="--i:13">    """</span>
-<span class="t-line dim" style="--i:14">    # If the string is already in camelCase and does not contain a digit followed</span>
-<span class="t-line dim" style="--i:15">    # by a lowercase letter, return it as it is</span>
-<span class="t-line" style="--i:16">    if re.match('^[a-z]+[A-Za-z0-9]*$', snake) and not re.search(r'\d[a-z]', snake):</span>
-<span class="t-line" style="--i:17">        return snake</span>
-<span class="t-line dim" style="--i:18"></span>
-<span class="t-line" style="--i:19">    camel = to_pascal(snake)</span>
-<span class="t-line" style="--i:20">    return re.sub('(^_*[A-Z])', lambda m: m.group(1).lower(), camel)</span></code></pre>
+<pre><code><span class="t-line cmd" style="--i:0"><span class="prompt">$</span> <span class="cmd-text">os search 'ASCIIUsernameValidator trailing newline' -k 1</span></span>
+<span class="t-line" style="--i:1">read plan for ASCIIUsernameValidator trailing newline:</span>
+<span class="t-line" style="--i:2"> 1  django/contrib/auth/validators.py  (0.0098)</span>
+<span class="t-line" style="--i:3">      read     1-25    import re                                                     [ASCIIUsernameValidator, UnicodeUsernameValidator] *</span>
+<span class="t-line" style="--i:4">        |</span>
+<span class="t-line" style="--i:5">        | import re</span>
+<span class="t-line" style="--i:6">        | </span>
+<span class="t-line" style="--i:7">        | from django.core import validators</span>
+<span class="t-line" style="--i:8">        | from django.utils.deconstruct import deconstructible</span>
+<span class="t-line" style="--i:9">        | from django.utils.translation import gettext_lazy as _</span>
+<span class="t-line" style="--i:10">        | </span>
+<span class="t-line" style="--i:11">        | </span>
+<span class="t-line" style="--i:12">        | @deconstructible</span>
+<span class="t-line" style="--i:13">        | class ASCIIUsernameValidator(validators.RegexValidator):</span>
+<span class="t-line" style="--i:14">        |     regex = r&#x27;^[\w.@+-]+$&#x27;</span>
+<span class="t-line" style="--i:15">        |     message = _(</span>
+<span class="t-line" style="--i:16">        |         &#x27;Enter a valid username. This value may contain only English letters, &#x27;</span>
+<span class="t-line" style="--i:17">        |         &#x27;numbers, and @/./+/-/_ characters.&#x27;</span>
+<span class="t-line" style="--i:18">        |     )</span>
+<span class="t-line" style="--i:19">        |     flags = re.ASCII</span>
+<span class="t-line" style="--i:20">        | </span>
+<span class="t-line" style="--i:21">        | </span>
+<span class="t-line" style="--i:22">        | @deconstructible</span>
+<span class="t-line" style="--i:23">        | class UnicodeUsernameValidator(validators.RegexValidator):</span>
+<span class="t-line" style="--i:24">        |     regex = r&#x27;^[\w.@+-]+$&#x27;</span>
+<span class="t-line" style="--i:25">        |     message = _(</span>
+<span class="t-line" style="--i:26">        |         &#x27;Enter a valid username. This value may contain only letters, &#x27;</span>
+<span class="t-line" style="--i:27">        |         &#x27;numbers, and @/./+/-/_ characters.&#x27;</span>
+<span class="t-line" style="--i:28">        |     )</span>
+<span class="t-line" style="--i:29">        |     flags = 0</span>
+<span class="t-line" style="--i:30">        |</span></code></pre>
           </div>
         </div>
-        <p class="term-caption">The run loops like a screencast; the text is captured verbatim from <code>~/repos/PYDANTIC</code>. <code>-k</code> is a cap, not a promise. Hybrid is the default: reach for <code>--rank lexical</code> when you already know the symbol, <code>--rank semantic</code> when you can only describe the behavior. <code>batch</code> asks several questions in one pass; <code>--help</code> covers filters, <code>related</code> and JSON output.</p>
+        <p class="term-caption">The run loops like a screencast; the text is captured verbatim in <code>~/repos/Django</code>, checked out at the SWE-bench base commit for <code>django__django-11099</code> and asked with a short phrase from the issue title. The plan names the file and range, then prints the matched block. The number beside each file is its raw fusion score, not a confidence — it shifts with <code>-k</code>, and <code>--explain</code> rescales the best hit to 100. <code>--all-chunks</code> returns every body; <code>--json</code> carries both the ranking and the plan.</p>
         <p class="install-label" id="quick-start-label">Quick start</p>
         <div class="install" aria-labelledby="quick-start-label">
           <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash</code>
@@ -350,7 +360,7 @@
     </section>
 
     <div class="wrap metrics" aria-label="Measured results">
-      <div class="metric"><strong>0.5 ms</strong><span>Warm query, median on OneSearch's own 1,357-chunk checkout.</span></div>
+      <div class="metric"><strong>0.4 ms</strong><span>Median query inside <code>batch</code> once warm, over the 1,940 code chunks of OneSearch's own checkout.</span></div>
       <div class="metric"><strong>50–99%</strong><span>Fewer billed input tokens in three paired agent runs for the same or a better answer.</span></div>
       <div class="metric"><strong>orient</strong><span>Maps purpose, applications, layers and core flows from tracked source, with a citation for every claim.</span></div>
     </div>
@@ -372,8 +382,8 @@
           </article>
           <article class="card">
             <p class="kicker">02</p>
-            <h3>Spans, not file dumps</h3>
-            <p>Results are ranges with a score and an explanation, folded to one hit per file. <code>batch</code> asks several questions in one pass, so an agent can check two angles of a question before reading a single file. <code>--explain</code> shows every multiplier.</p>
+            <h3>Plans, not file dumps</h3>
+            <p>Results are ranked files with the ranges worth opening, plus the matched block. <code>batch</code> asks several questions in one pass; <code>--all-chunks</code> returns every body, and <code>--explain</code> shows every multiplier.</p>
           </article>
           <article class="card">
             <p class="kicker">03</p>
@@ -462,7 +472,7 @@
           <a href="https://github.com/oneness/OneSearch/blob/main/docs/mental-model.md">Mental model</a>
         </nav>
       </div>
-      <p class="fine">Numbers come from measurements recorded on earlier revisions; latency is machine-dependent, and retrieval ranks are checked against the golden records under <code>tests/</code>. Session results can contain private conversation text — review before sharing. <code>orient</code> is experimental.</p>
+      <p class="fine">Latency figures are medians measured on one Linux x86_64 machine; a one-shot CLI query costs about 100 ms, because each process loads the snapshot and embeds the query. Token and rank numbers come from earlier runs, and retrieval ranks are checked against the golden records under <code>tests/</code>. Session results can contain private conversation text — review before sharing. <code>orient</code> is experimental.</p>
     </div>
   </footer>
 

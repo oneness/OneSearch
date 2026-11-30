@@ -10,3 +10,4 @@
 !.oneloop/skills/
 !.oneloop/skills/**
 .onesearch/
+experiments/__pycache__/

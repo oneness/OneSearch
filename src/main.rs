@@ -56,7 +56,7 @@ struct OutputArgs {
     /// Emit one JSON object per query instead of text.
     #[arg(long)]
     json: bool,
-    /// Show every chunk, including repeats of a file already listed.
+    /// Show every chunk instead of the read plan.
     #[arg(long)]
     all_chunks: bool,
     /// Print elapsed milliseconds to stderr (timing only).
@@ -181,13 +181,14 @@ fn run_search(
     if args.output.timing {
         report_timing(started, &query);
     }
-    output::print(
-        &query,
-        &results,
-        args.output.explain,
-        args.output.json,
-        rank,
-    );
+    let plan = output::plan(index, &query, &results, output::PLAN_RANGES_PER_FILE);
+    if args.output.json {
+        output::print(&query, &results, false, true, rank, &plan);
+    } else if args.output.all_chunks || args.output.explain {
+        output::print(&query, &results, args.output.explain, false, rank, &plan);
+    } else {
+        output::print_plan(&query, &plan);
+    }
     Ok(())
 }
 
@@ -210,13 +211,14 @@ fn run_batch(
         if args.output.timing {
             report_timing(started, &query);
         }
-        output::print(
-            &query,
-            &results,
-            args.output.explain,
-            args.output.json,
-            rank,
-        );
+        let plan = output::plan(index, &query, &results, output::PLAN_RANGES_PER_FILE);
+        if args.output.json {
+            output::print(&query, &results, false, true, rank, &plan);
+        } else if args.output.all_chunks || args.output.explain {
+            output::print(&query, &results, args.output.explain, false, rank, &plan);
+        } else {
+            output::print_plan(&query, &plan);
+        }
     }
     Ok(())
 }

@@ -8,6 +8,5 @@ binary="$BIN_DIR/target/release/onesearch"
 if [[ ! -x "$binary" ]]; then
   binary="$SCRIPT_DIR/onesearch"
 fi
-echo binary $binary
 
 exec "$binary" "$@"

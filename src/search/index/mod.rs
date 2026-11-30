@@ -172,13 +172,29 @@ impl SearchIndex {
         };
         let lexical = if self.config.rank.runs_lexical() {
             let lex_phase = Timer::new("lexical search", self.config.timing);
-            let found: Vec<(usize, f32)> = self
+            let anchors = ranking::anchors::anchors(query);
+            let mut lists: Vec<Vec<(usize, f32)>> = vec![self
                 .lexical
                 .search(query, self.chunks.len())
                 .into_iter()
                 .filter(|(id, _)| allowed(*id))
                 .take(depth)
-                .collect();
+                .collect()];
+            for anchor in &anchors {
+                let found = self
+                    .lexical
+                    .search(anchor, self.chunks.len())
+                    .into_iter()
+                    .filter(|(id, _)| allowed(*id))
+                    .take(depth)
+                    .collect();
+                lists.push(found);
+            }
+            let found = if anchors.is_empty() {
+                lists.pop().unwrap_or_default()
+            } else {
+                ranking::anchors::merge(lists, depth)
+            };
             drop(lex_phase);
             found
         } else {

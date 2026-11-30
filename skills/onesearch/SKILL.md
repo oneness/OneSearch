@@ -108,11 +108,12 @@ neighbors, **semantic** to understand the behavior.
 
 ## Reading the results
 
-1. **The index above the previews is the map.** Read all of it before any
-   preview: it names every hit's file, range and first declaration. Previews are
-   for the one hit you chose, not for browsing.
+1. **The plan is the map.** `search` prints a read plan: the ranked files and
+   the `path:start-end` ranges worth opening, with the matching range marked `*`
+   and its block body included. Read the plan before opening anything.
 2. **Read the printed range, not the file.** `path:start-end` is the answer's
    neighbourhood; jumping to a whole-file read is the expensive failure mode.
+   Add `--all-chunks` when you need the source bodies in the output.
 3. Ranks are reading order, not probability. `--explain` prints semantic and
    lexical ranks with every score multiplier, `--json` for structure, `--timing`
    for cost.
@@ -139,10 +140,11 @@ os related src/session.ts:120-160 -k 5
 os --repo-dir ~/other/checkout --session-dir ~/logs search "retry logic"
 ```
 
-`-k` caps output (10 for `search`, 5 for `related`), and each hit is one line of
-index plus its code, so `-k 20` is a lot of lines: pipe through `head` only
-knowingly. Results keep one hit per file, except session logs, where each hit is
-a different turn of the same day.
+`-k` caps output (10 files for `search`, 5 for `related`). By default `search`
+prints a read plan of locations, not code; add `--all-chunks` to print every
+matching chunk with its body, and pipe through `head` knowingly. Results keep one
+file per plan entry, except session logs, where each hit is a different turn of
+the same day.
 
 `index` builds or refreshes the snapshot and prints its size; `clear` deletes
 it (safe — the next search rebuilds). A `session` hit can be a tool call or a

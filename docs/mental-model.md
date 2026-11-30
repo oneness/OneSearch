@@ -2,9 +2,10 @@
 
 OneSearch is a snapshot and a query over it. `index` walks the tracked files,
 chunks and embeds them, records what each chunk declares, and folds two
-retrievers into one `.osb` file; `search` loads that file, asks cosine and BM25
-for candidates, and fuses their ranks into one order.
+retrievers into one `.osb` file; `search` loads that file, asks cosine, BM25 and
+code-shaped query anchors for candidates, and fuses their ranks into one order.
 <!-- module: search --> <!-- module: search::index --> <!-- module: search::ranking -->
+<!-- module: search::ranking::anchors -->
 <!-- module: search::chunking::declarations -->
 
 ## The flow
@@ -39,14 +40,14 @@ for candidates, and fuses their ranks into one order.
 +--------------------------------------------------------------------+
 | codec     .osb: magic ONSEARCH, format 5, blake3, atomic write     |
 +--------------------------------------------------------------------+
-                                   |  query: encode once
+                                   |  query: encode once; names as anchors
                                    |
                 +------------------+----------------+
                 |                                   |
                 v                                   v
 +--------------------------------+  +--------------------------------+
 | cosine candidates              |  | lexical candidates             |
-| exact scan over f32 rows       |  | bm25 over interned terms       |
+| exact scan over f32 rows       |  | bm25 + code anchors            |
 +--------------------------------+  +--------------------------------+
                 |                                   |
                 +------------------+----------------+
@@ -59,7 +60,7 @@ for candidates, and fuses their ranks into one order.
                                    |
                                    v
 +--------------------------------------------------------------------+
-| output    sort, tie on path then line, one hit per file            |
+| output    read plan: ranges + matched block                         |
 +--------------------------------------------------------------------+
 ```
 

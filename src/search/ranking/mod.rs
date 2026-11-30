@@ -1,5 +1,6 @@
 //! The RRF constant, alpha, rank mode, and symbol-versus-question classification.
 
+pub mod anchors;
 pub mod boosting;
 pub mod fusion;
 pub mod penalties;

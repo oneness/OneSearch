@@ -9,7 +9,7 @@ use crate::search::{
     filter::Filter,
     index::SearchIndex,
     ranking::RankMode,
-    types::{ExplainedResult, SearchResult, SourceType},
+    types::{ExplainedResult, PlanFile, PlanRange, SearchResult, SourceType},
 };
 use anyhow::Result;
 
@@ -86,6 +86,173 @@ pub fn fold_to_files(results: Vec<ExplainedResult>, k: usize) -> Vec<ExplainedRe
         }
     }
     kept
+}
+
+/// How many ranges one file contributes to a read plan.
+///
+/// Enough to cover the matching block and its immediate neighbours without
+/// turning the plan into a second copy of the file.
+pub const PLAN_RANGES_PER_FILE: usize = 24;
+
+fn plan_terms(query: &str) -> Vec<String> {
+    const STOP: &[&str] = &[
+        "where", "what", "when", "which", "this", "that", "with", "from", "into", "have", "does",
+        "should", "would", "could", "there", "their", "about", "after", "before", "error", "issue",
+        "test",
+    ];
+    let mut terms: Vec<String> = Vec::new();
+    for term in query.split(|character: char| !character.is_alphanumeric()) {
+        let lowered = term.to_lowercase();
+        if lowered.len() >= 4 && !STOP.contains(&lowered.as_str()) && !terms.contains(&lowered) {
+            terms.push(lowered);
+        }
+    }
+    terms
+}
+
+fn overlap(content: &str, terms: &[String]) -> usize {
+    let words: std::collections::BTreeSet<String> = content
+        .split(|character: char| !character.is_alphanumeric())
+        .map(str::to_lowercase)
+        .collect();
+    terms.iter().filter(|term| words.contains(*term)).count()
+}
+
+/// A read plan: the top distinct files, each with the indexed blocks worth
+/// opening. Blocks are chosen by query-term overlap, then proximity to the
+/// matching block. Language-agnostic: it only uses chunk boundaries and text.
+pub fn plan(
+    index: &SearchIndex,
+    query: &str,
+    results: &[ExplainedResult],
+    per_file: usize,
+) -> Vec<PlanFile> {
+    let terms = plan_terms(query);
+    let mut seen: Vec<&str> = Vec::new();
+    let mut files = Vec::new();
+    for item in results {
+        let path = item.result.chunk.file_path.as_str();
+        if seen.contains(&path) {
+            continue;
+        }
+        seen.push(path);
+        let mut nearby: Vec<_> = index
+            .chunks()
+            .iter()
+            .filter(|chunk| {
+                chunk.file_path == path
+                    && chunk.source_type == item.result.chunk.source_type
+                    && !chunk.is_test
+            })
+            .collect();
+        if nearby.is_empty() {
+            nearby.push(&item.result.chunk);
+        }
+        let top_start = item.result.chunk.start_line;
+        let top_end = item.result.chunk.end_line;
+        nearby.sort_by_key(|chunk| {
+            let is_top = chunk.start_line == top_start && chunk.end_line == top_end;
+            (
+                !is_top,
+                std::cmp::Reverse(overlap(&chunk.content, &terms)),
+                chunk.start_line.abs_diff(top_start),
+                chunk.start_line,
+                chunk.end_line,
+            )
+        });
+        nearby.truncate(per_file.max(1));
+        nearby.sort_by_key(|chunk| (chunk.start_line, chunk.end_line));
+
+        let ranges: Vec<PlanRange> = nearby
+            .into_iter()
+            .map(|chunk| PlanRange {
+                start_line: chunk.start_line,
+                end_line: chunk.end_line,
+                label: label(&chunk.content),
+                declarations: chunk
+                    .declarations
+                    .iter()
+                    .map(|declaration| declaration.name.clone())
+                    .collect(),
+                top_hit: chunk.start_line == top_start && chunk.end_line == top_end,
+                content: (chunk.start_line == top_start && chunk.end_line == top_end)
+                    .then(|| chunk.content.clone()),
+            })
+            .collect();
+        let ranges = merge_ranges(ranges);
+        files.push(PlanFile {
+            file_path: path.to_owned(),
+            score: item.result.score,
+            ranges,
+        });
+    }
+    files
+}
+
+/// Merge adjacent or nearly adjacent blocks so a file outline stays short.
+/// A tiny block immediately after a function is part of the same read range.
+fn merge_ranges(mut ranges: Vec<PlanRange>) -> Vec<PlanRange> {
+    ranges.sort_by_key(|range| (range.start_line, range.end_line));
+    let mut out: Vec<PlanRange> = Vec::new();
+    for range in ranges {
+        if let Some(last) = out.last_mut() {
+            let adjacent = range.start_line <= last.end_line.saturating_add(2);
+            let size = range.end_line.saturating_sub(last.start_line);
+            if adjacent && size <= 80 {
+                last.end_line = last.end_line.max(range.end_line);
+                last.top_hit |= range.top_hit;
+                if last.content.is_none() {
+                    last.content = range.content;
+                }
+                for declaration in range.declarations {
+                    if !last.declarations.contains(&declaration) {
+                        last.declarations.push(declaration);
+                    }
+                }
+                continue;
+            }
+        }
+        out.push(range);
+    }
+    out
+}
+
+/// Text form of [`plan`]: locations and labels, never source bodies.
+pub fn render_plan(query: &str, files: &[PlanFile]) -> String {
+    if files.is_empty() {
+        return format!("no read plan for {query}\n");
+    }
+    let mut out = format!("read plan for {query}:\n");
+    for (position, file) in files.iter().enumerate() {
+        out.push_str(&format!(
+            "{:>2}  {}  ({:.4})\n",
+            position + 1,
+            file.file_path,
+            file.score
+        ));
+        for range in &file.ranges {
+            let marker = if range.top_hit { " *" } else { "" };
+            let declarations = if range.declarations.is_empty() {
+                String::new()
+            } else {
+                format!("  [{}]", range.declarations.join(", "))
+            };
+            out.push_str(&format!(
+                "      read {:>5}-{:<5} {:60}{declarations}{marker}\n",
+                range.start_line,
+                range.end_line,
+                range.label.chars().take(60).collect::<String>()
+            ));
+            if let Some(content) = &range.content {
+                out.push_str("        |\n");
+                for line in content.lines() {
+                    out.push_str(&format!("        | {line}\n"));
+                }
+                out.push_str("        |\n");
+            }
+        }
+    }
+    out
 }
 
 /// How `--explain` names a half that was skipped, as opposed to one whose
@@ -165,13 +332,10 @@ pub fn render(query: &str, results: &[ExplainedResult], explain: bool, mode: Ran
     out
 }
 
-/// The `--json` object for a search: one object per query, carrying the full
-/// breakdown so a caller can audit ranking without re-running it.
-///
-/// A value rather than a `println!`, for the same reason as [`render`]: the keys
+/// The `--json` object for a search: the ranking plus the read plan. The keys
 /// are a contract for whatever parses them.
-pub fn json(query: &str, results: &[ExplainedResult]) -> String {
-    object(query, results)
+pub fn json(query: &str, results: &[ExplainedResult], files: &[PlanFile]) -> String {
+    serde_json::json!({ "query": query, "results": results, "plan": files }).to_string()
 }
 
 /// The `--json` object for `related`, whose results carry no breakdown.
@@ -183,10 +347,22 @@ fn object<T: serde::Serialize + ?Sized>(query: &str, results: &T) -> String {
     serde_json::json!({ "query": query, "results": results }).to_string()
 }
 
+/// Print the plan as locations.
+pub fn print_plan(query: &str, files: &[PlanFile]) {
+    print!("{}", render_plan(query, files));
+}
+
 /// Print what [`render`] rendered, or the JSON object when `json` is set.
-pub fn print(query: &str, results: &[ExplainedResult], explain: bool, json: bool, rank: RankMode) {
+pub fn print(
+    query: &str,
+    results: &[ExplainedResult],
+    explain: bool,
+    json: bool,
+    rank: RankMode,
+    files: &[PlanFile],
+) {
     if json {
-        println!("{}", self::json(query, results));
+        println!("{}", self::json(query, results, files));
         return;
     }
     print!("{}", render(query, results, explain, rank));
@@ -496,7 +672,7 @@ mod tests {
     #[test]
     fn the_json_object_carries_the_query_and_the_breakdown() {
         let payload: serde_json::Value =
-            serde_json::from_str(&json("alpha", &[result("src/a.ts", 1, 0.02)])).unwrap();
+            serde_json::from_str(&json("alpha", &[result("src/a.ts", 1, 0.02)], &[])).unwrap();
         assert_eq!(payload["query"], "alpha");
         let hit = &payload["results"][0];
         assert_eq!(hit["result"]["chunk"]["file_path"], "src/a.ts");
@@ -574,6 +750,53 @@ mod tests {
     /// fetching only `top_k` results would let three chunks of one file occupy
     /// every slot and return a single folded hit where three files were asked
     /// for.
+    #[test]
+    fn a_read_plan_expands_top_file_with_neighbours() {
+        use crate::search::config::Config;
+        use crate::search::embed;
+        use crate::search::index::bm25::Bm25Index;
+        use crate::search::index::codec::EMBEDDING_DIM;
+        use crate::search::types::{Chunk, SourceType};
+        use std::sync::Arc;
+
+        let chunks: Vec<Chunk> = [
+            ("a.rs", 1, 5, "fn first() {}"),
+            ("a.rs", 10, 15, "fn second() {}"),
+            ("a.rs", 30, 35, "fn third() {}"),
+            ("b.rs", 1, 5, "fn other() {}"),
+        ]
+        .into_iter()
+        .map(|(path, start, end, content)| Chunk {
+            content: content.into(),
+            file_path: path.into(),
+            source_type: SourceType::Code,
+            start_line: start,
+            end_line: end,
+            language: Some("rs".into()),
+            is_test: false,
+            declarations: Vec::new(),
+        })
+        .collect();
+        let flat = vec![0.0; chunks.len() * EMBEDDING_DIM];
+        let encoder: embed::Encoder = Arc::new(|texts: &[String]| {
+            Ok(texts.iter().map(|_| vec![0.0; EMBEDDING_DIM]).collect())
+        });
+        let mut index = SearchIndex::with_encoder(Config::default(), Bm25Index::default(), encoder);
+        index.add_chunks(chunks, flat).unwrap();
+        let mut top = result("a.rs", 30, 1.0);
+        top.result.chunk.end_line = 35;
+        let plan = plan(&index, "third", &[top], 4);
+        assert_eq!(plan[0].file_path, "a.rs");
+        assert_eq!(plan[0].ranges.len(), 3);
+        assert_eq!(
+            plan[0].ranges.iter().filter(|range| range.top_hit).count(),
+            1
+        );
+        assert_eq!(plan[0].ranges[0].start_line, 1);
+        assert_eq!(plan[0].ranges[2].content.as_deref(), Some("fn third() {}"));
+        assert!(render_plan("third", &plan).contains("fn third() {}"));
+    }
+
     #[test]
     fn folding_fills_slots_behind_repeated_files() {
         use crate::search::config::Config;

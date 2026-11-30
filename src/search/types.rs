@@ -54,6 +54,29 @@ pub struct SearchResult {
     pub match_type: MatchType,
 }
 
+/// One range a reader should open, with the declaration it starts at.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlanRange {
+    pub start_line: u32,
+    pub end_line: u32,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub declarations: Vec<String>,
+    /// The range that actually matched the query, not a neighbour.
+    pub top_hit: bool,
+    /// The matched block's source, carried so an agent need not read it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<String>,
+}
+
+/// One file in a read plan: the ranked file and the ranges worth opening.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlanFile {
+    pub file_path: String,
+    pub score: f32,
+    pub ranges: Vec<PlanRange>,
+}
+
 /// The RRF contributions and multipliers behind a search result's score.
 /// Ranks are 1-based; a missing rank contributes zero to RRF.
 #[derive(Debug, Clone, Serialize, Deserialize)]
