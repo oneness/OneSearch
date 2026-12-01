@@ -317,40 +317,39 @@
             <span class="term-live"><span class="pulse" aria-hidden="true"></span> looping live query</span>
           </div>
           <div class="term-body">
-<pre><code><span class="t-line cmd" style="--i:0"><span class="prompt">$</span> <span class="cmd-text">os search 'ASCIIUsernameValidator trailing newline' -k 1</span></span>
-<span class="t-line" style="--i:1">read plan for ASCIIUsernameValidator trailing newline:</span>
-<span class="t-line" style="--i:2"> 1  django/contrib/auth/validators.py  (0.0098)</span>
-<span class="t-line" style="--i:3">      read     1-25    import re                                                     [ASCIIUsernameValidator, UnicodeUsernameValidator] *</span>
-<span class="t-line" style="--i:4">        |</span>
-<span class="t-line" style="--i:5">        | import re</span>
-<span class="t-line" style="--i:6">        | </span>
-<span class="t-line" style="--i:7">        | from django.core import validators</span>
-<span class="t-line" style="--i:8">        | from django.utils.deconstruct import deconstructible</span>
-<span class="t-line" style="--i:9">        | from django.utils.translation import gettext_lazy as _</span>
-<span class="t-line" style="--i:10">        | </span>
-<span class="t-line" style="--i:11">        | </span>
-<span class="t-line" style="--i:12">        | @deconstructible</span>
-<span class="t-line" style="--i:13">        | class ASCIIUsernameValidator(validators.RegexValidator):</span>
-<span class="t-line" style="--i:14">        |     regex = r&#x27;^[\w.@+-]+$&#x27;</span>
-<span class="t-line" style="--i:15">        |     message = _(</span>
-<span class="t-line" style="--i:16">        |         &#x27;Enter a valid username. This value may contain only English letters, &#x27;</span>
-<span class="t-line" style="--i:17">        |         &#x27;numbers, and @/./+/-/_ characters.&#x27;</span>
-<span class="t-line" style="--i:18">        |     )</span>
-<span class="t-line" style="--i:19">        |     flags = re.ASCII</span>
-<span class="t-line" style="--i:20">        | </span>
-<span class="t-line" style="--i:21">        | </span>
-<span class="t-line" style="--i:22">        | @deconstructible</span>
-<span class="t-line" style="--i:23">        | class UnicodeUsernameValidator(validators.RegexValidator):</span>
-<span class="t-line" style="--i:24">        |     regex = r&#x27;^[\w.@+-]+$&#x27;</span>
-<span class="t-line" style="--i:25">        |     message = _(</span>
-<span class="t-line" style="--i:26">        |         &#x27;Enter a valid username. This value may contain only letters, &#x27;</span>
-<span class="t-line" style="--i:27">        |         &#x27;numbers, and @/./+/-/_ characters.&#x27;</span>
-<span class="t-line" style="--i:28">        |     )</span>
-<span class="t-line" style="--i:29">        |     flags = 0</span>
-<span class="t-line" style="--i:30">        |</span></code></pre>
+<pre><code><span class="t-line cmd" style="--i:0"><span class="prompt">$</span> <span class="cmd-text">os search 'ASCIIUsernameValidator trailing newline' -k 1 --agent</span></span>
+<span class="t-line" style="--i:1"> 1 django/contrib/auth/validators.py:1-25</span>
+<span class="t-line" style="--i:2"></span>
+<span class="t-line" style="--i:3">-- 1 django/contrib/auth/validators.py:1-25</span>
+<span class="t-line" style="--i:4">import re</span>
+<span class="t-line" style="--i:5"></span>
+<span class="t-line" style="--i:6">from django.core import validators</span>
+<span class="t-line" style="--i:7">from django.utils.deconstruct import deconstructible</span>
+<span class="t-line" style="--i:8">from django.utils.translation import gettext_lazy as _</span>
+<span class="t-line" style="--i:9"></span>
+<span class="t-line" style="--i:10"></span>
+<span class="t-line" style="--i:11">@deconstructible</span>
+<span class="t-line" style="--i:12">class ASCIIUsernameValidator(validators.RegexValidator):</span>
+<span class="t-line" style="--i:13">    regex = r&#x27;^[\w.@+-]+$&#x27;</span>
+<span class="t-line" style="--i:14">    message = _(</span>
+<span class="t-line" style="--i:15">        &#x27;Enter a valid username. This value may contain only English letters, &#x27;</span>
+<span class="t-line" style="--i:16">        &#x27;numbers, and @/./+/-/_ characters.&#x27;</span>
+<span class="t-line" style="--i:17">    )</span>
+<span class="t-line" style="--i:18">    flags = re.ASCII</span>
+<span class="t-line" style="--i:19"></span>
+<span class="t-line" style="--i:20"></span>
+<span class="t-line" style="--i:21">@deconstructible</span>
+<span class="t-line" style="--i:22">class UnicodeUsernameValidator(validators.RegexValidator):</span>
+<span class="t-line" style="--i:23">    regex = r&#x27;^[\w.@+-]+$&#x27;</span>
+<span class="t-line" style="--i:24">    message = _(</span>
+<span class="t-line" style="--i:25">        &#x27;Enter a valid username. This value may contain only letters, &#x27;</span>
+<span class="t-line" style="--i:26">        &#x27;numbers, and @/./+/-/_ characters.&#x27;</span>
+<span class="t-line" style="--i:27">    )</span>
+<span class="t-line" style="--i:28">    flags = 0</span>
+</code></pre>
           </div>
         </div>
-        <p class="term-caption">The run loops like a screencast; the text is captured verbatim in <code>~/repos/Django</code>, checked out at the SWE-bench base commit for <code>django__django-11099</code> and asked with a short phrase from the issue title. The plan names the file and range, then prints the matched block. The number beside each file is its raw fusion score, not a confidence — it shifts with <code>-k</code>, and <code>--explain</code> rescales the best hit to 100. <code>--all-chunks</code> returns every body; <code>--json</code> carries both the ranking and the plan.</p>
+        <p class="term-caption">The run loops like a screencast; the text is captured verbatim in <code>~/repos/Django</code>, checked out at the SWE-bench base commit for <code>django__django-11099</code> and asked with a short phrase from the issue title. <code>--agent</code> prints the ranked file list, then only the top match block; the other hits stay as locations. Default search prints every hit block, <code>--explain</code> adds ranking detail, and <code>--json</code> carries both the ranking and a read plan of ranges.</p>
         <p class="install-label" id="quick-start-label">Quick start</p>
         <div class="install" aria-labelledby="quick-start-label">
           <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash</code>

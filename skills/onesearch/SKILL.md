@@ -108,15 +108,17 @@ neighbors, **semantic** to understand the behavior.
 
 ## Reading the results
 
-1. **The plan is the map.** `search` prints a read plan: the ranked files and
-   the `path:start-end` ranges worth opening, with the matching range marked `*`
-   and its block body included. Read the plan before opening anything.
+1. **The list is the map.** Default `search` prints every hit once as
+   `path:start-end` with its score and declaration label, then its full block.
+   Read the whole list before opening any one block.
 2. **Read the printed range, not the file.** `path:start-end` is the answer's
    neighbourhood; jumping to a whole-file read is the expensive failure mode.
-   Add `--all-chunks` when you need the source bodies in the output.
-3. Ranks are reading order, not probability. `--explain` prints semantic and
-   lexical ranks with every score multiplier, `--json` for structure, `--timing`
-   for cost.
+3. **`--agent` is the compact view.** It keeps the ordered file list but prints
+   only the top hit's block, in the same `-- 1 file:range` style. Hits 2..k stay
+   as locations — open one or use `related` if it matters.
+4. Ranks are reading order, not probability. `--explain` prints semantic and
+   lexical ranks with every score multiplier, `--json` carries both `results`
+   and a `plan` of ranges per file, `--timing` reports cost.
 4. **Open before searching again.** After a search, read one returned range
    before issuing another search or a grep. A grep is justified only by a
    literal you already hold; rewriting a hit into a grep throws away the ranking
@@ -134,17 +136,17 @@ reindexes a stale snapshot by itself.
 
 ```sh
 os search "how are sessions persisted"
+os search "how are sessions persisted" --agent
 os search "how is the retry policy designed" --filter docs
 printf 'first phrasing\nsecond phrasing\n' | os batch
 os related src/session.ts:120-160 -k 5
 os --repo-dir ~/other/checkout --session-dir ~/logs search "retry logic"
 ```
 
-`-k` caps output (10 files for `search`, 5 for `related`). By default `search`
-prints a read plan of locations, not code; add `--all-chunks` to print every
-matching chunk with its body, and pipe through `head` knowingly. Results keep one
-file per plan entry, except session logs, where each hit is a different turn of
-the same day.
+`-k` caps output (10 files for `search`, 5 for `related`). Text output keeps one
+hit per file and prints every matched block; `--agent` prints only the top
+block, and `--all-chunks` keeps repeats of a file and prints every body. Pipe
+through `head` knowingly. Sessions keep one hit per turn, not per day's file.
 
 `index` builds or refreshes the snapshot and prints its size; `clear` deletes
 it (safe — the next search rebuilds). A `session` hit can be a tool call or a

@@ -56,9 +56,12 @@ struct OutputArgs {
     /// Emit one JSON object per query instead of text.
     #[arg(long)]
     json: bool,
-    /// Show every chunk instead of the read plan.
+    /// Show every chunk, including repeats of a file already listed.
     #[arg(long)]
     all_chunks: bool,
+    /// Print only the file list and the top match's block, for agents.
+    #[arg(long)]
+    agent: bool,
     /// Print elapsed milliseconds to stderr (timing only).
     #[arg(long)]
     timing: bool,
@@ -141,10 +144,16 @@ enum Command {
     Clear(ClearArgs),
 }
 
-/// Whether repeats of a file are folded away. Text output folds; `--json` and
-/// `--all-chunks` report the ranking itself.
-fn folding(json: bool, all_chunks: bool) -> bool {
-    !json && !all_chunks
+/// Whether repeats of a file are folded away. The default text and `--agent`
+/// views spend one slot per file; `--json` and `--all-chunks` keep the ranking.
+fn folding(json: bool, all_chunks: bool, agent: bool) -> bool {
+    if json {
+        false
+    } else if agent {
+        true
+    } else {
+        !all_chunks
+    }
 }
 
 /// A command-line rank mode overrides the configuration's default. It is a
@@ -176,18 +185,18 @@ fn run_search(
         &query,
         args.output.top_k,
         filter,
-        folding(args.output.json, args.output.all_chunks),
+        folding(args.output.json, args.output.all_chunks, args.output.agent),
     )?;
     if args.output.timing {
         report_timing(started, &query);
     }
-    let plan = output::plan(index, &query, &results, output::PLAN_RANGES_PER_FILE);
     if args.output.json {
-        output::print(&query, &results, false, true, rank, &plan);
-    } else if args.output.all_chunks || args.output.explain {
-        output::print(&query, &results, args.output.explain, false, rank, &plan);
+        let plan = output::plan(index, &query, &results, output::PLAN_RANGES_PER_FILE);
+        output::print_json(&query, &results, &plan);
+    } else if args.output.agent {
+        output::print_agent(&query, &results);
     } else {
-        output::print_plan(&query, &plan);
+        output::print(&query, &results, args.output.explain, rank);
     }
     Ok(())
 }
@@ -200,7 +209,7 @@ fn run_batch(
 ) -> anyhow::Result<()> {
     // First query includes model warm-up; later queries are the in-process
     // steady state used for timing.
-    let fold = folding(args.output.json, args.output.all_chunks);
+    let fold = folding(args.output.json, args.output.all_chunks, args.output.agent);
     for line in std::io::stdin().lock().lines() {
         let query = line?;
         if query.trim().is_empty() {
@@ -211,13 +220,13 @@ fn run_batch(
         if args.output.timing {
             report_timing(started, &query);
         }
-        let plan = output::plan(index, &query, &results, output::PLAN_RANGES_PER_FILE);
         if args.output.json {
-            output::print(&query, &results, false, true, rank, &plan);
-        } else if args.output.all_chunks || args.output.explain {
-            output::print(&query, &results, args.output.explain, false, rank, &plan);
+            let plan = output::plan(index, &query, &results, output::PLAN_RANGES_PER_FILE);
+            output::print_json(&query, &results, &plan);
+        } else if args.output.agent {
+            output::print_agent(&query, &results);
         } else {
-            output::print_plan(&query, &plan);
+            output::print(&query, &results, args.output.explain, rank);
         }
     }
     Ok(())
@@ -404,6 +413,23 @@ mod tests {
     fn search_without_a_query_is_rejected() {
         let err = parse_error(["onesearch", "search"]);
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+    }
+
+    /// `--agent` selects the compact text view, not the human render or JSON.
+    #[test]
+    fn search_dispatches_the_agent_flag() {
+        use super::Command;
+
+        let cli = Cli::try_parse_from(["onesearch", "search", "q", "--agent"]).unwrap();
+        match cli.command {
+            Command::Search(args) => assert!(args.output.agent),
+            _ => panic!("`--agent` did not reach Command::Search"),
+        }
+        let cli = Cli::try_parse_from(["onesearch", "search", "q"]).unwrap();
+        match cli.command {
+            Command::Search(args) => assert!(!args.output.agent),
+            _ => panic!("search did not dispatch to Command::Search"),
+        }
     }
 
     /// `clear` takes no query, and its scope flags must reach the handler.

@@ -332,6 +332,32 @@ pub fn render(query: &str, results: &[ExplainedResult], explain: bool, mode: Ran
     out
 }
 
+/// The compact agent view: every hit as one `path:start-end` line, then only
+/// the top hit's block. Later hits are pointers, not previews — an agent that
+/// needs one can open the range or ask `related`.
+pub fn render_agent(query: &str, results: &[ExplainedResult]) -> String {
+    if results.is_empty() {
+        return format!("no matches for {query}\n");
+    }
+    let mut out = String::new();
+    for (rank, item) in results.iter().enumerate() {
+        let chunk = &item.result.chunk;
+        out.push_str(&format!(
+            "{:>2} {}:{}-{}\n",
+            rank + 1,
+            chunk.file_path,
+            chunk.start_line,
+            chunk.end_line
+        ));
+    }
+    let top = &results[0].result.chunk;
+    out.push_str(&format!(
+        "\n-- 1 {}:{}-{}\n{}\n",
+        top.file_path, top.start_line, top.end_line, top.content
+    ));
+    out
+}
+
 /// The `--json` object for a search: the ranking plus the read plan. The keys
 /// are a contract for whatever parses them.
 pub fn json(query: &str, results: &[ExplainedResult], files: &[PlanFile]) -> String {
@@ -352,20 +378,19 @@ pub fn print_plan(query: &str, files: &[PlanFile]) {
     print!("{}", render_plan(query, files));
 }
 
-/// Print what [`render`] rendered, or the JSON object when `json` is set.
-pub fn print(
-    query: &str,
-    results: &[ExplainedResult],
-    explain: bool,
-    json: bool,
-    rank: RankMode,
-    files: &[PlanFile],
-) {
-    if json {
-        println!("{}", self::json(query, results, files));
-        return;
-    }
+/// Print the human text render.
+pub fn print(query: &str, results: &[ExplainedResult], explain: bool, rank: RankMode) {
     print!("{}", render(query, results, explain, rank));
+}
+
+/// Print the compact agent render.
+pub fn print_agent(query: &str, results: &[ExplainedResult]) {
+    print!("{}", render_agent(query, results));
+}
+
+/// Print the JSON object with the read plan.
+pub fn print_json(query: &str, results: &[ExplainedResult], files: &[PlanFile]) {
+    println!("{}", json(query, results, files));
 }
 
 /// The `related` output: raw cosine similarity, and no score scale, because every
@@ -571,6 +596,30 @@ mod tests {
                 "-- 2 src/b.ts:1-5\nconst beta = 1;\n\n",
             )
         );
+    }
+
+    #[test]
+    fn agent_output_lists_every_hit_but_prints_only_the_top_block() {
+        let mut top = result("src/a.ts", 3, 0.02);
+        top.result.chunk.end_line = 9;
+        top.result.chunk.content = "export function alpha() {}".into();
+        let mut second = result("src/b.ts", 1, 0.01);
+        second.result.chunk.content = "const beta = 1;".into();
+
+        assert_eq!(
+            render_agent("alpha", &[top, second]),
+            concat!(
+                " 1 src/a.ts:3-9\n",
+                " 2 src/b.ts:1-5\n",
+                "\n",
+                "-- 1 src/a.ts:3-9\nexport function alpha() {}\n",
+            )
+        );
+    }
+
+    #[test]
+    fn agent_output_with_no_hits_says_so() {
+        assert_eq!(render_agent("nothing", &[]), "no matches for nothing\n");
     }
 
     #[test]

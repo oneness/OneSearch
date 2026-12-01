@@ -60,7 +60,7 @@ code-shaped query anchors for candidates, and fuses their ranks into one order.
                                    |
                                    v
 +--------------------------------------------------------------------+
-| output    read plan: ranges + matched block                         |
+| output    ranked hits + blocks; --agent top block; --json plan    |
 +--------------------------------------------------------------------+
 ```
 
