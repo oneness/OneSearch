@@ -217,44 +217,6 @@ fn merge_ranges(mut ranges: Vec<PlanRange>) -> Vec<PlanRange> {
     out
 }
 
-/// Text form of [`plan`]: locations and labels, never source bodies.
-pub fn render_plan(query: &str, files: &[PlanFile]) -> String {
-    if files.is_empty() {
-        return format!("no read plan for {query}\n");
-    }
-    let mut out = format!("read plan for {query}:\n");
-    for (position, file) in files.iter().enumerate() {
-        out.push_str(&format!(
-            "{:>2}  {}  ({:.4})\n",
-            position + 1,
-            file.file_path,
-            file.score
-        ));
-        for range in &file.ranges {
-            let marker = if range.top_hit { " *" } else { "" };
-            let declarations = if range.declarations.is_empty() {
-                String::new()
-            } else {
-                format!("  [{}]", range.declarations.join(", "))
-            };
-            out.push_str(&format!(
-                "      read {:>5}-{:<5} {:60}{declarations}{marker}\n",
-                range.start_line,
-                range.end_line,
-                range.label.chars().take(60).collect::<String>()
-            ));
-            if let Some(content) = &range.content {
-                out.push_str("        |\n");
-                for line in content.lines() {
-                    out.push_str(&format!("        | {line}\n"));
-                }
-                out.push_str("        |\n");
-            }
-        }
-    }
-    out
-}
-
 /// How `--explain` names a half that was skipped, as opposed to one whose
 /// candidates were fetched but did not include this chunk.
 fn rank_label(rank: Option<usize>, ran: bool) -> String {
@@ -371,11 +333,6 @@ pub fn json_related(file_path: &str, line: u32, results: &[SearchResult]) -> Str
 
 fn object<T: serde::Serialize + ?Sized>(query: &str, results: &T) -> String {
     serde_json::json!({ "query": query, "results": results }).to_string()
-}
-
-/// Print the plan as locations.
-pub fn print_plan(query: &str, files: &[PlanFile]) {
-    print!("{}", render_plan(query, files));
 }
 
 /// Print the human text render.
@@ -843,7 +800,6 @@ mod tests {
         );
         assert_eq!(plan[0].ranges[0].start_line, 1);
         assert_eq!(plan[0].ranges[2].content.as_deref(), Some("fn third() {}"));
-        assert!(render_plan("third", &plan).contains("fn third() {}"));
     }
 
     #[test]

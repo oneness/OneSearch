@@ -126,7 +126,6 @@ def search(
     cache: Path,
     timeout: int,
     all_chunks: bool = False,
-    plan: bool = False,
 ) -> dict:
     env = os.environ.copy()
     env["ONELOOP_SEARCH_CACHE_DIR"] = str(cache)
@@ -328,7 +327,6 @@ def main() -> int:
                 cache,
                 args.timeout,
                 args.all_chunks,
-                args.plan,
             )
             metrics = (
                 evaluate_plan(payload.get("plan", []), files, lines)
