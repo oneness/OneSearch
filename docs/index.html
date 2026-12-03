@@ -14,7 +14,7 @@
       --card: #fffefb;
       --ink: #1c1c1b;
       --label: #5f5f5f;
-      --muted: #88857e;
+      --muted: #6f6c66;
       --rule: #dedbd3;
       --accent: #bc4929;
       --term: #191918;
@@ -36,7 +36,7 @@
       line-height: 1.6;
       -webkit-font-smoothing: antialiased;
     }
-    h1, h2, h3, p, ul, dl { margin: 0; }
+    h1, h2, p, ul, dl { margin: 0; }
     a { color: inherit; text-underline-offset: .2em; }
     a:hover { color: var(--accent); }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -153,23 +153,23 @@
 
       <div class="install">
         <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash</code>
-        <button class="copy-btn" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash">copy</button>
+        <button class="copy-btn" type="button" aria-label="Copy the install command" data-copy="curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash">copy</button>
       </div>
-      <p class="note">Installs <code>onesearch</code>, an <code>os</code> shortcut and the agent skill. The first search downloads a 33&nbsp;MB embedding model once and caches it.</p>
+      <p class="note">Installs <code>onesearch</code>, an <code>os</code> shortcut and the agent skill. The first run downloads a 33&nbsp;MB embedding model once and caches it.</p>
     </section>
 
     <div class="wrap numbers">
       <div>
         <strong>0.5 ms</strong>
-        <span>Median of 30 warm queries inside <code>batch</code>, over 21,000 chunks of OneSearch's own source. The slowest took 0.8 ms. Release build, one Linux x86_64 machine.</span>
+        <span>Median of 30 repeat queries inside <code>batch</code>, over 21,000 chunks of OneSearch's own source. The slowest took 0.8 ms. Release build, one Linux x86_64 machine.</span>
       </div>
       <div>
         <strong>15/15</strong>
-        <span>Score over the first 15 SWE-bench Lite test instances at k=10: the returned ranges held the file the real fix changed in every one. <code>git grep</code> found 8 of them.</span>
+        <span>Over the first 15 SWE-bench Lite tasks (real GitHub issues), the ten results always included the changed file. A returned range always covered its changed lines. <code>git grep</code> found 8.</span>
       </div>
       <div>
         <strong>~100 ms</strong>
-        <span>A one-shot <code>os search</code> costs this, because each process loads the snapshot and the model. <code>batch</code> pays that once.</span>
+        <span>A one-shot <code>os search</code> costs this, because each process loads the index and the model. <code>batch</code> pays that once.</span>
       </div>
     </div>
 
@@ -212,7 +212,7 @@ class UnicodeUsernameValidator(validators.RegexValidator):
 </pre>
         </div>
       </div>
-      <p class="caption"><code>--agent</code> prints the ranked file list and only the top match's block; the other hits stay as locations. Without it, every hit prints its block. <code>--explain</code> adds the ranking detail, and <code>--json</code> returns the ranking plus a read plan of ranges.</p>
+      <p class="caption"><code>--agent</code> prints the ranked file list and only the top match's block; the other hits stay as locations. Without it, every hit prints its block. <code>--explain</code> adds the ranking detail, and <code>--json</code> returns the same results as data, with a list of ranges for each file.</p>
     </section>
 
     <section class="wrap" id="commands">
@@ -225,10 +225,10 @@ class UnicodeUsernameValidator(validators.RegexValidator):
           <tbody>
             <tr><td><code>search QUERY</code></td><td>Answer one query and print the ranked hits, each with the body of its matching range. Text output keeps one hit per file.</td></tr>
             <tr><td><code>batch</code></td><td>Read one query per line from stdin. The model and the index load once.</td></tr>
-            <tr><td><code>related FILE:LINE</code></td><td>Print the chunks nearest a location that a search already gave you. Accepts the <code>FILE:START-END</code> form.</td></tr>
+            <tr><td><code>related FILE:LINE</code></td><td>Print the code nearest a location that a search already gave you. Accepts the <code>FILE:START-END</code> form.</td></tr>
             <tr><td><code>orient</code></td><td>Print a structural map built from source: purpose with citations, entry points, landmarks, layers and flows.</td></tr>
-            <tr><td><code>index</code></td><td>Build or refresh the snapshot and print its chunk count and cache path.</td></tr>
-            <tr><td><code>clear</code></td><td>Delete the cached snapshot. The next search rebuilds it.</td></tr>
+            <tr><td><code>index</code></td><td>Build or refresh the index, then report the chunk count and the cache file path.</td></tr>
+            <tr><td><code>clear</code></td><td>Delete the cached index. The next search rebuilds it.</td></tr>
           </tbody>
         </table>
       </div>
@@ -239,7 +239,7 @@ class UnicodeUsernameValidator(validators.RegexValidator):
         <dt>--session-dir DIR</dt>
         <dd>Session-log store to index. Repeatable. Defaults to <code>&lt;repo&gt;/.oneloop/sessions</code>.</dd>
         <dt>--filter code|docs|config|session|all</dt>
-        <dd>Which chunks to search. Defaults to <code>code</code>, because docs and config files repeat a question's words and outrank the code it describes.</dd>
+        <dd>Which files to search. Defaults to <code>code</code>, because docs and config files repeat a question's words and outrank the code it describes.</dd>
         <dt>--rank hybrid|lexical|semantic</dt>
         <dd>Use names you already have with <code>lexical</code>, behavior you cannot name with <code>semantic</code>. Defaults to <code>hybrid</code>, which uses both.</dd>
         <dt>-k N, --agent, --json, --explain, --all-chunks, --timing</dt>
@@ -259,10 +259,13 @@ class UnicodeUsernameValidator(validators.RegexValidator):
 
 Printed by `onesearch orient` from source. Every claim cites a file and line.
 
+Calls resolve same-file, then by import, then by a unique global name; ambiguous calls are dropped.
+
 ## Purpose
 
 - OneSearch is a fast, local code and session search tool for humans and agents to start grokking on projects. It helps agents get the information they need quickly, with less back and forth, so they spend less time and fewer tokens completing a task. (README.md:3)
 - OneSearch indexes a Git checkout and coding-agent session logs, and answers questions with ranked file ranges. One Rust binary, MIT licence, no server. (docs/index.html:7)
+…
 </pre>
         </div>
       </div>
@@ -272,7 +275,7 @@ Printed by `onesearch orient` from source. Every claim cites a file and line.
     <section class="wrap" id="sessions">
       <h2>Past sessions</h2>
       <p>OneSearch indexes agent session logs beside the code, so a question about an earlier decision returns the turn that made it. By default it reads <code>.oneloop/sessions</code> in the checkout. <code>--session-dir</code> adds OneLoop, Codex, Claude Code and Antigravity stores. It detects the format from the records, not from the directory name.</p>
-      <p>OneSearch keeps a conversation whole. For a tool call it keeps only the target. For a tool result it keeps the head and the tail, so the verdict at the end of a long log stays searchable. Ask for these chunks with <code>--filter session</code>, which keeps them out of code queries. Session text can hold private conversation, so review it before you share it.</p>
+      <p>OneSearch keeps a conversation whole. For a tool call it keeps only the target. For a tool result it keeps the head and the tail, so the verdict at the end of a long log stays searchable. Ask for them with <code>--filter session</code>, which keeps them out of code queries. Session text can hold private conversation, so review it before you share it.</p>
     </section>
 
     <section class="wrap" id="agents">
@@ -286,10 +289,10 @@ Printed by `onesearch orient` from source. Every claim cites a file and line.
     <h2>Limits</h2>
     <ul>
       <li>The target must be a Git checkout with <code>git</code> on the PATH, and it indexes tracked files only.</li>
-      <li>The first search downloads the embedding model from Hugging Face (33&nbsp;MB) and caches it. Queries after that do not touch the network.</li>
+      <li>Only the first run touches the network, to fetch the embedding model. Later queries stay local.</li>
       <li>Release binaries ship for Linux x86_64 and macOS arm64.</li>
-      <li>Source files in other languages fall back to line chunks, so their returned ranges are coarser.</li>
-      <li>OneSearch skips symlinks and files over the size cap. <code>index</code> reports how many.</li>
+      <li>Source files in other languages are split by lines instead of by declarations, so their ranges are coarser.</li>
+      <li>OneSearch skips symlinks and files larger than 1 MiB. <code>index</code> reports how many.</li>
       <li>The latency and benchmark numbers above come from one Linux x86_64 machine. Your hardware, repository and model will move them.</li>
     </ul>
   </footer>
