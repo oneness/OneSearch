@@ -1,6 +1,6 @@
 [package]
 name = "onesearch"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 # `cargo run` must keep choosing the search binary once the project-map tool
 # below adds a second target to the package.
