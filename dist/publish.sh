@@ -96,7 +96,7 @@ Pinned:
 
 Notes:
 
-- First search downloads the embedding model once (~33 MB, cached).
+- The index builds on the first search; nothing is downloaded.
 - \`--repo-dir\` must be a Git checkout; defaults to the current directory.
 - Session results can contain private conversation text — review before sharing.
 
