@@ -115,7 +115,7 @@ The check validates citations against the code, not truth: the model still owns
 the prose. Never hand-edit the artifact. `onesearch orient` prints a cited
 purpose brief, workspace members from package manifests, declared entry points
 from manifests and language conventions, TF-IDF concept-to-code links with
-call-graph propagation and semantic-search handoff, community detection with
+call-graph propagation and a search handoff, community detection with
 ACDC role names, role-tagged landmarks, dependency-derived layers, cycles
 and runtime surfaces. Client calls are paired with matching server routes.
 A test-only benchmark scores communities, entry points, runtime surfaces,

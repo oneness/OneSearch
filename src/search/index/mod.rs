@@ -43,7 +43,7 @@ pub(crate) struct BuildTiming {
 /// a judged answer sat before fusion.
 pub struct CandidateRank {
     pub id: usize,
-    pub lexical: Option<usize>,
+    pub lexical: usize,
 }
 
 /// The ranked candidates a query is answered from, before fusion and reranking.
@@ -186,10 +186,7 @@ impl SearchIndex {
         }
         ranks
             .into_iter()
-            .map(|(id, lexical)| CandidateRank {
-                id,
-                lexical: Some(lexical),
-            })
+            .map(|(id, lexical)| CandidateRank { id, lexical })
             .collect()
     }
 

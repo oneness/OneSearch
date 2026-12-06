@@ -202,7 +202,7 @@ pub(crate) fn diagnose(corpus: &Corpus, index: &SearchIndex, root: &Path) {
             ranks
                 .iter()
                 .filter(|r| judgment.contains(&index.chunks()[r.id], primary_only))
-                .filter_map(|r| r.lexical)
+                .map(|r| r.lexical)
                 .min()
         };
         let primary = locate(true);

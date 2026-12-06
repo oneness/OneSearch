@@ -1,4 +1,4 @@
-//! `find_related`: semantic neighbours of a known location.
+//! `find_related`: neighbours of a known location, found by the seed's own words.
 //!
 //! Each judgment is a seed (`file_path` + `line`) plus the files a reader would
 //! call "related". The corpus is checked in under `tests/fixtures/find-related`,

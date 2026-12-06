@@ -1,12 +1,13 @@
 ---
 name: onesearch
-description: Semantic code and session search over the current repo. Use before grepping when exploring unfamiliar code; use `os orient` to get familiar with a repo before changing it.
+description: Code and session search over the current repo, matched against the words the code uses. Use before grepping when exploring unfamiliar code; use `os orient` to get familiar with a repo before changing it.
 ---
 
 # OneSearch
 
-Semantic retrieval over the current repository (and its OneLoop session logs).
-One process, a warm index, milliseconds per query.
+Retrieval over the current repository (and its OneLoop session logs), matched
+against the words the code uses. One process, a warm index, a fraction of a
+millisecond per query.
 
 ## Reach for it first
 
