@@ -21,10 +21,8 @@
 
 use crate::search::chunking;
 use crate::search::index::bm25::Bm25Params;
-use crate::search::ranking::RankMode;
 use anyhow::{bail, Context, Result};
 use std::ffi::OsString;
-use std::path::PathBuf;
 use std::str::FromStr;
 
 #[derive(Debug, Clone)]
@@ -33,10 +31,6 @@ pub struct Config {
     /// it changes every stored chunk, and the digest cannot see it because it is
     /// a number rather than something in the source of the chunker.
     pub chunk_chars: usize,
-    /// A local model directory instead of the Hub repository, which is the only
-    /// way to actually enforce the pinned revision. Part of the cache identity:
-    /// a checkout swapped in place would otherwise reuse the old model's vectors.
-    pub model_path: Option<PathBuf>,
     pub path_terms: bool,
     pub metadata_penalty: bool,
     pub timing: bool,
@@ -47,17 +41,12 @@ pub struct Config {
     /// Candidate depth for exact identifier queries.
     pub symbol_candidates: usize,
     pub bm25: Bm25Params,
-    /// Overrides the semantic/lexical blend for every query class.
-    pub alpha: Option<f32>,
-    /// Which retriever supplies candidates. Query-time only, never stored.
-    pub rank: RankMode,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self {
             chunk_chars: chunking::MAX_CHARS,
-            model_path: None,
             path_terms: true,
             // Re-measured under the current BM25 defaults: dampening launch
             // and config metadata now helps rather than being neutral.
@@ -67,8 +56,6 @@ impl Default for Config {
             min_candidates: 50,
             symbol_candidates: 25,
             bm25: Bm25Params::default(),
-            alpha: None,
-            rank: RankMode::default(),
         }
     }
 }
@@ -78,7 +65,7 @@ impl Default for Config {
 /// Fixed ranking policy, not environment knobs. They live in the configuration
 /// module rather than in `languages` because `languages` is hashed into the
 /// snapshot identity: changing a test-name heuristic must not discard every
-/// stored chunk and vector.
+/// stored chunk.
 pub const TEST_FILE_PREFIXES: &[&str] = &["test_", "tests_"];
 pub const TEST_FILE_INFIXES: &[&str] = &[".test.", ".spec.", ".stories."];
 pub const TEST_FILE_SUFFIXES: &[&str] = &[
@@ -153,30 +140,6 @@ fn unit<F: Fn(&str) -> Option<OsString>>(get: &F, name: &str, default: f32) -> R
     Ok(value)
 }
 
-fn alpha<F: Fn(&str) -> Option<OsString>>(
-    get: &F,
-    name: &str,
-    default: Option<f32>,
-) -> Result<Option<f32>> {
-    let Some(value) = text(get, name) else {
-        return Ok(default);
-    };
-    let parsed: f32 = value
-        .parse()
-        .with_context(|| format!("{name} must be a number between 0 and 1, got {value:?}"))?;
-    if !(0.0..=1.0).contains(&parsed) {
-        bail!("{name} must be between 0 and 1, got {parsed}");
-    }
-    Ok(Some(parsed))
-}
-
-/// An empty path is unset, the same rule the cache directory follows.
-fn path<F: Fn(&str) -> Option<OsString>>(get: &F, name: &str) -> Option<PathBuf> {
-    get(name)
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from)
-}
-
 impl Config {
     pub fn from_env() -> Result<Self> {
         Self::from_lookup(|name| std::env::var_os(name))
@@ -189,7 +152,6 @@ impl Config {
         let default = Self::default();
         Ok(Self {
             chunk_chars: size(get, "ONESEARCH_CHUNK_CHARS", default.chunk_chars, 200)?,
-            model_path: path(get, "ONESEARCH_MODEL_PATH"),
             path_terms: flag(get, "ONESEARCH_PATH_TERMS", default.path_terms)?,
             metadata_penalty: flag(get, "ONESEARCH_METADATA_PENALTY", default.metadata_penalty)?,
             timing: flag(get, "ONESEARCH_TIMING", default.timing)?,
@@ -212,8 +174,6 @@ impl Config {
                     1,
                 )?,
             },
-            alpha: alpha(get, "ONESEARCH_ALPHA", default.alpha)?,
-            rank: default.rank,
         })
     }
 }
@@ -223,23 +183,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rank_defaults_to_hybrid() {
-        assert_eq!(Config::default().rank, RankMode::Hybrid);
-        assert_eq!(
-            Config::from_lookup(|_| None).unwrap().rank,
-            RankMode::Hybrid
-        );
-    }
-
-    #[test]
     fn valid_overrides_are_accepted() {
         let overrides = [
             ("ONESEARCH_CHUNK_CHARS", "750"),
             ("ONESEARCH_TIMING", "yes"),
             ("ONESEARCH_PROGRESS", "0"),
             ("ONESEARCH_BM25_K1", "1.5"),
-            ("ONESEARCH_ALPHA", "0.4"),
-            ("ONESEARCH_MODEL_PATH", "/models/potion"),
         ];
         let config = Config::from_lookup(|name| {
             overrides
@@ -252,8 +201,6 @@ mod tests {
         assert!(config.timing);
         assert!(!config.progress);
         assert_eq!(config.bm25.k1, 1.5);
-        assert_eq!(config.alpha, Some(0.4));
-        assert_eq!(config.model_path, Some(PathBuf::from("/models/potion")));
     }
 
     #[test]
@@ -267,12 +214,6 @@ mod tests {
                 error.to_string().contains("ONESEARCH_TIMING"),
                 "{value}: {error}"
             );
-        }
-        for value in ["nope", "100", "1.5", "fast"] {
-            assert!(Config::from_lookup(|name| {
-                (name == "ONESEARCH_ALPHA").then(|| OsString::from(value))
-            })
-            .is_err());
         }
         // A number is not necessarily a valid setting: depths and BM25
         // parameters have ranges, and a bad one would silently change ranking.

@@ -37,13 +37,14 @@ pub struct Chunk {
     pub declarations: Vec<Declaration>,
 }
 
+/// What put a result in the list.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum MatchType {
-    Semantic,
+    /// Retrieved by the lexical pass and kept through the ranking.
     Lexical,
-    Hybrid,
+    /// Admitted by the exact-declaration scan for a symbol query.
     Definition,
-    /// A chunk returned by `find_related`: a semantic neighbour of a seed chunk.
+    /// A chunk returned by `find_related`: a neighbour of a seed chunk.
     Related,
 }
 
@@ -81,9 +82,7 @@ pub struct PlanFile {
 /// Ranks are 1-based; a missing rank contributes zero to RRF.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ScoreBreakdown {
-    pub semantic_rank: Option<usize>,
     pub lexical_rank: Option<usize>,
-    pub semantic_rrf: f32,
     pub lexical_rrf: f32,
     /// Synthetic exact-definition candidate contribution, not a lexical rank.
     pub exact_definition_rrf: f32,
@@ -97,14 +96,12 @@ pub struct ScoreBreakdown {
 }
 
 impl Default for ScoreBreakdown {
-    /// A chunk that entered neither ranking half and took no boost. The
-    /// multipliers are 1.0, not 0.0: they multiply the score, so the identity is
-    /// "unchanged", and a zero here would silently zero every score built on it.
+    /// A chunk that entered no candidate list and took no boost. The multipliers
+    /// are 1.0, not 0.0: they multiply the score, so the identity is "unchanged",
+    /// and a zero here would silently zero every score built on it.
     fn default() -> Self {
         Self {
-            semantic_rank: None,
             lexical_rank: None,
-            semantic_rrf: 0.0,
             lexical_rrf: 0.0,
             exact_definition_rrf: 0.0,
             definition_boost: 1.0,
@@ -117,7 +114,7 @@ impl Default for ScoreBreakdown {
 
 impl ScoreBreakdown {
     pub fn score(&self) -> f32 {
-        (self.semantic_rrf + self.lexical_rrf + self.exact_definition_rrf)
+        (self.lexical_rrf + self.exact_definition_rrf)
             * self.definition_boost
             * self.name_boost
             * self.noise_penalty

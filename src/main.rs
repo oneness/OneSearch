@@ -1,7 +1,7 @@
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use onesearch::{
     location, output,
-    search::{config::Config, filter::Filter, index, index::SearchIndex, ranking::RankMode},
+    search::{config::Config, filter::Filter, index, index::SearchIndex},
 };
 use std::io::BufRead;
 use std::path::PathBuf;
@@ -32,11 +32,6 @@ struct Cli {
     /// words, so they are searched only when asked for.
     #[arg(long, global = true, value_enum, default_value_t = Filter::Code)]
     filter: Filter,
-    /// Which retriever supplies candidates. `lexical` skips the model and the
-    /// query embedding; `semantic` skips BM25; `hybrid` uses both. Only `search`
-    /// and `batch` consult this; `related` is always cosine.
-    #[arg(long, global = true, value_enum, default_value_t = RankMode::Hybrid, value_name = "MODE")]
-    rank: RankMode,
     /// A command is required, so a query is never mistaken for one: `clear`
     /// and `index` can exist without stealing the word from the search path.
     #[command(subcommand)]
@@ -50,7 +45,7 @@ struct OutputArgs {
     /// fewer than this rather than reaching further down the ranking.
     #[arg(long, short = 'k', default_value_t = 10)]
     top_k: usize,
-    /// Show semantic/lexical ranks and every score multiplier.
+    /// Show each hit's retrieval rank and every score multiplier.
     #[arg(long)]
     explain: bool,
     /// Emit one JSON object per query instead of text.
@@ -121,7 +116,7 @@ struct OrientArgs {
 enum Command {
     /// Answer one query.
     Search(SearchArgs),
-    /// Answer one query per stdin line, loading the model and index once.
+    /// Answer one query per stdin line, loading the index once.
     /// Queries are matched against a fresh index; this does not watch files.
     Batch(BatchArgs),
     /// Show chunks related to a known location, given as `FILE:LINE`.
@@ -133,7 +128,7 @@ enum Command {
     /// Print a bounded structural overview from source files.
     ///
     /// Parses Rust, Python, JavaScript, TypeScript, Go and Swift with the
-    /// linked grammars; no search index or embedding model is loaded.
+    /// linked grammars; no search index is loaded.
     Orient(OrientArgs),
     /// Build or refresh the index and print its size and cache path.
     Index,
@@ -156,12 +151,6 @@ fn folding(json: bool, all_chunks: bool, agent: bool) -> bool {
     }
 }
 
-/// A command-line rank mode overrides the configuration's default. It is a
-/// query-time choice: no snapshot is rebuilt when it changes.
-fn apply_rank(config: &mut Config, rank: RankMode) {
-    config.rank = rank;
-}
-
 /// `--timing`: one line per query on stderr, so stdout stays the results. The
 /// query is clipped because a batch line can be a paragraph.
 fn report_timing(started: std::time::Instant, query: &str) {
@@ -172,12 +161,7 @@ fn report_timing(started: std::time::Instant, query: &str) {
     );
 }
 
-fn run_search(
-    index: &SearchIndex,
-    args: SearchArgs,
-    filter: Filter,
-    rank: RankMode,
-) -> anyhow::Result<()> {
+fn run_search(index: &SearchIndex, args: SearchArgs, filter: Filter) -> anyhow::Result<()> {
     let query = args.query;
     let started = std::time::Instant::now();
     let results = output::ranked(
@@ -196,18 +180,13 @@ fn run_search(
     } else if args.output.agent {
         output::print_agent(&query, &results);
     } else {
-        output::print(&query, &results, args.output.explain, rank);
+        output::print(&query, &results, args.output.explain);
     }
     Ok(())
 }
 
-fn run_batch(
-    index: &SearchIndex,
-    args: BatchArgs,
-    filter: Filter,
-    rank: RankMode,
-) -> anyhow::Result<()> {
-    // First query includes model warm-up; later queries are the in-process
+fn run_batch(index: &SearchIndex, args: BatchArgs, filter: Filter) -> anyhow::Result<()> {
+    // The first query pays any lazy setup; later queries are the in-process
     // steady state used for timing.
     let fold = folding(args.output.json, args.output.all_chunks, args.output.agent);
     for line in std::io::stdin().lock().lines() {
@@ -226,7 +205,7 @@ fn run_batch(
         } else if args.output.agent {
             output::print_agent(&query, &results);
         } else {
-            output::print(&query, &results, args.output.explain, rank);
+            output::print(&query, &results, args.output.explain);
         }
     }
     Ok(())
@@ -326,8 +305,8 @@ fn main() -> anyhow::Result<()> {
         }
     };
     let repo_dir = cli.repo_dir.canonicalize()?;
-    // `orient` reads source only: it must not build a search index or load the
-    // embedding model. It is answered here, before the shared refresh.
+    // `orient` reads source only: it must not build a search index. It is
+    // answered here, before the shared refresh.
     if let Command::Orient(args) = &cli.command {
         orient::print(&repo_dir, args.json, args.agent)?;
         return Ok(());
@@ -336,7 +315,7 @@ fn main() -> anyhow::Result<()> {
     // A query that cannot return session chunks is answered from a code-only
     // corpus: its own snapshot, keyed without the session directories. That
     // keeps a session log being appended to — which is every log, during a
-    // session — from re-reading, re-embedding and rewriting the index under a
+    // session — from re-reading, re-chunking and rewriting the index under a
     // `--filter code` question, and keeps session text out of the lexical
     // statistics that rank code. `index` and `clear` still cover both, because
     // they are about the cache itself rather than one query.
@@ -352,8 +331,7 @@ fn main() -> anyhow::Result<()> {
     let (index, stats) = match &cli.command {
         Command::Clear(args) => return run_clear(&corpus, args),
         _ => {
-            let mut config = Config::from_env()?;
-            apply_rank(&mut config, cli.rank);
+            let config = Config::from_env()?;
             index::persist::refresh_with(&corpus, config)?
         }
     };
@@ -370,8 +348,8 @@ fn main() -> anyhow::Result<()> {
             );
             println!("{summary}");
         }
-        Command::Search(args) => run_search(&index, args, filter, cli.rank)?,
-        Command::Batch(args) => run_batch(&index, args, filter, cli.rank)?,
+        Command::Search(args) => run_search(&index, args, filter)?,
+        Command::Batch(args) => run_batch(&index, args, filter)?,
         Command::Related(args) => run_related(&index, args, filter, &repo_dir)?,
         // Answered above, before anything was built.
         Command::Clear(_) | Command::Orient(_) => unreachable!(),
@@ -381,12 +359,10 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_rank, build_summary, Cli};
+    use super::{build_summary, Cli};
     use crate::index;
     use clap::{CommandFactory, Parser};
-    use onesearch::search::config::Config;
     use onesearch::search::filter::Filter;
-    use onesearch::search::ranking::RankMode;
 
     /// `Cli` deliberately has no `Debug`, so `unwrap_err` is unavailable.
     fn parse_error<const N: usize>(args: [&str; N]) -> clap::error::Error {
@@ -569,32 +545,5 @@ mod tests {
         let cli =
             Cli::try_parse_from(["onesearch", "related", "a.rs:1", "--filter", "session"]).unwrap();
         assert_eq!(cli.filter, Filter::Session);
-    }
-
-    /// `--rank` is global like `--filter`, and an unknown mode is a usage
-    /// error rather than a silent fallback to hybrid.
-    #[test]
-    fn rank_is_global_and_defaults_to_hybrid() {
-        let help = Cli::command().render_help().to_string();
-        assert!(help.contains("--rank"), "top-level help lists --rank");
-
-        let cli = Cli::try_parse_from(["onesearch", "search", "q"]).unwrap();
-        assert_eq!(cli.rank, RankMode::Hybrid);
-        let cli = Cli::try_parse_from(["onesearch", "--rank", "lexical", "search", "q"]).unwrap();
-        assert_eq!(cli.rank, RankMode::Lexical);
-        let cli = Cli::try_parse_from(["onesearch", "search", "q", "--rank", "semantic"]).unwrap();
-        assert_eq!(cli.rank, RankMode::Semantic);
-        assert!(Cli::try_parse_from(["onesearch", "--rank", "fuzzy", "search", "q"]).is_err());
-    }
-
-    #[test]
-    fn a_cli_rank_reaches_the_config_without_touching_the_rest() {
-        let mut config = Config {
-            chunk_chars: 321,
-            ..Config::default()
-        };
-        apply_rank(&mut config, RankMode::Lexical);
-        assert_eq!(config.rank, RankMode::Lexical);
-        assert_eq!(config.chunk_chars, 321);
     }
 }

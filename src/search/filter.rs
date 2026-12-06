@@ -39,7 +39,7 @@ impl Filter {
     /// Whether a query under this filter can return session chunks at all.
     ///
     /// This decides more than output: a corpus whose sessions cannot be
-    /// returned does not have to be walked, re-read or embedded. An active
+    /// returned does not have to be walked or re-read. An active
     /// session log is appended to between queries, so indexing it for a
     /// question that can never see it is pure cost — and worse, session text
     /// in a shared lexical index depresses the inverse document frequency of

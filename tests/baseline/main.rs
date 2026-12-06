@@ -103,7 +103,6 @@ use checks::{
 };
 use golden::{check_no_regression, golden_for, golden_path};
 use onesearch::search::config::Config;
-use onesearch::search::embed;
 use onesearch::search::index::{persist, SearchIndex};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -214,10 +213,6 @@ fn cache_dir() -> &'static Path {
         .path()
 }
 
-fn model_identity() -> String {
-    embed::identity()
-}
-
 impl Corpus {
     fn root(&self) -> PathBuf {
         fixtures_root().join(self.root)
@@ -243,22 +238,11 @@ fn build(corpus: &Corpus) -> (SearchIndex, persist::Stats) {
     let _ = cache_dir();
     let started = Instant::now();
     // The recorded ranks use the default configuration: a test binary that
-    // honoured ONESEARCH_ALPHA from the shell would measure something else.
-    // The model path is the exception, so an explicit local model directory
-    // still reaches the encoder.
-    let config = Config::from_lookup(|name| {
-        (name == "ONESEARCH_MODEL_PATH")
-            .then(|| std::env::var_os(name))
-            .flatten()
-    })
-    .expect("model path override");
-    let (index, stats) = persist::refresh_in(
-        &corpus.sources(),
-        config.clone(),
-        cache_dir(),
-        embed::encoder(config.model_path),
-    )
-    .expect("corpus index builds");
+    // honoured an environment override from the shell would measure something
+    // else.
+    let config = Config::from_lookup(|_| None).expect("default configuration");
+    let (index, stats) =
+        persist::refresh_in(&corpus.sources(), config, cache_dir()).expect("corpus index builds");
     eprintln!(
         "corpus {}: {} chunks in {:.2?} (reused {} rebuilt {} deleted {})",
         corpus.name,

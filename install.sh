@@ -149,7 +149,7 @@ esac
 cat <<EOF
 next:
   cd <a git checkout> && os search "your question about the code"
-  first run downloads the embedding model once (~33 MB, cached).
+  the index builds on the first run; nothing is downloaded.
 
 update: re-run this installer (or pin ONESEARCH_VERSION=vX.Y.Z).
 uninstall: rm $BIN_DIR/onesearch $BIN_DIR/os

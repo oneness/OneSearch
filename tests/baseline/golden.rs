@@ -6,7 +6,7 @@
 //! `#[ignore]`d because accepting a new baseline is a reviewed decision.
 
 use crate::cases::{depth, judgments, judgments_from, source_filter, Case};
-use crate::{model_identity, Corpus, BASELINE_DEPTH};
+use crate::{Corpus, BASELINE_DEPTH};
 use onesearch::search::index::SearchIndex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,7 +26,6 @@ pub(crate) struct GoldenCase {
 /// The golden records for one corpus.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Golden {
-    pub(crate) model: String,
     pub(crate) depth: usize,
     pub(crate) cases: Vec<GoldenCase>,
 }
@@ -56,7 +55,6 @@ pub(crate) fn golden_for(cases: Vec<Case>, index: &SearchIndex, root: &Path) -> 
         })
         .collect();
     Golden {
-        model: model_identity(),
         depth: BASELINE_DEPTH,
         cases: records,
     }
@@ -101,14 +99,6 @@ pub(crate) fn check_no_regression(
     problems: &mut Vec<String>,
 ) {
     let golden = read_golden(corpus);
-    if golden.model != model_identity() {
-        problems.push(format!(
-            "{}: the embedding model identity changed since this baseline was recorded; \
-             review the change, then run `cargo test --test baseline -- --ignored update_baseline`",
-            corpus.name
-        ));
-        return;
-    }
     if golden.depth != BASELINE_DEPTH {
         problems.push(format!(
             "{}: the baseline depth changed; regenerate the golden records",

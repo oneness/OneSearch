@@ -3,12 +3,12 @@
 //! Two layers of identity, for two different reasons. The **filename** is
 //! `blake3(corpus identity)`, because a checkout measured with different session
 //! logs is a different corpus and must not share a file. The **header** holds a
-//! configuration hash, because a changed model, chunk size or tokenizer makes
-//! every stored chunk or vector wrong while the corpus has not moved at all.
+//! configuration hash, because a changed chunk size or tokenizer makes every
+//! stored chunk and every stored posting wrong while the corpus has not moved at
+//! all.
 
 use super::{lexical_policy, Corpus};
 use crate::search::config::Config;
-use crate::search::embed;
 use crate::search::index::bm25::Bm25Index;
 use crate::search::index::codec;
 use crate::search::index::entry_key::EntryKey;
@@ -18,29 +18,17 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Digest of the chunker, session chunker, tokenizer and embedder source,
-/// computed by `build.rs`. This replaces a hand-maintained version constant:
-/// editing any of those files changes the digest, so a snapshot cannot outlive a
-/// change to the code that produced it.
+/// Digest of the chunker, session chunker and tokenizer source, computed by
+/// `build.rs`. This replaces a hand-maintained version constant: editing any of
+/// those files changes the digest, so a snapshot cannot outlive a change to the
+/// code that produced it.
 const CODE_DIGEST: &str = env!("ONESEARCH_CHUNK_DIGEST");
 
-/// Everything that, if changed, invalidates stored vectors or chunk spans. The
-/// digest covers the embedding model name and the session chunk size (both live
-/// in hashed source); the code chunk size can additionally be overridden per
-/// process, so it is spelled out here too.
+/// Everything that, if changed, invalidates stored chunks. The digest covers the
+/// session chunk size, which lives in hashed source; the code chunk size can
+/// additionally be overridden per process, so it is spelled out here too.
 fn config_string(config: &Config) -> String {
-    // The model path is included because a local checkout can be swapped in
-    // place; the repository name alone would not notice.
-    let local = config
-        .model_path
-        .as_ref()
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    format!(
-        "code={CODE_DIGEST}|model={}|path={local}|chunk={}",
-        embed::identity(),
-        config.chunk_chars
-    )
+    format!("code={CODE_DIGEST}|chunk={}", config.chunk_chars)
 }
 
 pub(super) fn config_hash(config: &Config) -> u64 {

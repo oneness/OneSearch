@@ -3,7 +3,7 @@
 //! Two shapes, because indexing has two kinds of phase: a [`Timer`] for work
 //! that happens once per process, and an [`Accrue`] for work that happens once
 //! per file or per query. The accumulator prints a call count and an average,
-//! because "embed: 1.9s" says nothing about whether that is 793 small calls or
+//! because "read+chunk: 58ms" says nothing about whether that is 793 small calls or
 //! three large ones — and that difference decides how it gets faster.
 //!
 //! Both are no-ops when disabled, so a call site never needs its own guard and

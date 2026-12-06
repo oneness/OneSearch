@@ -78,9 +78,11 @@ invocation and query ladder.
    `session`, or `all`.
 3. Read the returned chunks; open whole files only when they fall short.
 4. Use `batch` when a question has two aspects — definition and behavior, read
-   path and write path — and let hybrid ranking choose unless the mode is clear.
-5. Use `--rank lexical` for a name you already have and `--rank semantic` for a
-   behavior you can only describe.
+   path and write path — and let the ranking choose.
+5. If the words in the answer are not the words in your question, search again
+   in the repository's vocabulary: a name you can guess, the type it belongs to,
+   the file it would live in. The tool matches words, so the caller supplies the
+   synonyms; two or three `batch` lines cost almost nothing.
 
 Grep is for exhaustive literal checks, and for when OneSearch cannot run.
 Reaching for it first is a wasted step, not a shortcut.

@@ -29,6 +29,10 @@ struct Judgment {
     kind: String,
     /// Every listed file must appear among the top `top_k` related chunks.
     expect: Vec<String>,
+    /// Files that must **not** appear: a neighbour in another language, or one
+    /// that only repeats the seed's words. Absent means nothing is forbidden.
+    #[serde(default)]
+    forbid: Vec<String>,
 }
 
 fn fixture_root() -> PathBuf {
@@ -70,6 +74,12 @@ fn find_related_judgments_are_truthful() {
             assert!(
                 root.join(expected).is_file(),
                 "expected neighbour {expected} is not a fixture file"
+            );
+        }
+        for forbidden in &judgment.forbid {
+            assert!(
+                root.join(forbidden).is_file(),
+                "forbidden file {forbidden} is not a fixture file"
             );
         }
     }
@@ -145,6 +155,15 @@ fn find_related_returns_the_expected_neighbours() {
                 judgment.file_path,
                 judgment.line,
                 judgment.top_k,
+            );
+        }
+        for forbidden in &judgment.forbid {
+            assert!(
+                !paths.iter().any(|path| path == forbidden),
+                "{} {}:{}: {forbidden} is not a neighbour but appeared in {paths:?}",
+                judgment.kind,
+                judgment.file_path,
+                judgment.line,
             );
         }
     }

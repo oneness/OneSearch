@@ -121,7 +121,7 @@ pub(crate) fn render_with(root: &Path, agent: bool) -> Result<String> {
             if concept.matches.is_empty() {
                 let query = concept.sentence.replace('"', "'");
                 out.push_str(&format!(
-                    "  - no static link — try: os search --rank semantic \"{query}\"\n"
+                    "  - no static link — try: os search \"{query}\"\n"
                 ));
             }
             for matched in &concept.matches {
@@ -420,7 +420,7 @@ pub(crate) fn render_json(root: &Path) -> Result<String> {
                 "sentence": concept.sentence,
                 "source": concept.source,
                 "suggested_search": concept.matches.is_empty().then(|| format!(
-                    "os search --rank semantic \"{}\"",
+                    "os search \"{}\"",
                     concept.sentence.replace('"', "'")
                 )),
                 "matches": concept.matches.iter().map(|matched| json!({

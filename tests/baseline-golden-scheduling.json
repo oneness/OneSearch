@@ -1,5 +1,4 @@
 {
-  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
   "depth": 10,
   "cases": [
     {
@@ -29,8 +28,8 @@
     {
       "query": "how does overbooking work on a schedule",
       "primary": "src/operations/scheduling.ts:68-88",
-      "primary_rank": 6,
-      "acceptable_rank": 1
+      "primary_rank": 3,
+      "acceptable_rank": 2
     },
     {
       "query": "how are the slots for a booking created, with its buffers",
@@ -47,8 +46,8 @@
     {
       "query": "how far ahead can a search for available times look",
       "primary": "src/operations/find.ts:12-27",
-      "primary_rank": 1,
-      "acceptable_rank": 1
+      "primary_rank": 2,
+      "acceptable_rank": 2
     },
     {
       "query": "how is weekly availability expanded into intervals for each day",

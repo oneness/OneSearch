@@ -1,16 +1,16 @@
 //! Derive the snapshot cache key from the code that determines stored data.
 //!
-//! A snapshot stores per-file chunks and their embeddings, so it is only valid
-//! while the chunker, the session chunker, and the embedder behave the same
-//! way. Rather than a hand-maintained version constant that someone has to
-//! remember to bump, this script hashes those source files and exports the
+//! A snapshot stores per-file chunks and the postings built from them, so it is
+//! only valid while the chunker, the session chunker and the tokenizer behave
+//! the same way. Rather than a hand-maintained version constant that someone has
+//! to remember to bump, this script hashes those source files and exports the
 //! digest as `ONESEARCH_CHUNK_DIGEST`, which `search::index::persist` folds
 //! into its configuration hash. Changing any of those files changes the digest
 //! and discards every existing snapshot.
 //!
 //! The scope is deliberately narrow: ranking, the CLI and query code can change
 //! without invalidating caches, since none of it affects stored chunks or
-//! vectors. The tokenizer is in scope because it decides the stored postings:
+//! postings. The tokenizer is in scope because it decides the stored postings:
 //! the snapshot records its *parameters*, not its behaviour.
 
 use anyhow::{Context, Result};
@@ -19,7 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Files and directories that determine stored chunks, postings or embeddings.
+/// Files and directories that determine stored chunks or postings.
 ///
 /// `languages` is here because it owns the grammar table and chunk boundaries;
 /// `lexical` because it builds the stored postings; `Cargo.lock` because a
@@ -31,7 +31,6 @@ use std::{
 const SOURCES: &[&str] = &[
     "Cargo.lock",
     "src/search/chunking",
-    "src/search/embed",
     "src/search/index/bm25",
     "src/search/index/lexical.rs",
     "src/search/index/session.rs",

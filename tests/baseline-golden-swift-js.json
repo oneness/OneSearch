@@ -1,5 +1,4 @@
 {
-  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
   "depth": 10,
   "cases": [
     {
@@ -107,26 +106,26 @@
     {
       "query": "how are browser tabs discovered",
       "primary": "gnome/oneswitch@birkey.co/lib/browser.js:27-49",
-      "primary_rank": 1,
-      "acceptable_rank": 1
+      "primary_rank": 5,
+      "acceptable_rank": 5
     },
     {
       "query": "how are native host messages framed",
       "primary": "gnome/native-host/framing.js:1-10",
-      "primary_rank": 2,
-      "acceptable_rank": 2
+      "primary_rank": 5,
+      "acceptable_rank": 3
     },
     {
       "query": "where are browser favicons cached",
       "primary": "Sources/OneSwitch/FaviconCache.swift:30-58",
-      "primary_rank": 8,
+      "primary_rank": null,
       "acceptable_rank": 1
     },
     {
       "query": "how is shell history read",
       "primary": "Sources/OneSwitch/ShellHistory.swift:5-42",
-      "primary_rank": 1,
-      "acceptable_rank": 1
+      "primary_rank": 3,
+      "acceptable_rank": 3
     },
     {
       "query": "how are installed apps enumerated",

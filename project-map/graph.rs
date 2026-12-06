@@ -5,7 +5,6 @@ use anyhow::{Context, Result};
 use onesearch::search::{
     chunking,
     config::Config,
-    embed,
     index::{codec, persist, session},
     ranking,
 };
@@ -225,7 +224,7 @@ fn line_of(source: &str, needle: &str) -> String {
 /// The named constants a citation may assert, read from the library.
 fn constant_facts(sources: &BTreeMap<String, String>) -> Vec<Fact> {
     let config = Config::default();
-    let entries: [(&str, String, &str, &str); 12] = [
+    let entries: [(&str, String, &str, &str); 7] = [
         (
             "search::chunking::MAX_CHARS",
             chunking::MAX_CHARS.to_string(),
@@ -237,24 +236,6 @@ fn constant_facts(sources: &BTreeMap<String, String>) -> Vec<Fact> {
             session::MAX_CHARS.to_string(),
             "src/search/index/session.rs",
             "const MAX_CHARS",
-        ),
-        (
-            "search::index::codec::EMBEDDING_DIM",
-            codec::EMBEDDING_DIM.to_string(),
-            "src/search/index/codec.rs",
-            "const EMBEDDING_DIM",
-        ),
-        (
-            "search::embed::MODEL_NAME",
-            embed::MODEL_NAME.to_owned(),
-            "src/search/embed/mod.rs",
-            "const MODEL_NAME",
-        ),
-        (
-            "search::embed::MODEL_REVISION",
-            embed::MODEL_REVISION.to_owned(),
-            "src/search/embed/mod.rs",
-            "const MODEL_REVISION",
         ),
         (
             "search::index::codec::MAGIC",
@@ -273,18 +254,6 @@ fn constant_facts(sources: &BTreeMap<String, String>) -> Vec<Fact> {
             ranking::RRF_K.to_string(),
             "src/search/ranking/mod.rs",
             "const RRF_K",
-        ),
-        (
-            "search::ranking::ALPHA_SYMBOL",
-            ranking::ALPHA_SYMBOL.to_string(),
-            "src/search/ranking/mod.rs",
-            "const ALPHA_SYMBOL",
-        ),
-        (
-            "search::ranking::ALPHA_NATURAL_LANGUAGE",
-            ranking::ALPHA_NATURAL_LANGUAGE.to_string(),
-            "src/search/ranking/mod.rs",
-            "const ALPHA_NATURAL_LANGUAGE",
         ),
         (
             "search::index::bm25::DEFAULT_B",
