@@ -122,14 +122,13 @@ def search(
     query: str,
     onesearch: str,
     k: int,
-    rank: str,
     cache: Path,
     timeout: int,
     all_chunks: bool = False,
 ) -> dict:
     env = os.environ.copy()
     env["ONELOOP_SEARCH_CACHE_DIR"] = str(cache)
-    command = [onesearch, "search", query, "--json", "-k", str(k), "--rank", rank]
+    command = [onesearch, "search", query, "--json", "-k", str(k)]
     if all_chunks:
         command.append("--all-chunks")
     result = subprocess.run(
@@ -287,7 +286,6 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=20)
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--k", type=int, default=10)
-    parser.add_argument("--rank", choices=["hybrid", "lexical", "semantic"], default="hybrid")
     parser.add_argument("--onesearch", default="onesearch")
     parser.add_argument(
         "--cache-root",
@@ -323,7 +321,6 @@ def main() -> int:
                 query,
                 args.onesearch,
                 args.k,
-                args.rank,
                 cache,
                 args.timeout,
                 args.all_chunks,
@@ -371,7 +368,6 @@ def main() -> int:
         "dataset": args.dataset,
         "limit": len(rows),
         "k": args.k,
-        "rank": args.rank,
         "file_hit_at_k": mean([1.0 if r["file_hit"] else 0.0 for r in rows]),
         "line_hit_at_k": mean([1.0 if r["line_hit"] else 0.0 for r in rows]),
         "file_mrr": mean([1.0 / r["file_rank"] for r in rows if r["file_rank"]]),

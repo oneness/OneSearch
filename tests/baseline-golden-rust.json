@@ -1,5 +1,4 @@
 {
-  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
   "depth": 10,
   "cases": [
     {
@@ -102,25 +101,25 @@
       "query": "where does the agent store tool registry",
       "primary": "src/agent.rs:60-60",
       "primary_rank": 5,
-      "acceptable_rank": 1
+      "acceptable_rank": 5
     },
     {
       "query": "how are sessions loaded",
       "primary": "src/agent/session.rs:215-236",
       "primary_rank": null,
-      "acceptable_rank": 1
+      "acceptable_rank": 5
     },
     {
       "query": "how are sessions rotated",
       "primary": "src/agent/session.rs:122-150",
-      "primary_rank": 2,
-      "acceptable_rank": 2
+      "primary_rank": 3,
+      "acceptable_rank": 3
     },
     {
       "query": "how is system prompt built",
       "primary": "src/config.rs:53-63",
-      "primary_rank": 5,
-      "acceptable_rank": 3
+      "primary_rank": 4,
+      "acceptable_rank": 4
     }
   ]
 }

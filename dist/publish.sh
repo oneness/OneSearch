@@ -96,7 +96,9 @@ Pinned:
 
 Notes:
 
-- First search downloads the embedding model once (~33 MB, cached).
+- The index builds on the first search; nothing is downloaded.
+- Installed before? The agent skill changed: `--rank` is gone. Re-run the
+  installer, or re-copy `skills/onesearch/SKILL.md`, to pick it up.
 - \`--repo-dir\` must be a Git checkout; defaults to the current directory.
 - Session results can contain private conversation text — review before sharing.
 

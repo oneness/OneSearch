@@ -155,21 +155,21 @@
         <code><span class="prompt">$</span> curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash</code>
         <button class="copy-btn" type="button" aria-label="Copy the install command" data-copy="curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash">copy</button>
       </div>
-      <p class="note">Installs <code>onesearch</code>, an <code>os</code> shortcut and the agent skill. The first run downloads a 33&nbsp;MB embedding model once and caches it.</p>
+      <p class="note">Installs <code>onesearch</code>, an <code>os</code> shortcut and the agent skill. One static binary, no runtime dependency, and nothing fetched after the install.</p>
     </section>
 
     <div class="wrap numbers">
       <div>
-        <strong>0.5 ms</strong>
-        <span>Median of 30 repeat queries inside <code>batch</code>, over 21,000 chunks of OneSearch's own source. The slowest took 0.8 ms. Release build, one Linux x86_64 machine.</span>
+        <strong>0.1 ms</strong>
+        <span>Median of 32 repeat queries inside <code>batch</code>, over 22,000 chunks of OneSearch's own source. The slowest took 0.1 ms too. Release build, one Linux x86_64 machine.</span>
       </div>
       <div>
         <strong>15/15</strong>
-        <span>Over the first 15 SWE-bench Lite tasks (real GitHub issues), the ten results always included the changed file. A returned range always covered its changed lines. <code>git grep</code> found 8.</span>
+        <span>Over the first 15 SWE-bench Lite tasks (real GitHub issues), the ten results always included the changed file, and a returned range covered its changed lines in 10 of them. <code>git grep</code> found 8.</span>
       </div>
       <div>
-        <strong>~100 ms</strong>
-        <span>A one-shot <code>os search</code> costs this, because each process loads the index and the model. <code>batch</code> pays that once.</span>
+        <strong>~8 ms</strong>
+        <span>A one-shot <code>os search</code> costs this, because each process reads the index from disk. <code>batch</code> pays that once.</span>
       </div>
     </div>
 
@@ -224,7 +224,7 @@ class UnicodeUsernameValidator(validators.RegexValidator):
           </thead>
           <tbody>
             <tr><td><code>search QUERY</code></td><td>Answer one query and print the ranked hits, each with the body of its matching range. Text output keeps one hit per file.</td></tr>
-            <tr><td><code>batch</code></td><td>Read one query per line from stdin. The model and the index load once.</td></tr>
+            <tr><td><code>batch</code></td><td>Read one query per line from stdin. The index loads once.</td></tr>
             <tr><td><code>related FILE:LINE</code></td><td>Print the code nearest a location that a search already gave you. Accepts the <code>FILE:START-END</code> form.</td></tr>
             <tr><td><code>orient</code></td><td>Print a structural map built from source: purpose with citations, entry points, landmarks, layers and flows.</td></tr>
             <tr><td><code>index</code></td><td>Build or refresh the index, then report the chunk count and the cache file path.</td></tr>
@@ -240,8 +240,6 @@ class UnicodeUsernameValidator(validators.RegexValidator):
         <dd>Session-log store to index. Repeatable. Defaults to <code>&lt;repo&gt;/.oneloop/sessions</code>.</dd>
         <dt>--filter code|docs|config|session|all</dt>
         <dd>Which files to search. Defaults to <code>code</code>, because docs and config files repeat a question's words and outrank the code it describes.</dd>
-        <dt>--rank hybrid|lexical|semantic</dt>
-        <dd>Use names you already have with <code>lexical</code>, behavior you cannot name with <code>semantic</code>. Defaults to <code>hybrid</code>, which uses both.</dd>
         <dt>-k N, --agent, --json, --explain, --all-chunks, --timing</dt>
         <dd>Output controls on <code>search</code> and <code>batch</code>. <code>related</code> takes <code>-k</code>, <code>--json</code> and <code>--timing</code>.</dd>
       </dl>
@@ -249,7 +247,7 @@ class UnicodeUsernameValidator(validators.RegexValidator):
 
     <section class="wrap" id="orient">
       <h2>orient</h2>
-      <p><code>os orient</code> reads the checkout's source files and docs, and prints what the project is and how it fits together. Every claim cites a file and a line. It loads no index and no model, so it is the cheap first move in an unfamiliar repository.</p>
+      <p><code>os orient</code> reads the checkout's source files and docs, and prints what the project is and how it fits together. Every claim cites a file and a line. It loads no index at all, so it is the cheap first move in an unfamiliar repository.</p>
 
       <div class="terminal">
         <div class="term-bar"><span>onesearch · this repository</span><span>orient, first section</span></div>
@@ -280,7 +278,7 @@ Calls resolve same-file, then by import, then by a unique global name; ambiguous
 
     <section class="wrap" id="agents">
       <h2>Use it from an agent</h2>
-      <p>An agent that starts with <code>os orient --agent</code> gets cited flow lines instead of a whole-directory dump. It can then ask several questions in one process with <code>os batch</code>, one query per line, and pay the 100&nbsp;ms start-up once.</p>
+      <p>An agent that starts with <code>os orient --agent</code> gets cited flow lines instead of a whole-directory dump. It can then ask several questions in one process with <code>os batch</code>, one query per line, and pay the start-up once.</p>
       <p>The installer also copies a <code>SKILL.md</code> into <code>~/.claude/skills/onesearch</code>, and into <code>~/.codex/skills</code> and <code>~/.agents/skills</code> when those directories exist.</p>
     </section>
   </main>
@@ -289,11 +287,11 @@ Calls resolve same-file, then by import, then by a unique global name; ambiguous
     <h2>Limits</h2>
     <ul>
       <li>The target must be a Git checkout with <code>git</code> on the PATH, and it indexes tracked files only.</li>
-      <li>Only the first run touches the network, to fetch the embedding model. Later queries stay local.</li>
+      <li>Nothing is sent anywhere: the install is the only network use, and every query stays local.</li>
       <li>Release binaries ship for Linux x86_64 and macOS arm64.</li>
       <li>Source files in other languages are split by lines instead of by declarations, so their ranges are coarser.</li>
       <li>OneSearch skips symlinks and files larger than 1 MiB. <code>index</code> reports how many.</li>
-      <li>The latency and benchmark numbers above come from one Linux x86_64 machine. Your hardware, repository and model will move them.</li>
+      <li>The latency and benchmark numbers above come from one Linux x86_64 machine. Your hardware and repository will move them.</li>
     </ul>
   </footer>
 

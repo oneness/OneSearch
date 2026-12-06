@@ -8,7 +8,6 @@ use crate::search::{
     chunking,
     filter::Filter,
     index::SearchIndex,
-    ranking::RankMode,
     types::{ExplainedResult, PlanFile, PlanRange, SearchResult, SourceType},
 };
 use anyhow::Result;
@@ -217,14 +216,10 @@ fn merge_ranges(mut ranges: Vec<PlanRange>) -> Vec<PlanRange> {
     out
 }
 
-/// How `--explain` names a half that was skipped, as opposed to one whose
-/// candidates were fetched but did not include this chunk.
-fn rank_label(rank: Option<usize>, ran: bool) -> String {
-    if ran {
-        format!("{rank:?}")
-    } else {
-        "not run".to_owned()
-    }
+/// How `--explain` names a rank: `None` means the chunk was admitted by the
+/// declaration scan rather than retrieved.
+fn rank_label(rank: Option<usize>) -> String {
+    format!("{rank:?}")
 }
 
 /// The whole text of a result set, and the one thing the format is tested as.
@@ -234,7 +229,7 @@ fn rank_label(rank: Option<usize>, ran: bool) -> String {
 /// a reader — most of all one piping through `head` — must be able to see where
 /// every hit is even when the previews are cut: each hit costs one line here and
 /// a dozen below it, so the order decides whether ten hits are visible or four.
-pub fn render(query: &str, results: &[ExplainedResult], explain: bool, mode: RankMode) -> String {
+pub fn render(query: &str, results: &[ExplainedResult], explain: bool) -> String {
     if results.is_empty() {
         return format!("no matches for {query}\n");
     }
@@ -279,11 +274,9 @@ pub fn render(query: &str, results: &[ExplainedResult], explain: bool, mode: Ran
         if explain {
             let b = &item.breakdown;
             out.push_str(&format!(
-                "  score = (semantic_rrf {:.6} [rank {}] + lexical_rrf {:.6} [rank {}] + exact_definition {:.6}) × definition {:.1} × name {:.2} × noise {:.1}\n\n",
-                b.semantic_rrf,
-                rank_label(b.semantic_rank, mode.runs_semantic()),
+                "  score = (lexical_rrf {:.6} [rank {}] + exact_definition {:.6}) × definition {:.1} × name {:.2} × noise {:.1}\n\n",
                 b.lexical_rrf,
-                rank_label(b.lexical_rank, mode.runs_lexical()),
+                rank_label(b.lexical_rank),
                 b.exact_definition_rrf,
                 b.definition_boost,
                 b.name_boost,
@@ -336,8 +329,8 @@ fn object<T: serde::Serialize + ?Sized>(query: &str, results: &T) -> String {
 }
 
 /// Print the human text render.
-pub fn print(query: &str, results: &[ExplainedResult], explain: bool, rank: RankMode) {
-    print!("{}", render(query, results, explain, rank));
+pub fn print(query: &str, results: &[ExplainedResult], explain: bool) {
+    print!("{}", render(query, results, explain));
 }
 
 /// Print the compact agent render.
@@ -350,8 +343,8 @@ pub fn print_json(query: &str, results: &[ExplainedResult], files: &[PlanFile]) 
     println!("{}", json(query, results, files));
 }
 
-/// The `related` output: raw cosine similarity, and no score scale, because every
-/// hit is compared with the seed rather than with each other.
+/// The `related` output. The score is a BM25 score against the seed's own text:
+/// it ranks one call's neighbours against each other and is not a percentage.
 pub fn render_related(file_path: &str, line: u32, results: &[SearchResult]) -> String {
     if results.is_empty() {
         return format!("no related chunks for {file_path}:{line}\n");
@@ -359,7 +352,7 @@ pub fn render_related(file_path: &str, line: u32, results: &[SearchResult]) -> S
     let mut out = String::new();
     for result in results {
         out.push_str(&format!(
-            "{:.4} {}:{}-{}\n{}\n\n",
+            "{:.2} {}:{}-{}\n{}\n\n",
             result.score,
             result.chunk.file_path,
             result.chunk.start_line,
@@ -416,11 +409,10 @@ mod tests {
                     declarations: Vec::new(),
                 },
                 score,
-                match_type: MatchType::Semantic,
+                match_type: MatchType::Lexical,
             },
             breakdown: ScoreBreakdown {
-                semantic_rank: Some(1),
-                semantic_rrf: score,
+                lexical_rrf: score,
                 ..ScoreBreakdown::default()
             },
         }
@@ -543,7 +535,7 @@ mod tests {
         second.result.chunk.content = "const beta = 1;".into();
 
         assert_eq!(
-            render("alpha", &[top, second], false, RankMode::Hybrid),
+            render("alpha", &[top, second], false),
             concat!(
                 "2 hits for alpha (100 = best match):\n",
                 " 1 100  src/a.ts:3-9  export function alpha() {}\n",
@@ -581,10 +573,7 @@ mod tests {
 
     #[test]
     fn an_empty_result_set_says_so_rather_than_printing_a_header() {
-        assert_eq!(
-            render("nothing", &[], false, RankMode::Hybrid),
-            "no matches for nothing\n"
-        );
+        assert_eq!(render("nothing", &[], false), "no matches for nothing\n");
         assert_eq!(
             render_related("src/a.ts", 3, &[]),
             "no related chunks for src/a.ts:3\n"
@@ -595,50 +584,26 @@ mod tests {
     /// means nothing on its own.
     #[test]
     fn explain_prints_the_multipliers() {
-        let text = render(
-            "alpha",
-            &[result("src/a.ts", 1, 0.02)],
-            true,
-            RankMode::Hybrid,
-        );
+        let text = render("alpha", &[result("src/a.ts", 1, 0.02)], true);
         assert!(
             text.contains("× definition 1.0 × name 1.00 × noise 1.0"),
             "{text}"
         );
     }
 
-    /// A skipped half is named as such; `None` is reserved for "ran, but this
-    /// chunk wasn't in its candidate pool".
+    /// `--explain` prints the rank that scored a chunk, so a reader can see how
+    /// far down the list it was found.
     #[test]
-    fn explain_names_a_retriever_that_was_not_run() {
+    fn explain_names_the_retrieval_rank() {
         let mut lexical_item = result("src/a.ts", 1, 0.02);
         lexical_item.breakdown = ScoreBreakdown {
             lexical_rank: Some(1),
             lexical_rrf: 0.02,
             ..ScoreBreakdown::default()
         };
-        let text = render("alpha", &[lexical_item], true, RankMode::Lexical);
-        assert!(
-            text.contains("semantic_rrf 0.000000 [rank not run]"),
-            "{text}"
-        );
+        let text = render("alpha", &[lexical_item], true);
         assert!(
             text.contains("lexical_rrf 0.020000 [rank Some(1)]"),
-            "{text}"
-        );
-
-        let text = render(
-            "alpha",
-            &[result("src/a.ts", 1, 0.02)],
-            true,
-            RankMode::Semantic,
-        );
-        assert!(
-            text.contains("semantic_rrf 0.020000 [rank Some(1)]"),
-            "{text}"
-        );
-        assert!(
-            text.contains("lexical_rrf 0.000000 [rank not run]"),
             "{text}"
         );
     }
@@ -647,29 +612,24 @@ mod tests {
     /// always 100 rather than its raw ~0.01.
     #[test]
     fn one_hit_is_scaled_to_one_hundred() {
-        let text = render(
-            "alpha",
-            &[result("src/a.ts", 1, 0.0123)],
-            false,
-            RankMode::Hybrid,
-        );
+        let text = render("alpha", &[result("src/a.ts", 1, 0.0123)], false);
         assert!(text.contains(" 1 100  src/a.ts:1-5"), "{text}");
     }
 
-    /// `related` prints raw cosine similarity and no header: every hit is
-    /// compared with the seed, not with each other, so there is no scale to fix.
+    /// `related` prints its BM25 score and no header: the score orders one
+    /// call's neighbours against each other, so there is no scale to fix.
     #[test]
-    fn related_output_is_raw_similarity_without_a_scale() {
+    fn related_output_prints_the_score_without_a_scale() {
         let mut one = result("src/a.ts", 1, 0.0);
         one.result.chunk.content = "pub fn alpha() {}".into();
         let related = SearchResult {
             chunk: one.result.chunk,
-            score: 0.9123,
+            score: 9.1234,
             match_type: MatchType::Related,
         };
         assert_eq!(
             render_related("src/a.ts", 1, &[related]),
-            "0.9123 src/a.ts:1-5\npub fn alpha() {}\n\n"
+            "9.12 src/a.ts:1-5\npub fn alpha() {}\n\n"
         );
     }
 
@@ -683,7 +643,7 @@ mod tests {
         let hit = &payload["results"][0];
         assert_eq!(hit["result"]["chunk"]["file_path"], "src/a.ts");
         assert_eq!(hit["result"]["chunk"]["start_line"], 1);
-        assert!(hit["breakdown"]["semantic_rrf"].is_number());
+        assert!(hit["breakdown"]["lexical_rrf"].is_number());
         assert!(hit["result"]["score"].is_number());
         // `is_test` is omitted when false, so a consumer of the old output sees
         // no change; see `Chunk::is_test`.
@@ -708,19 +668,18 @@ mod tests {
     #[test]
     fn text_and_json_rank_over_the_same_candidate_pool() {
         use crate::search::config::Config;
-        use crate::search::embed;
         use crate::search::index::bm25::Bm25Index;
-        use crate::search::index::codec::EMBEDDING_DIM;
         use crate::search::types::{Chunk, SourceType};
-        use std::sync::Arc;
 
         // The target sits past the symbol candidate floor of 25. JSON must not
         // silently search a shallower pool than the folding text path.
-        let mut chunks = Vec::new();
-        let mut flat = Vec::new();
-        for index in 0..30 {
-            chunks.push(Chunk {
-                content: format!("chunk {index}"),
+        let chunks: Vec<Chunk> = (0..30)
+            .map(|index| Chunk {
+                content: if index == 27 {
+                    "needle needle needle".into()
+                } else {
+                    "needle chunk".into()
+                },
                 file_path: format!("f{index:02}.rs"),
                 source_type: SourceType::Code,
                 start_line: 1,
@@ -728,26 +687,17 @@ mod tests {
                 language: Some("rs".into()),
                 is_test: false,
                 declarations: Vec::new(),
-            });
-            let mut vector = vec![0.0; EMBEDDING_DIM];
-            vector[usize::from(index == 27)] = 1.0;
-            flat.extend(vector);
+            })
+            .collect();
+        let mut lexical = Bm25Index::default();
+        for (id, chunk) in chunks.iter().enumerate() {
+            lexical.add(id, &chunk.content);
         }
-        let encoder: embed::Encoder = Arc::new(|texts: &[String]| {
-            Ok(texts
-                .iter()
-                .map(|_| {
-                    let mut vector = vec![0.0; EMBEDDING_DIM];
-                    vector[1] = 1.0;
-                    vector
-                })
-                .collect())
-        });
-        let mut index = SearchIndex::with_encoder(Config::default(), Bm25Index::default(), encoder);
-        index.add_chunks(chunks, flat).unwrap();
+        let mut index = SearchIndex::new(Config::default(), lexical);
+        index.add_chunks(chunks);
 
-        let json = ranked(&index, "query", 10, Filter::Code, false).unwrap();
-        let text = ranked(&index, "query", 10, Filter::Code, true).unwrap();
+        let json = ranked(&index, "needle", 10, Filter::Code, false).unwrap();
+        let text = ranked(&index, "needle", 10, Filter::Code, true).unwrap();
         assert_eq!(json[0].result.chunk.file_path, "f27.rs");
         assert_eq!(text[0].result.chunk.file_path, "f27.rs");
     }
@@ -759,11 +709,8 @@ mod tests {
     #[test]
     fn a_read_plan_expands_top_file_with_neighbours() {
         use crate::search::config::Config;
-        use crate::search::embed;
         use crate::search::index::bm25::Bm25Index;
-        use crate::search::index::codec::EMBEDDING_DIM;
         use crate::search::types::{Chunk, SourceType};
-        use std::sync::Arc;
 
         let chunks: Vec<Chunk> = [
             ("a.rs", 1, 5, "fn first() {}"),
@@ -783,12 +730,12 @@ mod tests {
             declarations: Vec::new(),
         })
         .collect();
-        let flat = vec![0.0; chunks.len() * EMBEDDING_DIM];
-        let encoder: embed::Encoder = Arc::new(|texts: &[String]| {
-            Ok(texts.iter().map(|_| vec![0.0; EMBEDDING_DIM]).collect())
-        });
-        let mut index = SearchIndex::with_encoder(Config::default(), Bm25Index::default(), encoder);
-        index.add_chunks(chunks, flat).unwrap();
+        let mut lexical = Bm25Index::default();
+        for (id, chunk) in chunks.iter().enumerate() {
+            lexical.add(id, &chunk.content);
+        }
+        let mut index = SearchIndex::new(Config::default(), lexical);
+        index.add_chunks(chunks);
         let mut top = result("a.rs", 30, 1.0);
         top.result.chunk.end_line = 35;
         let plan = plan(&index, "third", &[top], 4);
@@ -805,21 +752,21 @@ mod tests {
     #[test]
     fn folding_fills_slots_behind_repeated_files() {
         use crate::search::config::Config;
-        use crate::search::embed;
         use crate::search::index::bm25::Bm25Index;
-        use crate::search::index::codec::EMBEDDING_DIM;
         use crate::search::types::{Chunk, SourceType};
         use std::collections::BTreeSet;
-        use std::sync::Arc;
 
-        let mut chunks = Vec::new();
-        let mut flat = Vec::new();
-        for (index, path) in ["a.rs", "a.rs", "a.rs", "b.rs", "c.rs", "d.rs"]
+        // Three chunks of `a.rs` outrank everything else, so the fold needs the
+        // larger fetch window to reach `b.rs` and `c.rs` at all.
+        let chunks: Vec<Chunk> = ["a.rs", "a.rs", "a.rs", "b.rs", "c.rs", "d.rs"]
             .into_iter()
             .enumerate()
-        {
-            chunks.push(Chunk {
-                content: format!("distinct chunk {index}"),
+            .map(|(index, path)| Chunk {
+                content: if path == "a.rs" {
+                    "needle needle needle needle".into()
+                } else {
+                    format!("needle {path} distinct {index}")
+                },
                 file_path: path.into(),
                 source_type: SourceType::Code,
                 start_line: 1,
@@ -827,24 +774,14 @@ mod tests {
                 language: Some("rs".into()),
                 is_test: false,
                 declarations: Vec::new(),
-            });
-            let mut vector = vec![0.0; EMBEDDING_DIM];
-            vector[0] = 1.0;
-            vector[1] = index as f32 / 100.0;
-            flat.extend(vector);
+            })
+            .collect();
+        let mut lexical = Bm25Index::default();
+        for (id, chunk) in chunks.iter().enumerate() {
+            lexical.add(id, &chunk.content);
         }
-        let encoder: embed::Encoder = Arc::new(|texts: &[String]| {
-            Ok(texts
-                .iter()
-                .map(|_| {
-                    let mut vector = vec![0.0; EMBEDDING_DIM];
-                    vector[0] = 1.0;
-                    vector
-                })
-                .collect())
-        });
-        let mut index = SearchIndex::with_encoder(Config::default(), Bm25Index::default(), encoder);
-        index.add_chunks(chunks, flat).unwrap();
+        let mut index = SearchIndex::new(Config::default(), lexical);
+        index.add_chunks(chunks);
 
         let folded = ranked(&index, "needle", 3, Filter::Code, true).unwrap();
         let paths: Vec<_> = folded

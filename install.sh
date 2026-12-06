@@ -7,13 +7,13 @@
 #   curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash
 #
 # Pinned to a release:
-#   curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | ONESEARCH_VERSION=v0.4.0 bash
+#   curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | ONESEARCH_VERSION=v0.5.0 bash
 #
 # Inspect before running (recommended for the security-conscious):
 #   curl -fsSLO https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh && less install.sh
 #
 # Environment overrides:
-#   ONESEARCH_VERSION    release tag, e.g. v0.4.0 (default: latest release)
+#   ONESEARCH_VERSION    release tag, e.g. v0.5.0 (default: latest release)
 #   ONESEARCH_BIN_DIR    install dir for `onesearch`/`os` (default: ~/.local/bin)
 #   ONESEARCH_NO_SKILL=1 skip the SKILL.md install
 #   ONESEARCH_SKILL_DIR  install the skill only here (default: auto-detect)
@@ -149,7 +149,7 @@ esac
 cat <<EOF
 next:
   cd <a git checkout> && os search "your question about the code"
-  first run downloads the embedding model once (~33 MB, cached).
+  the index builds on the first run; nothing is downloaded.
 
 update: re-run this installer (or pin ONESEARCH_VERSION=vX.Y.Z).
 uninstall: rm $BIN_DIR/onesearch $BIN_DIR/os

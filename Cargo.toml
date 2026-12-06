@@ -1,6 +1,6 @@
 [package]
 name = "onesearch"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 # `cargo run` must keep choosing the search binary once the project-map tool
 # below adds a second target to the package.
@@ -40,7 +40,6 @@ tree-sitter-typescript = "0.23"
 tree-sitter-javascript = "0.25"
 tree-sitter-go = "0.25"
 tree-sitter-swift = "0.7"
-model2vec-rs = "0.3"
 blake3 = "1"
 
 [dev-dependencies]

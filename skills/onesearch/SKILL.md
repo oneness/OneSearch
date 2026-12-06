@@ -1,12 +1,13 @@
 ---
 name: onesearch
-description: Semantic code and session search over the current repo. Use before grepping when exploring unfamiliar code; use `os orient` to get familiar with a repo before changing it.
+description: Code and session search over the current repo, matched against the words the code uses. Use before grepping when exploring unfamiliar code; use `os orient` to get familiar with a repo before changing it.
 ---
 
 # OneSearch
 
-Semantic retrieval over the current repository (and its OneLoop session logs).
-One process, a warm index, milliseconds per query.
+Retrieval over the current repository (and its OneLoop session logs), matched
+against the words the code uses. One process, a warm index, a fraction of a
+millisecond per query.
 
 ## Reach for it first
 
@@ -20,8 +21,8 @@ symbol, and the verb it performs.** Naming the thing beats repeating the
 user's own words.
 
 Keep the user's phrasing only for genuine prose questions — "why was this
-designed this way" — and pair it with `--rank semantic`; add `--filter docs`
-when the answer is likely prose. For anything about behavior, name the code.
+designed this way" — and add `--filter docs` when the answer is likely prose.
+For anything about behavior, name the code.
 
 **Ask twice — two aspects, not two phrasings.** Turn the question into two
 queries that reach its core from different sides — most often the definition
@@ -44,7 +45,7 @@ index confirms it.
 When asked to get familiar with a repository, or before implementing a feature,
 run `os orient` first. It prints a cited map — purpose, entry points,
 applications, core flows and the files that carry them — from tracked source
-and docs, without loading a search index or a model. Use that map to decide
+and docs, without loading a search index. Use that map to decide
 where to search or read, then use `search` and `related` for details. Add
 `--agent` when compact, cited flow lines are enough instead of ASCII diagrams.
 
@@ -57,8 +58,8 @@ curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh |
 ```
 
 `os` is shorthand for `onesearch`. `--repo-dir` must be a Git checkout and
-defaults to the current directory. The first search downloads the embedding
-model once (~33 MB, cached); afterwards a warm query is milliseconds.
+defaults to the current directory. The first search builds the index; nothing is
+downloaded, and a warm query is a fraction of a millisecond.
 
 ## Filter
 
@@ -83,28 +84,31 @@ returns nothing useful in code, try `--filter docs` before giving up.
   ranges back.
 - **`related FILE:LINE`** (alias `rel`) — one chunk is already right and you
   want its neighbours: sibling implementations, callers, tests, the rest of an
-  interface. It compares the seed chunk's own text by similarity and stays
-  inside the seed's language. Defaults to `-k 5`.
+  interface. It searches with the seed chunk's own text — the names it declares
+  first, then its body — and stays inside the seed's language. Defaults to
+  `-k 5`.
 
-## Choose --rank before searching
+## Search matches words, so you supply the vocabulary
 
-Say what kind of question it is; do not leave it to the blend when the kind is
-clear.
+There is one retriever: BM25 over the indexed text, widened by any code-shaped
+names in the query. It has no synonyms and no notion of meaning, so a question
+in the user's words finds the code only when the code uses those words.
+
+You are the part that knows the synonyms. Two habits cover almost all of it:
 
 - **A name you already have** — symbol, error string, path, config key — search
-  the bare name with `--rank lexical`. It skips the model and admits
-  declarations directly; "where is X defined" becomes `X`.
-- **A behavior you cannot name** — prose question, paraphrase, rationale — use
-  `--rank semantic`. It skips BM25, so word frequency in generated files cannot
-  bury the answer.
-- **Unsure** — omit `--rank`; hybrid is the default. If its top hit is wrong,
-  run the other mode once with `--explain` before rewriting the query.
-  `[rank not run]` names the half that was skipped; `[rank None]` means it ran
-  and missed this chunk.
-- `related` is always semantic; `--rank` does not apply.
+  the bare name. A declaration is admitted directly, so "where is X defined"
+  becomes `X`.
+- **A behavior you cannot name** — search it twice: once in the user's words,
+  once in the words the code would use. Or, and it is usually better, read the
+  file list a first search returned and search again with a name you can see in
+  it. A name from the result list is the vocabulary the code actually uses.
 
-Follow the ladder: **lexical** to find the anchor, **`related`** to walk its
-neighbors, **semantic** to understand the behavior.
+`--explain` prints each hit's retrieval rank and every score multiplier, which
+is the cheapest way to see why a hit is where it is.
+
+Follow the ladder: **search** in the code's vocabulary, **`related`** to walk
+out from the hit you trust.
 
 ## Reading the results
 
@@ -116,9 +120,9 @@ neighbors, **semantic** to understand the behavior.
 3. **`--agent` is the compact view.** It keeps the ordered file list but prints
    only the top hit's block, in the same `-- 1 file:range` style. Hits 2..k stay
    as locations — open one or use `related` if it matters.
-4. Ranks are reading order, not probability. `--explain` prints semantic and
-   lexical ranks with every score multiplier, `--json` carries both `results`
-   and a `plan` of ranges per file, `--timing` reports cost.
+4. Ranks are reading order, not probability. `--explain` prints each hit's
+   retrieval rank with every score multiplier, `--json` carries `results` and a
+   `plan` of ranges per file, `--timing` reports cost.
 4. **Open before searching again.** After a search, read one returned range
    before issuing another search or a grep. A grep is justified only by a
    literal you already hold; rewriting a hit into a grep throws away the ranking
@@ -130,7 +134,7 @@ neighbors, **semantic** to understand the behavior.
 ## Command shape
 
 The first argument is always a subcommand — `search`, `related`, `batch` (one
-query per stdin line, loading the model and index once), `index`, `clear` — so
+query per stdin line, loading the index once), `index`, `clear` — so
 a query that happens to be a command word is still searchable. `search`
 reindexes a stale snapshot by itself.
 

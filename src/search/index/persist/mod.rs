@@ -1,15 +1,14 @@
 //! Per-file snapshot cache.
 //!
 //! Every file is summarised by size and modification time. Unchanged files keep
-//! their chunks and embeddings; changed or deleted files are re-chunked and
-//! re-embedded, and the snapshot is replaced atomically. A snapshot is large
-//! (hundreds of megabytes on a big repository), so it is stored with the compact
-//! binary format in [`codec`] rather than JSON, and its vector buffer is handed
-//! to the in-memory index without copying.
+//! their chunks; changed or deleted files are re-chunked, and the snapshot is
+//! replaced atomically. A snapshot is large (megabytes on a big repository), so
+//! it is stored with the compact binary format in [`codec`] rather than JSON.
 //!
 //! Configuration is captured by `snapshot::config_string`, which is hashed
-//! into the snapshot header: changing the model, chunk sizes or tokenization
-//! invalidates every stored embedding, so the snapshot is discarded and rebuilt.
+//! into the snapshot header: changing the chunk size or the chunker/tokenizer
+//! source invalidates every stored chunk, so the snapshot is discarded and
+//! rebuilt.
 //!
 //! The [`Corpus`] a snapshot describes — its code root and its session logs —
 //! is part of the cache key, so the same checkout measured with different
@@ -17,7 +16,7 @@
 //!
 //! This module is the *orchestration*: what the previous snapshot is worth, when
 //! it is written, and how the built entries become a [`SearchIndex`]. The
-//! per-file work — the walk, reuse decision, read, chunk and embed of one half —
+//! per-file work — the walk, reuse decision, read and chunk of one half —
 //! is in [`build`], so "how a corpus is refreshed" and "how one file is built"
 //! are readable apart.
 
@@ -32,7 +31,6 @@ use super::bm25::Bm25Index;
 use super::entry_key::EntryKey;
 use super::{codec, SearchIndex};
 use crate::search::config::Config;
-use crate::search::embed;
 use crate::search::types::Chunk;
 use crate::timing::Timer;
 use anyhow::Result;
@@ -119,24 +117,16 @@ pub fn refresh(corpus: &Corpus) -> Result<(SearchIndex, Stats)> {
 
 /// As [`refresh`], under an explicit configuration.
 ///
-/// A build is the thing the configuration describes — chunk size, model, path
-/// terms — so it takes one rather than reading the process environment, which a
-/// test binary shares with every test running beside it.
+/// A build is the thing the configuration describes — chunk size, path terms,
+/// tokenization — so it takes one rather than reading the process environment,
+/// which a test binary shares with every test running beside it.
 pub fn refresh_with(corpus: &Corpus, config: Config) -> Result<(SearchIndex, Stats)> {
-    let encoder = embed::encoder(config.model_path.clone());
-    refresh_in(corpus, config, &snapshot::cache_dir(), encoder)
+    refresh_in(corpus, config, &snapshot::cache_dir())
 }
 
-/// As [`refresh_with`], with a cache directory and encoder supplied by the
-/// caller. Tests use a temporary directory and a deterministic encoder so they
-/// touch neither the user's cache nor the model. The same encoder embeds both
-/// the chunks written to the snapshot and the queries run on the result.
-pub fn refresh_in(
-    corpus: &Corpus,
-    config: Config,
-    cache: &Path,
-    encoder: embed::Encoder,
-) -> Result<(SearchIndex, Stats)> {
+/// As [`refresh_with`], with a cache directory supplied by the caller. Tests
+/// pass a temporary one so they never touch the user's cache.
+pub fn refresh_in(corpus: &Corpus, config: Config, cache: &Path) -> Result<(SearchIndex, Stats)> {
     let corpus = corpus.absolute();
     let id = SnapshotId::for_corpus(&corpus, &config, cache);
 
@@ -147,7 +137,6 @@ pub fn refresh_in(
     let mut build = Build::new(
         config,
         previous.map(|snapshot| snapshot.files).unwrap_or_default(),
-        encoder,
     );
     if let Some(code_root) = &corpus.code {
         build.refresh_code(code_root)?;
@@ -176,12 +165,11 @@ pub fn refresh_in(
     let files = build.files;
     let stats = build.stats;
     let config = build.config;
-    let encoder = build.encoder;
     if must_write(&stats, rebuilt_lexical, id.path().exists()) {
         id.write(&files, &lexical, &config)?;
     }
 
-    let index = into_index(files, lexical, config, encoder)?;
+    let index = into_index(files, lexical, config)?;
     Ok((index, stats))
 }
 
@@ -223,18 +211,17 @@ fn into_index(
     files: BTreeMap<EntryKey, codec::FileEntry>,
     lexical: Bm25Index,
     config: Config,
-    encoder: embed::Encoder,
 ) -> Result<SearchIndex> {
     let timing = config.timing;
     let _timer = Timer::new("build in-memory index", timing);
-    let mut index = SearchIndex::with_encoder(config, lexical, encoder);
+    let mut index = SearchIndex::new(config, lexical);
     for (key, entry) in files {
         let chunks = entry
             .chunks
             .into_iter()
             .map(|stored| to_chunk(&key, stored))
             .collect();
-        index.add_chunks(chunks, entry.vectors)?;
+        index.add_chunks(chunks);
     }
     let split = index.build_timing();
     if timing && split.calls > 0 {
@@ -242,7 +229,6 @@ fn into_index(
             "[timing]   chunks staged: {:.2?} over {} files ({} chunks)",
             split.staging, split.calls, split.chunks
         );
-        eprintln!("[timing]   vector append: {:.2?}", split.vectors);
     }
     Ok(index)
 }
@@ -258,46 +244,8 @@ mod tests {
     use std::path::{Path, PathBuf};
     use tempfile::tempdir;
 
-    fn test_encoder() -> embed::Encoder {
-        std::sync::Arc::new(|texts: &[String]| {
-            Ok(vec![vec![1.0; codec::EMBEDDING_DIM]; texts.len()])
-        })
-    }
-
     fn refresh_test(corpus: &Corpus, cache: &Path, config: Config) -> Result<(SearchIndex, Stats)> {
-        refresh_in(corpus, config, cache, test_encoder())
-    }
-
-    /// The injected encoder is the whole embedding path, not only the build:
-    /// a query that reaches the model instead would silently rank vectors from
-    /// two different encoders against each other.
-    #[test]
-    fn an_injected_encoder_also_serves_queries() {
-        let cache = tempdir().unwrap();
-        let root = tempdir().unwrap();
-        std::fs::write(root.path().join("demo.rs"), "pub struct InjectedExample;\n").unwrap();
-        test_support::repo_with(root.path(), &["demo.rs"]);
-        let encoder: embed::Encoder = std::sync::Arc::new(|texts: &[String]| {
-            if texts.iter().any(|text| text == "QUERY_SENTINEL") {
-                anyhow::bail!("injected query encoder");
-            }
-            Ok(vec![vec![1.0; codec::EMBEDDING_DIM]; texts.len()])
-        });
-
-        let (index, stats) = refresh_in(
-            &Corpus::checkout(root.path()),
-            Config::default(),
-            cache.path(),
-            encoder,
-        )
-        .unwrap();
-        assert_eq!(stats.rebuilt, 1);
-
-        let error = index.search("QUERY_SENTINEL", 5, Filter::All).unwrap_err();
-        assert!(
-            error.to_string().contains("injected query encoder"),
-            "{error}"
-        );
+        refresh_in(corpus, config, cache)
     }
 
     #[test]
@@ -696,12 +644,11 @@ mod tests {
         assert!(cleared.is_empty());
     }
 
-    /// The header hash covers what a stored chunk or vector depends on. Chunk
-    /// size is a number, so the digest of the chunker's source cannot see it;
-    /// the model path is a location, so the model name cannot see it either.
-    /// Either one changing has to discard the snapshot, not reuse it.
+    /// The header hash covers what a stored chunk depends on. Chunk size is a
+    /// number, so the digest of the chunker's source cannot see it, and a change
+    /// to it has to discard the snapshot rather than reuse it.
     #[test]
-    fn the_config_hash_covers_the_chunk_size_and_the_model_path() {
+    fn the_config_hash_covers_the_chunk_size() {
         let base = Config::default();
         assert_eq!(config_hash(&base), config_hash(&Config::default()));
 
@@ -710,12 +657,6 @@ mod tests {
             ..Config::default()
         };
         assert_ne!(config_hash(&base), config_hash(&bigger));
-
-        let local = Config {
-            model_path: Some(PathBuf::from("/models/potion-code")),
-            ..Config::default()
-        };
-        assert_ne!(config_hash(&base), config_hash(&local));
     }
 
     /// A build takes its chunk size from the configuration it is given, not from
@@ -739,7 +680,7 @@ mod tests {
             chunk_chars: 200,
             ..Config::default()
         };
-        let (index, stats) = refresh_in(&corpus, small, cache.path(), test_encoder()).unwrap();
+        let (index, stats) = refresh_in(&corpus, small, cache.path()).unwrap();
         assert_eq!(stats.rebuilt, 1);
         assert!(
             index.chunks().len() > 1,
@@ -755,8 +696,7 @@ mod tests {
 
         // A different size is a different snapshot, so the next start rebuilds
         // rather than reusing chunks cut to the old limit.
-        let (again, stats) =
-            refresh_in(&corpus, Config::default(), cache.path(), test_encoder()).unwrap();
+        let (again, stats) = refresh_in(&corpus, Config::default(), cache.path()).unwrap();
         assert_eq!((stats.reused, stats.rebuilt), (0, 1));
         assert!(again.chunks().len() < index.chunks().len());
         let _ = fs::remove_file(path);

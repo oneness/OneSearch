@@ -20,7 +20,6 @@
 
 use onesearch::search::{
     config::Config,
-    embed,
     filter::Filter,
     index::{persist, SearchIndex},
 };
@@ -33,7 +32,7 @@ const QUERIES: &[&str] = &[
     "SnapshotCache",
     "SearchIndex",
     "where is the snapshot cache path computed",
-    "how are changed files re-embedded",
+    "how are changed files re-chunked",
     "how is the chunk digest derived",
     "what happens when an unknown tool is executed",
     "how is a judged line resolved to an answer span",
@@ -67,16 +66,8 @@ fn warm_query_latency() {
     std::env::set_var("ONELOOP_SEARCH_CACHE_DIR", cache.path());
     let corpus = persist::Corpus::code_only(repo_root());
 
-    // Model load, before the index build hides it behind embedding.
-    let started = Instant::now();
-    embed::encode(&["warm".to_owned()], None).expect("model loads");
-    eprintln!(
-        "model load + first encode: {:.1} ms",
-        started.elapsed().as_secs_f64() * 1000.0
-    );
-
-    // First build embeds every file; second reads the snapshot and rebuilds the
-    // lexical index, which is what a warm process actually pays.
+    // First build reads and chunks every file; second reads the snapshot and
+    // rebuilds the lexical index, which is what a warm process actually pays.
     let (index, stats) =
         persist::refresh_with(&corpus, Config::default()).expect("corpus index builds");
     eprintln!(

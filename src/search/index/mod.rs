@@ -8,11 +8,9 @@ pub mod lexical;
 pub mod parallel;
 pub mod persist;
 pub mod session;
-pub mod vectors;
 
 use crate::search::{
     config::Config,
-    embed,
     filter::Filter,
     ranking,
     types::{Chunk, ExplainedResult, MatchType, SearchResult},
@@ -23,7 +21,6 @@ use bm25::Bm25Index;
 use entry_key::EntryKey;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
-use vectors::VectorIndex;
 
 /// Whether two repository paths name the same file, treating `\\` as `/` and
 /// comparing without allocating.
@@ -38,33 +35,28 @@ fn same_path(left: &str, right: &str) -> bool {
 #[derive(Default, Clone, Copy)]
 pub(crate) struct BuildTiming {
     pub staging: Duration,
-    pub vectors: Duration,
     pub calls: usize,
     pub chunks: usize,
 }
 
-/// One chunk's rank in each retrieval half, for the diagnostic that prints where
+/// One chunk's rank in the retrieval pass, for the diagnostic that prints where
 /// a judged answer sat before fusion.
 pub struct CandidateRank {
     pub id: usize,
-    pub semantic: Option<usize>,
-    pub lexical: Option<usize>,
+    pub lexical: usize,
 }
 
-/// The two ranked halves a query is answered from, before fusion and reranking.
+/// The ranked candidates a query is answered from, before fusion and reranking.
 /// Built in one place so the diagnostic view and the real query path cannot
 /// disagree about what retrieval returned.
 struct Candidates {
-    semantic: Vec<(usize, f32)>,
     lexical: Vec<(usize, f32)>,
 }
 
 pub struct SearchIndex {
     chunks: Vec<Chunk>,
     lexical: Bm25Index,
-    vectors: VectorIndex,
     config: Config,
-    encoder: embed::Encoder,
     build_timing: BuildTiming,
 }
 
@@ -73,28 +65,19 @@ impl SearchIndex {
     /// caller is responsible for the ordering invariant: document `i` must be
     /// chunk `i` of the index built from the same entries.
     ///
-    /// There is deliberately no constructor that leaves the lexical half empty:
-    /// an index whose halves disagree about which chunk is which ranks the
+    /// There is deliberately no constructor that leaves the lexical index empty:
+    /// an index whose postings disagree about which chunk is which ranks the
     /// wrong chunk, and that is not a state worth being able to build.
     pub fn new(config: Config, lexical: Bm25Index) -> Self {
-        let encoder = embed::encoder(config.model_path.clone());
-        Self::with_encoder(config, lexical, encoder)
-    }
-
-    /// As [`Self::new`], with an explicit encoder. Tests inject vectors here so
-    /// they do not need the model; production code uses the wrapper above.
-    pub fn with_encoder(config: Config, lexical: Bm25Index, encoder: embed::Encoder) -> Self {
         Self {
             chunks: Vec::new(),
             lexical,
-            vectors: VectorIndex::new(codec::EMBEDDING_DIM),
             config,
-            encoder,
             build_timing: BuildTiming::default(),
         }
     }
 
-    /// The chunks in document-id order, matching vector and lexical document `i`.
+    /// The chunks in document-id order, matching the lexical index's document `i`.
     pub fn chunks(&self) -> &[Chunk] {
         &self.chunks
     }
@@ -113,65 +96,32 @@ impl SearchIndex {
 
     /// Add chunks whose postings are already in the lexical index.
     ///
-    /// `flat` is one row-major buffer of `chunks.len() * EMBEDDING_DIM` values,
-    /// which is the snapshot's own storage: it is adopted rather than copied, so
-    /// a restored index pays one allocation and not one per chunk. The postings
-    /// are the caller's, which is what [`Self::new`] means by its ordering
-    /// invariant — this method appends to the chunks and the vectors and nothing
-    /// else, so an index whose lexical half was built elsewhere cannot drift.
-    pub fn add_chunks(&mut self, chunks: Vec<Chunk>, flat: Vec<f32>) -> Result<()> {
-        let dim = codec::EMBEDDING_DIM;
-        anyhow::ensure!(
-            flat.len() == chunks.len() * dim,
-            "expected {} embedding values for {} chunks, got {}",
-            chunks.len() * dim,
-            chunks.len(),
-            flat.len()
-        );
+    /// The postings are the caller's, which is what [`Self::new`] means by its
+    /// ordering invariant — this method appends to the chunks and nothing else,
+    /// so an index whose lexical side was built elsewhere cannot drift.
+    pub fn add_chunks(&mut self, chunks: Vec<Chunk>) {
         let chunk_count = chunks.len();
         let staging_started = Instant::now();
         self.chunks.extend(chunks);
-        let staging = staging_started.elapsed();
-        let vectors_started = Instant::now();
-        self.vectors.extend_flat(flat);
-        let vectors = vectors_started.elapsed();
         if self.config.timing {
-            self.build_timing.staging += staging;
-            self.build_timing.vectors += vectors;
+            self.build_timing.staging += staging_started.elapsed();
             self.build_timing.calls += 1;
             self.build_timing.chunks += chunk_count;
         }
-        Ok(())
     }
     /// Where the in-memory build spent its time; zero unless timing is enabled.
     pub(crate) fn build_timing(&self) -> BuildTiming {
         self.build_timing
     }
 
-    /// The two ranked halves a query is answered from, before fusion.
+    /// The ranked candidates a query is answered from, before fusion.
     ///
     /// `depth` is chosen by the caller — see [`Self::candidate_depth`] — so the
     /// caller's query class and the depth it implies are decided in one place.
-    fn candidates(&self, query: &str, filter: Filter, depth: usize) -> Result<Candidates> {
+    fn candidates(&self, query: &str, filter: Filter, depth: usize) -> Candidates {
         let allowed = |id: usize| filter.allows(&self.chunks[id]);
-        // The first encode in a process also loads the model, so lexical mode
-        // not only skips a query vector: it skips loading the model at all.
-        let semantic = if self.config.rank.runs_semantic() {
-            let encode_phase = Timer::new("encode query", self.config.timing);
-            let query_vec = (self.encoder)(&[query.to_owned()])?.remove(0);
-            drop(encode_phase);
-            // The filter is applied inside the scan, so a restricted query still
-            // receives its own top candidates *and* pays one partial selection
-            // rather than a full sort of the corpus.
-            let scan_phase = Timer::new("semantic scan", self.config.timing);
-            let found = self.vectors.search(&query_vec, depth, allowed);
-            drop(scan_phase);
-            found
-        } else {
-            Vec::new()
-        };
-        let lexical = if self.config.rank.runs_lexical() {
-            let lex_phase = Timer::new("lexical search", self.config.timing);
+        let lexical = {
+            let _phase = Timer::new("lexical search", self.config.timing);
             let anchors = ranking::anchors::anchors(query);
             let mut lists: Vec<Vec<(usize, f32)>> = vec![self
                 .lexical
@@ -190,20 +140,16 @@ impl SearchIndex {
                     .collect();
                 lists.push(found);
             }
-            let found = if anchors.is_empty() {
+            if anchors.is_empty() {
                 lists.pop().unwrap_or_default()
             } else {
                 ranking::anchors::merge(lists, depth)
-            };
-            drop(lex_phase);
-            found
-        } else {
-            Vec::new()
+            }
         };
-        Ok(Candidates { semantic, lexical })
+        Candidates { lexical }
     }
 
-    /// How deep each half is searched, from the query class and the caller's
+    /// How deep the pool is searched, from the query class and the caller's
     /// request.
     ///
     /// Candidate depth is a property of the query class, not of how many results
@@ -227,33 +173,21 @@ impl SearchIndex {
     /// was absent from the requested candidate depth, not absent from the index.
     ///
     /// This is the diagnostic view `--explain`-style tooling reads: it stops at
-    /// the two retrieval halves, so every boost and the declaration admission
-    /// that [`Self::search_explained`] applies are absent from it on purpose.
-    pub fn candidate_ranks(
-        &self,
-        query: &str,
-        filter: Filter,
-        depth: usize,
-    ) -> Result<Vec<CandidateRank>> {
+    /// retrieval, so every boost and the declaration admission that
+    /// [`Self::search_explained`] applies are absent from it on purpose.
+    pub fn candidate_ranks(&self, query: &str, filter: Filter, depth: usize) -> Vec<CandidateRank> {
         if depth == 0 || self.chunks.is_empty() {
-            return Ok(Vec::new());
+            return Vec::new();
         }
-        let candidates = self.candidates(query, filter, depth)?;
+        let candidates = self.candidates(query, filter, depth);
         let mut ranks = BTreeMap::new();
-        for (rank, (id, _)) in candidates.semantic.iter().enumerate() {
-            ranks.insert(*id, (Some(rank + 1), None));
-        }
         for (rank, (id, _)) in candidates.lexical.iter().enumerate() {
-            ranks.entry(*id).or_insert((None, None)).1 = Some(rank + 1);
+            ranks.insert(*id, rank + 1);
         }
-        Ok(ranks
+        ranks
             .into_iter()
-            .map(|(id, (semantic, lexical))| CandidateRank {
-                id,
-                semantic,
-                lexical,
-            })
-            .collect())
+            .map(|(id, lexical)| CandidateRank { id, lexical })
+            .collect()
     }
 
     pub fn search(&self, query: &str, top_k: usize, filter: Filter) -> Result<Vec<SearchResult>> {
@@ -292,14 +226,16 @@ impl SearchIndex {
         fallback
     }
 
-    /// Chunks semantically similar to the seed chunk.
+    /// Chunks lexically related to the seed chunk.
     ///
-    /// This is the `find_related` operation: the seed's own text is embedded and
-    /// compared by cosine similarity against the other chunks. It deliberately
-    /// skips the lexical half, the fusion and the reranking that [`Self::search`]
-    /// uses — the caller already has a location and wants its neighbours, not a
-    /// fresh hybrid ranking. Results are restricted to the seed's language when
-    /// it has one.
+    /// This is the `find_related` operation, and the seed's own text is the
+    /// query: the names it declares first, then its body, whose identifiers the
+    /// BM25 tokenizer splits into components. Everything that makes a chunk a
+    /// neighbour — the trait it implements, the helper it calls, the phrasing
+    /// its doc comment shares — is then an ordinary lexical match, which is why
+    /// this needs no embedding. The corpus is the whole index, because a
+    /// neighbour is not always a near rank: the callers of a rare function can
+    /// sit far below the chunks that merely repeat its words.
     pub fn find_related(
         &self,
         seed: usize,
@@ -311,10 +247,15 @@ impl SearchIndex {
         }
         anyhow::ensure!(seed < self.chunks.len(), "seed chunk {seed} is not indexed");
         let target = &self.chunks[seed];
-        let query = (self.encoder)(std::slice::from_ref(&target.content))?.remove(0);
-        // The seed is its own nearest neighbour at cosine 1.0, and a neighbour in
-        // another language is not a neighbour: both are rejected inside the scan,
-        // so they cannot consume one of the `top_k` slots.
+        let mut query = String::new();
+        for declaration in &target.declarations {
+            query.push_str(&declaration.name);
+            query.push(' ');
+        }
+        query.push_str(&target.content);
+        // The seed is its own best match, and a neighbour in another language is
+        // not a neighbour: both are rejected before the top `top_k` is taken, so
+        // neither can consume one of its slots.
         let allowed = |id: usize| {
             let same_language = target
                 .language
@@ -322,10 +263,15 @@ impl SearchIndex {
                 .is_none_or(|language| self.chunks[id].language.as_deref() == Some(language));
             id != seed && filter.allows(&self.chunks[id]) && same_language
         };
+        // The whole corpus is scored, not a window: the predicate selects from
+        // every document, so a neighbour outside the top ranks can still be
+        // returned when the chunks above it are filtered out.
         Ok(self
-            .vectors
-            .search(&query, top_k, allowed)
+            .lexical
+            .search(&query, self.chunks.len())
             .into_iter()
+            .filter(|(id, _)| allowed(*id))
+            .take(top_k)
             .map(|(id, score)| SearchResult {
                 chunk: self.chunks[id].clone(),
                 score,
@@ -373,13 +319,10 @@ impl SearchIndex {
         if top_k == 0 || self.chunks.is_empty() {
             return Ok(vec![]);
         }
-        let candidates = self.candidates(query, filter, depth)?;
+        let candidates = self.candidates(query, filter, depth);
         Ok(ranking::fusion::fuse(
             query,
-            ranking::fusion::Candidates {
-                semantic: &candidates.semantic,
-                lexical: &candidates.lexical,
-            },
+            &candidates.lexical,
             &self.chunks,
             class,
             &self.config,
@@ -394,44 +337,30 @@ mod related_tests {
     use super::*;
     use crate::search::types::SourceType;
 
-    /// A unit vector on one axis.
-    fn axis(index: usize) -> Vec<f32> {
-        let mut vector = vec![0.0f32; codec::EMBEDDING_DIM];
-        vector[index] = 1.0;
-        vector
-    }
-
-    /// A vector a hair off `axis(index)`, so its cosine with the seed is just
-    /// below 1.0 but still the nearest neighbour.
-    fn near(index: usize) -> Vec<f32> {
-        let mut vector = axis(index);
-        vector[(index + 1) % codec::EMBEDDING_DIM] = 0.02;
-        vector
-    }
-
-    fn spanning(path: &str, start: u32, end: u32) -> Chunk {
+    fn chunk(path: &str, start: u32, end: u32, content: &str, language: &str) -> Chunk {
         Chunk {
-            content: format!("{path}:{start}-{end}"),
+            content: content.into(),
             file_path: path.into(),
             source_type: SourceType::Code,
             start_line: start,
             end_line: end,
-            language: Some("rs".into()),
+            language: Some(language.into()),
             is_test: false,
             declarations: Vec::new(),
         }
     }
 
-    fn build(chunks: Vec<Chunk>, embeddings: Vec<Vec<f32>>) -> SearchIndex {
-        super::fixtures::index_of(chunks, embeddings, Config::default())
+    fn spanning(path: &str, start: u32, end: u32) -> Chunk {
+        chunk(path, start, end, &format!("{path}:{start}-{end}"), "rs")
+    }
+
+    fn build(chunks: Vec<Chunk>) -> SearchIndex {
+        super::fixtures::index_of(chunks, Config::default())
     }
 
     #[test]
     fn resolve_chunk_prefers_an_interior_line_and_falls_back_at_the_edge() {
-        let index = build(
-            vec![spanning("a.rs", 1, 5), spanning("a.rs", 5, 10)],
-            vec![axis(0), axis(1)],
-        );
+        let index = build(vec![spanning("a.rs", 1, 5), spanning("a.rs", 5, 10)]);
         assert_eq!(
             index.resolve_chunk("a.rs", 3),
             Some(0),
@@ -452,82 +381,48 @@ mod related_tests {
         // A separator from the other platform names the same file, and the
         // comparison must not depend on which one was stored.
         assert_eq!(index.resolve_chunk("sub\\a.rs", 50), None, "different file");
-        let mixed = build(vec![spanning("sub/a.rs", 1, 5)], vec![axis(0)]);
+        let mixed = build(vec![spanning("sub/a.rs", 1, 5)]);
         assert_eq!(mixed.resolve_chunk("sub\\a.rs", 3), Some(0));
         assert_eq!(mixed.resolve_chunk("sub/a.rs", 3), Some(0));
     }
 
+    /// The seed is not its own neighbour, a neighbour in another language is not
+    /// a neighbour, and the rest is ordered by how much of the seed's vocabulary
+    /// they share.
     #[test]
     fn find_related_excludes_the_seed_and_respects_language() {
-        // `d.py` is exactly aligned with the seed but a different language, so
-        // it must not appear even though it is the closest vector.
-        let index = build(
-            vec![
-                Chunk {
-                    content: "trait Tool".into(),
-                    file_path: "a.rs".into(),
-                    source_type: SourceType::Code,
-                    start_line: 1,
-                    end_line: 1,
-                    language: Some("rs".into()),
-                    is_test: false,
-                    declarations: Vec::new(),
-                },
-                Chunk {
-                    content: "impl Tool for Bash".into(),
-                    file_path: "b.rs".into(),
-                    source_type: SourceType::Code,
-                    start_line: 1,
-                    end_line: 1,
-                    language: Some("rs".into()),
-                    is_test: false,
-                    declarations: Vec::new(),
-                },
-                Chunk {
-                    content: "fn unrelated".into(),
-                    file_path: "c.rs".into(),
-                    source_type: SourceType::Code,
-                    start_line: 1,
-                    end_line: 1,
-                    language: Some("rs".into()),
-                    is_test: false,
-                    declarations: Vec::new(),
-                },
-                Chunk {
-                    content: "def tool".into(),
-                    file_path: "d.py".into(),
-                    source_type: SourceType::Code,
-                    start_line: 1,
-                    end_line: 1,
-                    language: Some("py".into()),
-                    is_test: false,
-                    declarations: Vec::new(),
-                },
-            ],
-            vec![axis(0), near(0), axis(9), axis(0)],
-        );
+        let index = build(vec![
+            chunk("a.rs", 1, 1, "trait Tool { fn call(&self); }", "rs"),
+            chunk(
+                "b.rs",
+                1,
+                1,
+                "impl Tool for BashTool { fn call(&self) {} }",
+                "rs",
+            ),
+            chunk("c.rs", 1, 1, "fn unrelated() {}", "rs"),
+            chunk("d.py", 1, 1, "class Tool: def call(self): ...", "py"),
+        ]);
         let results = index.find_related(0, 10, Filter::Code).unwrap();
         let paths: Vec<&str> = results.iter().map(|r| r.chunk.file_path.as_str()).collect();
-        assert_eq!(paths, vec!["b.rs", "c.rs"]);
+        assert_eq!(paths, vec!["b.rs", "c.rs"], "no seed, no other language");
         assert!(results.iter().all(|r| r.match_type == MatchType::Related));
-        assert!(
-            results.iter().all(|r| r.chunk.file_path != "a.rs"),
-            "seed dropped"
-        );
         assert!(
             results
                 .windows(2)
                 .all(|pair| pair[0].score >= pair[1].score),
             "scores must be descending"
         );
+        // The implementation that shares the trait outranks the unrelated one.
+        assert!(results[0].score > results[1].score);
     }
 
     #[test]
     fn find_related_respects_the_source_filter() {
         // A session seed has no language, so the language selector is inert and
         // only the source filter separates code from session neighbours.
-        let chunk = |path: &str, source: SourceType| Chunk {
-            content: path.into(),
+        let seeded = |path: &str, source: SourceType| Chunk {
+            content: "shared words about messages".into(),
             file_path: path.into(),
             source_type: source,
             start_line: 1,
@@ -536,14 +431,11 @@ mod related_tests {
             is_test: false,
             declarations: Vec::new(),
         };
-        let index = build(
-            vec![
-                chunk("day.jsonl", SourceType::Session),
-                chunk("src/main.rs", SourceType::Code),
-                chunk("other.jsonl", SourceType::Session),
-            ],
-            vec![axis(0), near(0), near(1)],
-        );
+        let index = build(vec![
+            seeded("day.jsonl", SourceType::Session),
+            seeded("src/main.rs", SourceType::Code),
+            seeded("other.jsonl", SourceType::Session),
+        ]);
         // Chunks are stored in key order: code before sessions, then by path.
         let seed = index
             .chunks
@@ -558,9 +450,33 @@ mod related_tests {
         assert_eq!(code[0].chunk.file_path, "src/main.rs");
     }
 
+    /// Neighbours are chunks that share a term with the seed, ranked by how much
+    /// they share — a ranking, not a fixed window: a corpus with nothing in
+    /// common returns nothing rather than padding `top_k` with noise.
+    #[test]
+    fn neighbours_are_the_chunks_that_share_a_term_with_the_seed() {
+        let index = build(vec![
+            chunk("a.rs", 1, 1, "zebra quixotic", "rs"),
+            chunk("c.rs", 1, 1, "fn unrelated() {}", "rs"),
+        ]);
+        assert!(index.find_related(0, 10, Filter::Code).unwrap().is_empty());
+
+        // `fn` is a shared term, so the chunk is a neighbour — a weak one, which
+        // the score says.
+        let index = build(vec![
+            chunk("a.rs", 1, 1, "fn zebra() {}", "rs"),
+            chunk("c.rs", 1, 1, "fn unrelated() {}", "rs"),
+            chunk("e.rs", 1, 1, "fn zebra() {}", "rs"),
+        ]);
+        let results = index.find_related(0, 10, Filter::Code).unwrap();
+        let paths: Vec<&str> = results.iter().map(|r| r.chunk.file_path.as_str()).collect();
+        assert_eq!(paths, vec!["e.rs", "c.rs"], "the closer neighbour first");
+        assert!(results[0].score > results[1].score);
+    }
+
     #[test]
     fn find_related_handles_empty_and_out_of_range_seeds() {
-        let index = build(vec![spanning("a.rs", 1, 1)], vec![axis(0)]);
+        let index = build(vec![spanning("a.rs", 1, 1)]);
         assert!(
             index.find_related(0, 0, Filter::All).unwrap().is_empty(),
             "top_k 0"
@@ -583,12 +499,11 @@ mod path_term_tests {
         assert_eq!(chunks[0].file_path, "src/example.rs");
     }
 
-    /// Path terms change the lexical index and nothing else: the same chunks and
-    /// the same embeddings must come back either way. Session chunks are exempt
-    /// from the term injection, because a session log has no meaningful parent
-    /// directory.
+    /// Path terms change the lexical index and nothing else: the same chunks must
+    /// come back either way. Session chunks are exempt from the term injection,
+    /// because a session log has no meaningful parent directory.
     #[test]
-    fn path_terms_affect_lexical_candidates_not_embeddings_or_sessions() {
+    fn path_terms_affect_lexical_candidates_only() {
         let chunks = vec![
             Chunk {
                 content: "fn execute() {}".into(),
@@ -616,7 +531,7 @@ mod path_term_tests {
                 path_terms,
                 ..Config::default()
             };
-            super::fixtures::index_of(chunks.clone(), unit_embeddings(chunks.len()), config)
+            super::fixtures::index_of(chunks.clone(), config)
         };
         // The chunks come back whole either way; only the postings differ. They
         // arrive in key order: code before sessions.
@@ -649,12 +564,6 @@ mod path_term_tests {
         assert_eq!(paths(&with), expected);
         assert!(with.lexical.search("session", 10).is_empty());
     }
-
-    /// One all-ones vector per chunk: the cosine of any two of them is 1, so a
-    /// lexical assertion is not disturbed by the semantic half.
-    fn unit_embeddings(count: usize) -> Vec<Vec<f32>> {
-        vec![vec![1.0; crate::search::index::codec::EMBEDDING_DIM]; count]
-    }
 }
 
 #[cfg(test)]
@@ -673,19 +582,14 @@ mod fixtures {
     }
 
     /// An index over `chunks`, built the way a real build builds one: the
-    /// lexical half comes from [`SearchIndex::build_lexical`], the same function
+    /// postings come from [`SearchIndex::build_lexical`], the same function
     /// `persist` calls, so a test cannot exercise a way of making an index that
     /// the shipped path never takes.
     ///
     /// Chunks are stored in **key order**, then in the order given, because that
     /// is the order a snapshot has. A test that asserts a document id is
     /// therefore asserting a position in that order, not in the list it passed.
-    pub(super) fn index_of(
-        chunks: Vec<Chunk>,
-        embeddings: Vec<Vec<f32>>,
-        config: Config,
-    ) -> SearchIndex {
-        assert_eq!(chunks.len(), embeddings.len(), "one vector per chunk");
+    pub(super) fn index_of(chunks: Vec<Chunk>, config: Config) -> SearchIndex {
         let mut order: Vec<usize> = (0..chunks.len()).collect();
         order.sort_by(|left, right| {
             key_of(&chunks[*left])
@@ -693,7 +597,6 @@ mod fixtures {
                 .then(left.cmp(right))
         });
         let mut files: BTreeMap<EntryKey, codec::FileEntry> = BTreeMap::new();
-        let mut flat: Vec<f32> = Vec::with_capacity(chunks.len() * codec::EMBEDDING_DIM);
         for &position in &order {
             let key = key_of(&chunks[position]);
             files
@@ -701,79 +604,14 @@ mod fixtures {
                 .or_default()
                 .chunks
                 .push(persist::stored(chunks[position].clone()));
-            flat.extend_from_slice(&embeddings[position]);
         }
         let lexical = SearchIndex::build_lexical(&files, &config).unwrap();
         let ordered: Vec<Chunk> = order
             .into_iter()
             .map(|position| chunks[position].clone())
             .collect();
-        // A query text that is one of the stored chunks gets that chunk's
-        // vector, which is what `find_related` expects. Anything else gets a
-        // fixed axis, so lexical assertions are not disturbed by semantics.
-        let mut lookup = std::collections::HashMap::new();
-        for (chunk, vector) in ordered.iter().zip(embeddings) {
-            lookup.insert(chunk.content.clone(), vector);
-        }
-        let encoder: embed::Encoder = std::sync::Arc::new(move |texts: &[String]| {
-            Ok(texts
-                .iter()
-                .map(|text| {
-                    lookup.get(text).cloned().unwrap_or_else(|| {
-                        let mut vector = vec![0.0; codec::EMBEDDING_DIM];
-                        vector[0] = 1.0;
-                        vector
-                    })
-                })
-                .collect())
-        });
-        let mut index = SearchIndex::with_encoder(config, lexical, encoder);
-        index.add_chunks(ordered, flat).unwrap();
+        let mut index = SearchIndex::new(config, lexical);
+        index.add_chunks(ordered);
         index
-    }
-
-    /// Lexical mode must not just zero a weight: it must never ask the model
-    /// for a query vector, which is the expensive part of a cold one-shot run.
-    #[test]
-    fn lexical_mode_does_not_call_the_encoder() {
-        use crate::search::ranking::RankMode;
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use std::sync::Arc;
-
-        let chunk = Chunk {
-            content: "fn alpha() {}".into(),
-            file_path: "src/a.rs".into(),
-            source_type: SourceType::Code,
-            start_line: 1,
-            end_line: 1,
-            language: Some("rs".into()),
-            is_test: false,
-            declarations: Vec::new(),
-        };
-        let mut files: BTreeMap<EntryKey, codec::FileEntry> = BTreeMap::new();
-        files
-            .entry(EntryKey::code(chunk.file_path.clone()))
-            .or_default()
-            .chunks
-            .push(persist::stored(chunk.clone()));
-        let config = Config {
-            rank: RankMode::Lexical,
-            ..Config::default()
-        };
-        let lexical = SearchIndex::build_lexical(&files, &config).unwrap();
-        let calls = Arc::new(AtomicBool::new(false));
-        let seen = calls.clone();
-        let encoder: embed::Encoder = Arc::new(move |_| {
-            seen.store(true, Ordering::SeqCst);
-            Ok(vec![vec![0.0; codec::EMBEDDING_DIM]])
-        });
-        let mut index = SearchIndex::with_encoder(config, lexical, encoder);
-        index
-            .add_chunks(vec![chunk], vec![0.0; codec::EMBEDDING_DIM])
-            .unwrap();
-
-        let results = index.search("alpha", 5, Filter::Code).unwrap();
-        assert_eq!(results.len(), 1);
-        assert!(!calls.load(Ordering::SeqCst), "the encoder was called");
     }
 }

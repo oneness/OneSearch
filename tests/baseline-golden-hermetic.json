@@ -1,5 +1,4 @@
 {
-  "model": "minishlab/potion-code-16M-v2@e9d2a44ca6a05ac6685f3b23709ea57eb7352d5b",
   "depth": 10,
   "cases": [
     {
@@ -83,8 +82,8 @@
     {
       "query": "where does the agent hold its working directory",
       "primary": "src/agent.rs:9-13",
-      "primary_rank": 3,
-      "acceptable_rank": 3
+      "primary_rank": 4,
+      "acceptable_rank": 4
     },
     {
       "query": "how are the builtin tools registered",

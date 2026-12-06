@@ -1,7 +1,7 @@
-//! The per-file half of a refresh: one corpus half, walked, reused, read, chunked
-//! and embedded.
+//! The per-file half of a refresh: one corpus half, walked, reused, read and
+//! chunked.
 //!
-//! [`Build`] carries what a refresh accumulates across both halves, and
+//! [`Build`] carries what a refresh accumulates across both corpus halves, and
 //! [`Build::refresh_code`] and [`Build::refresh_sessions`] are the same shape
 //! with the walk and the reader swapped. The orchestration around them — what
 //! the previous snapshot is worth, when it is written, how the entries become an
@@ -12,24 +12,17 @@ use super::{stored, Stats, MAX_FILE_BYTES};
 use crate::progress::Progress;
 use crate::search::chunking;
 use crate::search::config::Config;
-use crate::search::embed;
 use crate::search::index::entry_key::EntryKey;
 use crate::search::index::parallel::worker_count;
 use crate::search::index::{code, codec, parallel, session};
 use crate::search::types::Chunk;
-use crate::timing::{Accrue, Timer};
+use crate::timing::Accrue;
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
-
-/// How many threads drive the encoder. Past eight the wall clock stops
-/// improving and starts worse on a 24-core machine (628 ms at 8 against 733 ms
-/// at 24 on pydantic), because the encoder is already parallel inside each call
-/// and the two pools contend. Chunking, which has no inner pool, uses them all.
-const EMBED_WORKERS: usize = 8;
 
 /// A file that needs re-chunking, held between classification and the workers.
 struct Pending {
@@ -52,7 +45,7 @@ fn fingerprint(path: &Path) -> Result<(u64, u128)> {
 }
 
 /// Size and modification time: the two things that decide whether a file's
-/// chunks and embeddings can be reused.
+/// chunks can be reused.
 ///
 /// Total, rather than fallible: a modification time the platform will not report,
 /// or one before the epoch (a tarball dated 1969), is stored as 0 and the entry
@@ -67,58 +60,13 @@ fn stamp(metadata: &fs::Metadata) -> (u64, u128) {
     (metadata.len(), modified)
 }
 
-fn embed_chunks(chunks: &[Chunk], encoder: &embed::Encoder) -> Result<Vec<f32>> {
-    if chunks.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(
-        encoder(&chunks.iter().map(|c| c.content.clone()).collect::<Vec<_>>())?
-            .into_iter()
-            .flatten()
-            .collect(),
-    )
-}
-
-/// A file's entry from vectors that were computed elsewhere, so the embedding
-/// phase can be batched and parallelized without changing the stored shape.
-fn entry_with(
-    size: u64,
-    mtime_ns: u128,
-    chunks: Vec<Chunk>,
-    vectors: Vec<f32>,
-) -> codec::FileEntry {
+/// A file's entry from the chunks that were just built.
+fn entry_with(size: u64, mtime_ns: u128, chunks: Vec<Chunk>) -> codec::FileEntry {
     codec::FileEntry {
         size,
         mtime_ns,
-        vectors,
         chunks: chunks.into_iter().map(stored).collect(),
     }
-}
-
-/// Embed every file's chunks, across goroutine-free worker threads.
-///
-/// The encoder parallelizes internally, but only to about 6x on a 24-core
-/// machine: each call's work items are small, so the pool is under-filled. Two
-/// to sixteen threads calling it concurrently reach 20x on the same corpus, and
-/// the vectors are identical because the model does not depend on batching.
-fn embed_together(
-    files: &[(Pending, Vec<Chunk>)],
-    progress: &Mutex<Progress>,
-    encoder: &embed::Encoder,
-) -> Result<Vec<Vec<f32>>> {
-    // The bar moves as each file finishes, not when the phase does: a bar that
-    // only moved at the end would report the whole corpus at once.
-    let workers = worker_count(files.len()).min(EMBED_WORKERS);
-    parallel::map_parallel(
-        files,
-        workers,
-        || (),
-        |(), _, (_, chunks)| {
-            let vectors = embed_chunks(chunks, encoder)?;
-            advance(progress);
-            Ok(vectors)
-        },
-    )
 }
 
 /// The previous snapshot's entry for `key`, when the file is unchanged.
@@ -128,7 +76,7 @@ fn reusable(
     (size, mtime_ns): (u64, u128),
 ) -> Option<codec::FileEntry> {
     let entry = old.remove(key)?;
-    (entry.size == size && entry.mtime_ns == mtime_ns && entry.is_consistent()).then_some(entry)
+    (entry.size == size && entry.mtime_ns == mtime_ns).then_some(entry)
 }
 
 /// What one refresh accumulates: the entries carried over, the entries built,
@@ -141,17 +89,12 @@ pub(super) struct Build {
     pub(super) old: BTreeMap<EntryKey, codec::FileEntry>,
     pub(super) files: BTreeMap<EntryKey, codec::FileEntry>,
     pub(super) stats: Stats,
-    pub(super) encoder: embed::Encoder,
     walk: Accrue,
     read: Accrue,
 }
 
 impl Build {
-    pub(super) fn new(
-        config: Config,
-        old: BTreeMap<EntryKey, codec::FileEntry>,
-        encoder: embed::Encoder,
-    ) -> Self {
+    pub(super) fn new(config: Config, old: BTreeMap<EntryKey, codec::FileEntry>) -> Self {
         let (walk, read) = (
             Accrue::new("walk", config.timing),
             Accrue::new("read+chunk", config.timing),
@@ -161,14 +104,13 @@ impl Build {
             old,
             files: BTreeMap::new(),
             stats: Stats::default(),
-            encoder,
             walk,
             read,
         }
     }
 
     /// The code half: tracked files under `root`, reusing what the snapshot still
-    /// describes and reading, chunking and embedding the rest.
+    /// describes and reading and chunking the rest.
     pub(super) fn refresh_code(&mut self, root: &Path) -> Result<()> {
         let tracked = self.walk.time(|| code::tracked_paths(root))?;
         // Classification is serial because it is cheap: one `stat` per tracked
@@ -243,16 +185,14 @@ impl Build {
                     // again. Without this, such files are retried forever and
                     // keep a warm run's progress bar alive.
                     self.old.remove(&item.key);
-                    self.files.insert(
-                        item.key,
-                        entry_with(item.size, item.mtime_ns, Vec::new(), Vec::new()),
-                    );
+                    self.files
+                        .insert(item.key, entry_with(item.size, item.mtime_ns, Vec::new()));
                     self.stats.unreadable += 1;
                     advance(&progress);
                 }
             }
         }
-        self.embed_into_files(ready, &progress, "embed (parallel)")?;
+        self.store(ready, &progress);
         finish(progress);
         Ok(())
     }
@@ -313,7 +253,7 @@ impl Build {
             .zip(chunked)
             .filter_map(|(item, chunks)| chunks.map(|chunks| (item, chunks)))
             .collect();
-        self.embed_into_files(ready, &progress, "embed sessions (parallel)")?;
+        self.store(ready, &progress);
         finish(progress);
         Ok(())
     }
@@ -323,30 +263,18 @@ impl Build {
         Mutex::new(Progress::new(label, total, self.config.progress))
     }
 
-    /// Embed every file of `ready` and store its entry.
+    /// Store one entry per file that was chunked, counting what was rebuilt.
     ///
-    /// The bar advances here rather than during chunking, because embedding is
-    /// the long phase: a bar over chunking alone would finish in 130 ms and then
-    /// lie for a second. One implementation for both halves, so the counter and
-    /// the continuation cannot disagree about when a file is done.
-    fn embed_into_files(
-        &mut self,
-        ready: Vec<(Pending, Vec<Chunk>)>,
-        progress: &Mutex<Progress>,
-        label: &'static str,
-    ) -> Result<()> {
-        let vectors = {
-            let _timer = Timer::new(label, self.config.timing);
-            embed_together(&ready, progress, &self.encoder)?
-        };
-        for ((item, chunks), vectors) in ready.into_iter().zip(vectors) {
-            self.files.insert(
-                item.key,
-                entry_with(item.size, item.mtime_ns, chunks, vectors),
-            );
+    /// The bar advances here rather than during chunking: chunking is spread
+    /// over every core and reports nothing until it is done, so one tick per
+    /// file at the end is the only honest place to move it.
+    fn store(&mut self, ready: Vec<(Pending, Vec<Chunk>)>, progress: &Mutex<Progress>) {
+        for (item, chunks) in ready {
+            self.files
+                .insert(item.key, entry_with(item.size, item.mtime_ns, chunks));
             self.stats.rebuilt += 1;
+            advance(progress);
         }
-        Ok(())
     }
 }
 

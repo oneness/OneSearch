@@ -1,8 +1,7 @@
 use onesearch::search::{chunking, ranking::boosting};
 
 // Representative declarations and references for a synthetic Rust project.
-// This fixture tests ranking logic without fetching the embedding model or
-// requiring a checkout on disk.
+// This fixture tests ranking logic without requiring a checkout on disk.
 const TOOLS: &str = "pub trait Tool: Send + Sync {\n    fn name(&self) -> &'static str;\n}\n\n#[derive(Clone)]\npub struct ToolRegistry {\n    tools: Vec<Arc<dyn Tool>>,\n}\n\nimpl ToolRegistry {\n    pub fn with_builtin_tools(cwd: &Path) -> Result<Self> {\n        Ok(Self { tools: vec![] })\n    }\n}\n";
 const AGENT: &str = "pub struct Agent {\n    tool_registry: ToolRegistry,\n}\n\nimpl Agent {\n    pub fn new(tool_registry: ToolRegistry) -> Self {\n        Self { tool_registry }\n    }\n}\n";
 

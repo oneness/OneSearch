@@ -1,14 +1,14 @@
 //! Compact snapshot format: the bytes.
 //!
-//! The cache is a per-file snapshot of chunks and embeddings: large (hundreds
-//! of megabytes on a big repository) and read on every start, so it is stored
-//! as length-prefixed little-endian records instead of JSON. Nothing here is
+//! The cache is a per-file snapshot of chunks and their declarations: large
+//! (megabytes on a big repository) and read on every start, so it is stored as
+//! length-prefixed little-endian records instead of JSON. Nothing here is
 //! self-describing; `FORMAT_VERSION` and the trailing checksum guard against
 //! reading a snapshot written by a different build. `io.rs` is what turns these
 //! bytes into a file and back.
 //!
 //! Layout: magic, format version, configuration hash, root path, then one
-//! record per file (key, size, mtime, chunks, embeddings), then a body hash.
+//! record per file (key, size, mtime, chunks, lexical index), then a body hash.
 //! `Chunk.file_path` is not stored: it always equals the file key.
 
 mod io;
@@ -31,8 +31,7 @@ use std::path::{Path, PathBuf};
 /// which read like a version beside a version field that said something else.
 pub const MAGIC: &[u8; 8] = b"ONSEARCH";
 /// Bump whenever the record layout or the meaning of a stored field changes.
-pub const FORMAT_VERSION: u32 = 5;
-pub const EMBEDDING_DIM: usize = 256;
+pub const FORMAT_VERSION: u32 = 6;
 const CHECKSUM_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Default)]
@@ -40,9 +39,6 @@ pub struct FileEntry {
     pub size: u64,
     pub mtime_ns: u128,
     pub chunks: Vec<StoredChunk>,
-    /// Flat `chunks.len() * EMBEDDING_DIM` row-major, which avoids one heap
-    /// allocation per chunk.
-    pub vectors: Vec<f32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -72,25 +68,6 @@ pub struct Snapshot {
 pub struct LexicalRecord {
     pub policy: String,
     pub index: Bm25Snapshot,
-}
-
-impl FileEntry {
-    pub fn vector_count(&self) -> usize {
-        if self.vectors.is_empty() {
-            0
-        } else {
-            self.vectors.len() / EMBEDDING_DIM
-        }
-    }
-
-    pub fn is_consistent(&self) -> bool {
-        self.chunks.len() == self.vector_count()
-    }
-
-    pub fn vector(&self, index: usize) -> &[f32] {
-        let start = index * EMBEDDING_DIM;
-        &self.vectors[start..start + EMBEDDING_DIM]
-    }
 }
 
 fn put_u32(out: &mut Vec<u8>, value: u32) {
@@ -237,10 +214,6 @@ pub fn encode(
             }
             put_str(out, &chunk.content);
         }
-        put_u32(out, (entry.vectors.len() / EMBEDDING_DIM) as u32);
-        for value in &entry.vectors {
-            out.extend_from_slice(&value.to_le_bytes());
-        }
     }
     match lexical {
         Some(record) => {
@@ -334,42 +307,14 @@ pub fn decode(bytes: &[u8]) -> Result<Snapshot> {
                 declarations,
             });
         }
-        let vector_count = cursor.u32()? as usize;
-        let vector_values = vector_count
-            .checked_mul(EMBEDDING_DIM)
-            .context("snapshot vector count overflow")?;
-        let vector_bytes = vector_values
-            .checked_mul(std::mem::size_of::<f32>())
-            .context("snapshot vector byte count overflow")?;
-        if vector_bytes > cursor.remaining() {
-            bail!("snapshot vector count exceeds remaining data");
-        }
-        let mut vectors = Vec::with_capacity(vector_values);
-        for _ in 0..vector_values {
-            let value: [u8; 4] = cursor
-                .take(4)?
-                .try_into()
-                .map_err(|_| anyhow::anyhow!("invalid snapshot f32"))?;
-            vectors.push(f32::from_le_bytes(value));
-        }
-        let entry = FileEntry {
-            size,
-            mtime_ns,
-            chunks,
-            vectors,
-        };
-        // The index is built by zipping chunks onto vector rows, so a stored
-        // count that disagrees with the chunk count silently misaligns every
-        // later chunk. `reusable` checks this too, but only for entries it is
-        // offered — the read path must not hand out an inconsistent entry at all.
-        if !entry.is_consistent() {
-            bail!(
-                "snapshot entry {key:?} has {} chunks but {} vectors",
-                entry.chunks.len(),
-                entry.vector_count()
-            );
-        }
-        files.insert(key, entry);
+        files.insert(
+            key,
+            FileEntry {
+                size,
+                mtime_ns,
+                chunks,
+            },
+        );
     }
     let lexical = match cursor.u32()? {
         0 => None,
@@ -447,7 +392,6 @@ mod tests {
                     is_test: false,
                     declarations: Vec::new(),
                 }],
-                vectors: vec![0.5; EMBEDDING_DIM],
             },
         );
         files.insert(
@@ -463,7 +407,6 @@ mod tests {
                     is_test: false,
                     declarations: Vec::new(),
                 }],
-                vectors: vec![0.25; EMBEDDING_DIM],
             },
         );
         (99, PathBuf::from("/tmp/repo"), files)
@@ -481,8 +424,8 @@ mod tests {
 
     #[test]
     fn rejects_implausible_counts_before_allocating() {
-        // Keep the deliberately malformed count from being interpreted as a
-        // plausible empty-vector file record after consuming the next fields.
+        // A count from a corrupt or foreign file must be refused before it is
+        // used for allocation, not after it has been iterated.
         let (config_hash, root, mut files) = sample();
         files.remove(&EntryKey::session(Path::new("session/day.jsonl")).unwrap());
         let mut bytes = Vec::new();
@@ -496,25 +439,10 @@ mod tests {
 
         let key_len = "src/lib.rs".len();
         let chunk_count_offset = file_count_offset + 4 + 1 + 4 + key_len + 8 + 16;
-        let mut bad_chunk_count = bytes.clone();
+        let mut bad_chunk_count = bytes;
         write_u32_at(&mut bad_chunk_count, chunk_count_offset, u32::MAX);
         rewrite_checksum(&mut bad_chunk_count);
         assert!(decode(&bad_chunk_count).is_err());
-
-        let chunk_content = "fn main() {}";
-        let vector_count_offset = chunk_count_offset
-            + 4
-            + 4 // start and end line
-            + 1
-            + 4
-            + 2 // Some("rs")
-            + 4 // declaration count (empty in this sample)
-            + 4
-            + chunk_content.len();
-        let mut bad_vector_count = bytes;
-        write_u32_at(&mut bad_vector_count, vector_count_offset, u32::MAX);
-        rewrite_checksum(&mut bad_vector_count);
-        assert!(decode(&bad_vector_count).is_err());
     }
 
     #[test]
@@ -551,12 +479,9 @@ mod tests {
         assert_eq!(entry.mtime_ns, 1_700_000_000_000_000_001);
         assert_eq!(entry.chunks[0].content, "fn main() {}");
         assert_eq!(entry.chunks[0].language.as_deref(), Some("rs"));
-        assert_eq!(entry.vector(0).len(), EMBEDDING_DIM);
-        assert!(entry.is_consistent());
         let session = &decoded.files[&EntryKey::session(Path::new("session/day.jsonl")).unwrap()];
         assert!(session.chunks[0].language.is_none());
-        assert_eq!(session.vector_count(), 1);
-        assert!(session.is_consistent());
+        assert_eq!(session.chunks.len(), 1);
     }
 
     #[test]
@@ -579,35 +504,6 @@ mod tests {
         encode(hash, &root, &files, None, &mut bytes);
         let decoded = decode(&bytes).unwrap();
         assert_eq!(decoded.files[&key].chunks[0].declarations, expected);
-    }
-
-    #[test]
-    fn rejects_an_entry_whose_vector_count_does_not_match_its_chunks() {
-        // Misaligned rows are not corruption the checksum can see: encode writes
-        // whatever counts it is given, and every later chunk would shift by one.
-        for vectors in [EMBEDDING_DIM * 2, EMBEDDING_DIM / 2] {
-            let (config_hash, root, _) = sample();
-            let mut files = BTreeMap::new();
-            files.insert(
-                EntryKey::code("src/lib.rs"),
-                FileEntry {
-                    size: 1,
-                    mtime_ns: 1,
-                    chunks: vec![StoredChunk {
-                        content: "fn main() {}".into(),
-                        start_line: 1,
-                        end_line: 1,
-                        language: Some("rs".into()),
-                        is_test: false,
-                        declarations: Vec::new(),
-                    }],
-                    vectors: vec![0.5; vectors],
-                },
-            );
-            let mut bytes = Vec::new();
-            encode(config_hash, &root, &files, None, &mut bytes);
-            assert!(decode(&bytes).is_err(), "{vectors} values for 1 chunk");
-        }
     }
 
     /// A file that is not ours should be reported as not ours. Checking the

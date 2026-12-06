@@ -188,8 +188,8 @@ pub(crate) fn check_symbols(corpus: &Corpus, index: &SearchIndex, root: &Path) {
     }
 }
 
-/// Diagnose *why* a judged NL target loses: whether it is indexed at all, where
-/// it sits in the raw semantic and lexical lists, and where it finally lands.
+/// Diagnose *why* a judged NL target loses: where it sits in the raw retrieval
+/// list, and where it finally lands after the ranking.
 pub(crate) fn diagnose(corpus: &Corpus, index: &SearchIndex, root: &Path) {
     let filter = Filter::Code;
     for judgment in judgments(corpus, root)
@@ -197,18 +197,13 @@ pub(crate) fn diagnose(corpus: &Corpus, index: &SearchIndex, root: &Path) {
         .filter(|judgment| judgment.case.kind == "natural-language")
     {
         let case = &judgment.case;
-        let ranks = index
-            .candidate_ranks(&case.query, filter, 100)
-            .expect("candidate ranks compute");
+        let ranks = index.candidate_ranks(&case.query, filter, 100);
         let locate = |primary_only: bool| {
-            let found: Vec<_> = ranks
+            ranks
                 .iter()
                 .filter(|r| judgment.contains(&index.chunks()[r.id], primary_only))
-                .collect();
-            (
-                found.iter().filter_map(|r| r.semantic).min(),
-                found.iter().filter_map(|r| r.lexical).min(),
-            )
+                .map(|r| r.lexical)
+                .min()
         };
         let primary = locate(true);
         let acceptable = locate(false);
@@ -218,15 +213,13 @@ pub(crate) fn diagnose(corpus: &Corpus, index: &SearchIndex, root: &Path) {
         let primary_final = judgment.primary_rank(&results);
         let acceptable_final = judgment.acceptable_rank(&results);
         eprintln!(
-            "corpus {:<15} {:45} primary=(sem {:?}, lex {:?}, final {:?}) acceptable=(sem {:?}, lex {:?}, @25 {}, final {:?})",
+            "corpus {:<15} {:45} primary=(rank {:?}, final {:?}) acceptable=(rank {:?}, @25 {}, final {:?})",
             corpus.name,
             case.query,
-            primary.0,
-            primary.1,
+            primary,
             primary_final,
-            acceptable.0,
-            acceptable.1,
-            acceptable.0.is_some_and(|r| r <= 25) || acceptable.1.is_some_and(|r| r <= 25),
+            acceptable,
+            acceptable.is_some_and(|r| r <= 25),
             acceptable_final
         );
     }

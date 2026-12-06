@@ -5,7 +5,13 @@
     "anchor": "pub trait Tool",
     "top_k": 5,
     "kind": "interface-implementations",
-    "expect": ["src/tools/bash.rs", "src/tools/read_file.rs"]
+    "expect": [
+      "src/tools/bash.rs",
+      "src/tools/read_file.rs"
+    ],
+    "forbid": [
+      "src/tools/echo.py"
+    ]
   },
   {
     "file_path": "src/tools/bash.rs",
@@ -13,7 +19,10 @@
     "anchor": "pub struct BashTool",
     "top_k": 5,
     "kind": "sibling-implementations",
-    "expect": ["src/tools/mod.rs", "src/tools/read_file.rs"]
+    "expect": [
+      "src/tools/mod.rs",
+      "src/tools/read_file.rs"
+    ]
   },
   {
     "file_path": "src/tools/read_file.rs",
@@ -21,7 +30,9 @@
     "anchor": "pub struct ReadFileTool",
     "top_k": 5,
     "kind": "shared-behaviour",
-    "expect": ["src/session/io.rs"]
+    "expect": [
+      "src/session/io.rs"
+    ]
   },
   {
     "file_path": "src/session/mod.rs",
@@ -29,7 +40,9 @@
     "anchor": "pub fn open_or_create",
     "top_k": 5,
     "kind": "caller-and-callee",
-    "expect": ["src/session/io.rs"]
+    "expect": [
+      "src/session/io.rs"
+    ]
   },
   {
     "file_path": "src/session/io.rs",
@@ -37,6 +50,29 @@
     "anchor": "pub fn load_messages",
     "top_k": 5,
     "kind": "caller-and-callee",
-    "expect": ["src/session/mod.rs"]
+    "expect": [
+      "src/session/mod.rs"
+    ]
+  },
+  {
+    "file_path": "src/tools/write_file.rs",
+    "line": 6,
+    "anchor": "pub struct WriteFileTool",
+    "top_k": 4,
+    "kind": "sibling-implementations",
+    "expect": [
+      "src/tools/mod.rs",
+      "src/tools/read_file.rs"
+    ]
+  },
+  {
+    "file_path": "src/session/io.rs",
+    "line": 12,
+    "anchor": "pub fn save_messages",
+    "top_k": 4,
+    "kind": "caller-and-callee",
+    "expect": [
+      "src/session/mod.rs"
+    ]
   }
 ]

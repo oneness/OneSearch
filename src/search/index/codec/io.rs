@@ -89,12 +89,12 @@ pub fn read(path: &Path) -> Result<Snapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::index::codec::{StoredChunk, EMBEDDING_DIM};
+    use crate::search::index::codec::StoredChunk;
     use crate::search::index::entry_key::EntryKey;
     use std::path::PathBuf;
 
-    /// The smallest snapshot worth writing: one file, one chunk, one row. This
-    /// module is about the file, so the contents only have to be valid.
+    /// The smallest snapshot worth writing: one file, one chunk. This module is
+    /// about the file, so the contents only have to be valid.
     fn sample() -> (u64, PathBuf, BTreeMap<EntryKey, FileEntry>) {
         let mut files = BTreeMap::new();
         files.insert(
@@ -110,7 +110,6 @@ mod tests {
                     is_test: false,
                     declarations: Vec::new(),
                 }],
-                vectors: vec![0.5; EMBEDDING_DIM],
             },
         );
         (7, PathBuf::from("/tmp/repo"), files)

@@ -6,9 +6,8 @@ name: ci
 # whose judged answers rank lower than their records, before a tag can be
 # published from it.
 #
-# The suites download the embedding model on first use (~33 MB, cached by the
-# Hub client). A red job that fails only in `tests` may be that fetch, not the
-# ranking: read the message.
+# The suites index checked-in corpora and need no network and no model: a red
+# job here is a ranking or chunking change, not a failed fetch.
 
 on:
   push:

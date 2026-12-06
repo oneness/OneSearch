@@ -128,9 +128,9 @@ comment, and a paragraph belongs in a doc or an issue instead.
         bm25.rs          ← BM25 over interned terms, and its stored form
         codec.rs         ← the binary snapshot format
         persist.rs       ← the per-file refresh: reuse, rebuild, restore, write
-      ranking.rs         ← RRF constant, alpha, query classification
+      ranking.rs         ← RRF constant and query classification
       ranking/
-        fusion.rs        ← the two halves fused, boosted, and ordered
+        fusion.rs        ← candidates scored, boosted, and ordered
         boosting.rs      ← the exact-symbol scan and the name-match boost
   ```
 
@@ -141,8 +141,8 @@ form a separate dependency graph. Keep that graph acyclic, and prefer
 dependencies that point from orchestration toward lower-level, more stable
 responsibilities. Rust permits cycles between modules in one crate; this is a
 project rule, not a compiler requirement. Cargo forbids cycles between packages.
-For example, `search::index` may depend on `search::chunking`, `search::embed`
-and `search::types`; those must not depend back on `search::index`.
+For example, `search::index` may depend on `search::chunking` and
+`search::types`; those must not depend back on `search::index`.
 
 - **Avoid cycles.** If two modules need each other, move the shared contract or
   behavior to a module both can depend on, or revise the boundary. A DAG may
@@ -171,9 +171,7 @@ once, in `src/search/config.rs`:
 
 ```
 ONESEARCH_CHUNK_CHARS        code chunk size (default: 750; part of the cache identity)
-ONESEARCH_MODEL_PATH         a local model directory instead of the Hub repository
 ONESEARCH_PATH_TERMS         index file stem and parent directory (default: on)
-ONESEARCH_ALPHA              semantic/lexical blend (default: 0.3 symbols, 0.4 questions)
 ONESEARCH_MIN_CANDIDATES     candidate depth for questions (default: 50)
 ONESEARCH_SYMBOL_CANDIDATES  candidate depth for exact identifiers (default: 25)
 ONESEARCH_BM25_K1            BM25 saturation (default: 1.2)

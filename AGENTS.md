@@ -78,9 +78,11 @@ invocation and query ladder.
    `session`, or `all`.
 3. Read the returned chunks; open whole files only when they fall short.
 4. Use `batch` when a question has two aspects — definition and behavior, read
-   path and write path — and let hybrid ranking choose unless the mode is clear.
-5. Use `--rank lexical` for a name you already have and `--rank semantic` for a
-   behavior you can only describe.
+   path and write path — and let the ranking choose.
+5. If the words in the answer are not the words in your question, search again
+   in the repository's vocabulary: a name you can guess, the type it belongs to,
+   the file it would live in. The tool matches words, so the caller supplies the
+   synonyms; two or three `batch` lines cost almost nothing.
 
 Grep is for exhaustive literal checks, and for when OneSearch cannot run.
 Reaching for it first is a wasted step, not a shortcut.
@@ -113,7 +115,7 @@ The check validates citations against the code, not truth: the model still owns
 the prose. Never hand-edit the artifact. `onesearch orient` prints a cited
 purpose brief, workspace members from package manifests, declared entry points
 from manifests and language conventions, TF-IDF concept-to-code links with
-call-graph propagation and semantic-search handoff, community detection with
+call-graph propagation and a search handoff, community detection with
 ACDC role names, role-tagged landmarks, dependency-derived layers, cycles
 and runtime surfaces. Client calls are paired with matching server routes.
 A test-only benchmark scores communities, entry points, runtime surfaces,
