@@ -57,7 +57,7 @@ carry each role. Demo, fixture and experiment trees are excluded, so on a monore
 the flows run through the product rather than the example apps. Every claim cites
 a file and line: use those names and paths as the exact queries above. It is a
 vocabulary source, not a locator — it cites the answer's line in about a third of
-questions and never cites one a search misses. `orient --full` adds the ASCII map.
+questions and never cites one a search misses. `orient --all` adds the ASCII map.
 
 ## Setup
 
@@ -125,7 +125,7 @@ next: related src/search/index/mod.rs:117
    hit that scored. Use it to walk to callers, callees and siblings.
 5. **Ranks are reading order, not probability.** `--explain` adds the retrieval
    rank and every multiplier, `--json` carries `results` and a `plan` of ranges
-   per file, `--all-chunks` prints every hit's block at about five times the
+   per file, `--all` prints every hit's block at about five times the
    bytes. There is **no `--agent` flag** — the compact view is the default; the
    flag was retired and passing it costs a failed call and a retry.
 6. **Open before searching again.** A grep is justified only by a literal you

@@ -51,9 +51,9 @@ struct OutputArgs {
     /// Emit one JSON object per query instead of text.
     #[arg(long)]
     json: bool,
-    /// Show every chunk, including repeats of a file already listed.
+    /// Show every hit and every block, not one hit per file.
     #[arg(long)]
-    all_chunks: bool,
+    all: bool,
     /// Print elapsed milliseconds to stderr (timing only).
     #[arg(long)]
     timing: bool,
@@ -104,11 +104,11 @@ struct OrientArgs {
     /// Emit one JSON document instead of the map.
     #[arg(long)]
     json: bool,
-    /// Print the full ASCII map: every section and the flow boxes.
+    /// Print every section of the ASCII map, with the flow boxes.
     ///
     /// The default is the compact, cited map an agent reads before searching.
     #[arg(long)]
-    full: bool,
+    all: bool,
 }
 
 #[derive(Subcommand)]
@@ -139,15 +139,15 @@ enum Command {
 }
 
 /// Whether repeats of a file are folded away. The default text view spends one
-/// slot per file; `--json` and `--all-chunks` keep the ranking as it came.
-fn folding(json: bool, all_chunks: bool) -> bool {
-    !json && !all_chunks
+/// slot per file; `--json` and `--all` keep the ranking as it came.
+fn folding(json: bool, all: bool) -> bool {
+    !json && !all
 }
 
-/// How many blocks the text render prints. `--all-chunks` asks for everything
-/// the index holds for a query, so it prints every hit's block as well.
-fn blocks(all_chunks: bool) -> output::Blocks {
-    if all_chunks {
+/// How many blocks the text render prints. `--all` asks for everything the
+/// index holds for a query, so it prints every hit's block as well.
+fn blocks(all: bool) -> output::Blocks {
+    if all {
         output::Blocks::All
     } else {
         output::Blocks::One
@@ -172,7 +172,7 @@ fn run_search(index: &SearchIndex, args: SearchArgs, filter: Filter) -> anyhow::
         &query,
         args.output.top_k,
         filter,
-        folding(args.output.json, args.output.all_chunks),
+        folding(args.output.json, args.output.all),
     )?;
     if args.output.timing {
         report_timing(started, &query);
@@ -186,7 +186,7 @@ fn run_search(index: &SearchIndex, args: SearchArgs, filter: Filter) -> anyhow::
             &results,
             index.chunks(),
             args.output.explain,
-            blocks(args.output.all_chunks),
+            blocks(args.output.all),
         );
     }
     Ok(())
@@ -195,7 +195,7 @@ fn run_search(index: &SearchIndex, args: SearchArgs, filter: Filter) -> anyhow::
 fn run_batch(index: &SearchIndex, args: BatchArgs, filter: Filter) -> anyhow::Result<()> {
     // The first query pays any lazy setup; later queries are the in-process
     // steady state used for timing.
-    let fold = folding(args.output.json, args.output.all_chunks);
+    let fold = folding(args.output.json, args.output.all);
     for line in std::io::stdin().lock().lines() {
         let query = line?;
         if query.trim().is_empty() {
@@ -215,7 +215,7 @@ fn run_batch(index: &SearchIndex, args: BatchArgs, filter: Filter) -> anyhow::Re
                 &results,
                 index.chunks(),
                 args.output.explain,
-                blocks(args.output.all_chunks),
+                blocks(args.output.all),
             );
         }
     }
@@ -319,7 +319,7 @@ fn main() -> anyhow::Result<()> {
     // `orient` reads source only: it must not build a search index. It is
     // answered here, before the shared refresh.
     if let Command::Orient(args) = &cli.command {
-        orient::print(&repo_dir, args.json, !args.full)?;
+        orient::print(&repo_dir, args.json, !args.all)?;
         return Ok(());
     }
     let filter = cli.filter;
@@ -406,9 +406,15 @@ mod tests {
     /// default. It is gone rather than kept as a no-op, so a stale invocation
     /// fails loudly instead of quietly meaning nothing.
     #[test]
-    fn search_rejects_the_retired_agent_flag() {
-        let err = parse_error(["onesearch", "search", "q", "--agent"]);
-        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+    fn search_rejects_retired_flags() {
+        for flag in ["--agent", "--all-chunks"] {
+            let err = parse_error(["onesearch", "search", "q", flag]);
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::UnknownArgument,
+                "{flag}"
+            );
+        }
     }
 
     /// `clear` takes no query, and its scope flags must reach the handler.
@@ -438,11 +444,17 @@ mod tests {
         assert!(matches!(cli.command, Command::Orient(args) if !args.json));
         let cli = Cli::try_parse_from(["onesearch", "orient", "--json"]).unwrap();
         assert!(matches!(cli.command, Command::Orient(args) if args.json));
-        let cli = Cli::try_parse_from(["onesearch", "orient", "--full"]).unwrap();
-        assert!(matches!(cli.command, Command::Orient(args) if args.full));
+        let cli = Cli::try_parse_from(["onesearch", "orient", "--all"]).unwrap();
+        assert!(matches!(cli.command, Command::Orient(args) if args.all));
         // The compact map is the default; `--agent` is retired here as on search.
-        let err = parse_error(["onesearch", "orient", "--agent"]);
-        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+        for flag in ["--agent", "--full"] {
+            let err = parse_error(["onesearch", "orient", flag]);
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::UnknownArgument,
+                "{flag}"
+            );
+        }
 
         let err = parse_error(["onesearch", "orient", "--out", "notes/model.md"]);
         assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);

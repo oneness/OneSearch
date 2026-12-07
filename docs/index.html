@@ -215,7 +215,7 @@ next: related django/contrib/auth/validators.py:1
 </pre>
         </div>
       </div>
-      <p class="caption">Every hit is one line: its range, the names it declares, and — when the file states one — its purpose. The best hit's declaration follows in full, as the declaration it belongs to rather than the lines that matched, and every line carries the number the file gives it. <code>also:</code> lines name the other declarations in that file worth opening, and a <code>next:</code> line carries the follow-up command with its exact argument. <code>--all-chunks</code> prints every hit's block instead, <code>--explain</code> adds the ranking detail, and <code>--json</code> returns the same results as data, with a range list for each file.</p>
+      <p class="caption">Every hit is one line: its range, the names it declares, and — when the file states one — its purpose. The best hit's declaration follows in full, as the declaration it belongs to rather than the lines that matched, and every line carries the number the file gives it. <code>also:</code> lines name the other declarations in that file worth opening, and a <code>next:</code> line carries the follow-up command with its exact argument. <code>--all</code> prints every hit's block instead, <code>--explain</code> adds the ranking detail, and <code>--json</code> returns the same results as data, with a range list for each file.</p>
     </section>
 
     <section class="wrap" id="commands">
@@ -243,7 +243,7 @@ next: related django/contrib/auth/validators.py:1
         <dd>Session-log store to index. Repeatable. Defaults to <code>&lt;repo&gt;/.oneloop/sessions</code>.</dd>
         <dt>--filter code|docs|config|session|all</dt>
         <dd>Which files to search. Defaults to <code>code</code>, because docs and config files repeat a question's words and outrank the code it describes.</dd>
-        <dt>-k N, --json, --explain, --all-chunks, --timing</dt>
+        <dt>-k N, --json, --explain, --all, --timing</dt>
         <dd>Output controls on <code>search</code> and <code>batch</code>. <code>related</code> takes <code>-k</code>, <code>--json</code> and <code>--timing</code>.</dd>
       </dl>
     </section>
@@ -255,7 +255,7 @@ next: related django/contrib/auth/validators.py:1
       <div class="terminal">
         <div class="term-bar"><span>onesearch · this repository</span><span>orient, first section</span></div>
         <div class="term-body">
-<pre class="wrap-lines"><span class="prompt">$</span> os orient --full
+<pre class="wrap-lines"><span class="prompt">$</span> os orient --all
 # orientation — mental model
 
 Printed by `onesearch orient` from source. Every claim cites a file and line.
@@ -270,7 +270,7 @@ Calls resolve same-file, then by import, then by a unique global name; ambiguous
 </pre>
         </div>
       </div>
-      <p class="caption">Parse trees cover Rust, Python, JavaScript, TypeScript, Go and Swift. The default is a short cited map: purpose, main flows, where to start, and the files that carry each role. <code>orient --full</code> adds the ASCII flow diagram and every section. <code>orient --json</code> prints the same facts as a document.</p>
+      <p class="caption">Parse trees cover Rust, Python, JavaScript, TypeScript, Go and Swift. The default is a short cited map: purpose, main flows, where to start, and the files that carry each role. <code>orient --all</code> adds the ASCII flow diagram and every section. <code>orient --json</code> prints the same facts as a document.</p>
     </section>
 
     <section class="wrap" id="sessions">

@@ -130,7 +130,7 @@ def search(
     env["ONELOOP_SEARCH_CACHE_DIR"] = str(cache)
     command = [onesearch, "search", query, "--json", "-k", str(k)]
     if all_chunks:
-        command.append("--all-chunks")
+        command.append("--all")
     result = subprocess.run(
         command,
         cwd=worktree,
@@ -296,7 +296,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=900)
     parser.add_argument("--grep-terms", type=int, default=60)
     parser.add_argument("--no-grep", action="store_true")
-    parser.add_argument("--all-chunks", action="store_true")
+    parser.add_argument("--all", action="store_true")
     parser.add_argument("--plan", action="store_true")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()

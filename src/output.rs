@@ -30,7 +30,7 @@ pub const PER_FILE_PREFETCH: usize = 3;
 pub enum Blocks {
     /// The best hit only.
     One,
-    /// Every hit, for `--all-chunks`.
+    /// Every hit, for `--all`.
     All,
 }
 
@@ -43,7 +43,7 @@ const ANNOTATION_NAMES: usize = 3;
 
 /// Search for `query`, folding repeats of a file away when `fold` is set.
 ///
-/// One candidate pool for both modes: `--json` and `--all-chunks` take the
+/// One candidate pool for both modes: `--json` and `--all` take the
 /// first `top_k` of it, while folding fetches the whole window so repeats of a
 /// file do not leave the text output short of `top_k` files. Both the one-shot
 /// and the batch path go through here.
@@ -765,7 +765,7 @@ mod tests {
                 "next: related src/a.ts:3\n",
             )
         );
-        // `--all-chunks` gives every hit its block; the list does not change.
+        // `--all` gives every hit its block; the list does not change.
         assert_eq!(
             render("alpha", &results, &[], false, Blocks::All),
             concat!(
