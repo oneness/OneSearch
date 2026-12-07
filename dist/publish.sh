@@ -84,16 +84,17 @@ elif [ "$SMOKE" = "1" ]; then
 fi
 
 cat > "$work/NOTES.md" <<EOF
-OneSearch $TAG — portable binaries for Linux x86_64 and macOS arm64.
+OneSearch v0.5.0 — portable binaries for Linux x86_64 and macOS arm64.
 
     curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash
 
-No embedding model, and nothing downloaded at search time. OneSearch is BM25
-over your code's own words, with rank-based boosting. Understanding the question
-and choosing the words to search for is the agent's job, not the tool's.
+No embedding model: BM25 over your code's own words, with rank-based boosting.
+The agent supplies the meaning and picks the search terms.
 
-Upgrading? Re-run the installer for the new agent skill. Pin a version with
-ONESEARCH_VERSION=$TAG. Issues: https://github.com/$REPO/issues
+Defaults are for agents: one hit per file, named declarations, the next command.
+\`--all\` prints everything; a batch prints three blocks, then locations only.
+
+Pin with ONESEARCH_VERSION=$TAG. Issues: https://github.com/$REPO/issues
 EOF
 
 if [ "$DRY_RUN" = "1" ]; then
