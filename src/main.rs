@@ -192,15 +192,30 @@ fn run_search(index: &SearchIndex, args: SearchArgs, filter: Filter) -> anyhow::
     Ok(())
 }
 
+/// The soft cap: the first three lines of a batch get a declaration block, the
+/// rest get locations and a note. `--all` asks for everything and opts out.
+fn batch_blocks(at: usize, all: bool) -> output::Blocks {
+    if all {
+        output::Blocks::All
+    } else if at < 3 {
+        output::Blocks::One
+    } else {
+        output::Blocks::List
+    }
+}
+
 fn run_batch(index: &SearchIndex, args: BatchArgs, filter: Filter) -> anyhow::Result<()> {
     // The first query pays any lazy setup; later queries are the in-process
     // steady state used for timing.
     let fold = folding(args.output.json, args.output.all);
+    let mut at = 0;
     for line in std::io::stdin().lock().lines() {
         let query = line?;
         if query.trim().is_empty() {
             continue;
         }
+        let blocks = batch_blocks(at, args.output.all);
+        at += 1;
         let started = std::time::Instant::now();
         let results = output::ranked(index, &query, args.output.top_k, filter, fold)?;
         if args.output.timing {
@@ -215,7 +230,7 @@ fn run_batch(index: &SearchIndex, args: BatchArgs, filter: Filter) -> anyhow::Re
                 &results,
                 index.chunks(),
                 args.output.explain,
-                blocks(args.output.all),
+                blocks,
             );
         }
     }
@@ -370,7 +385,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_summary, Cli};
+    use super::{batch_blocks, build_summary, Cli};
     use crate::index;
     use clap::{CommandFactory, Parser};
     use onesearch::search::filter::Filter;
@@ -402,9 +417,19 @@ mod tests {
         assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
     }
 
-    /// `--agent` belonged to `search` before the compact view became the
-    /// default. It is gone rather than kept as a no-op, so a stale invocation
-    /// fails loudly instead of quietly meaning nothing.
+    /// The cap is soft: it bounds the output, not the caller's question list.
+    #[test]
+    fn a_batch_withholds_blocks_after_the_third_query() {
+        use super::output::Blocks;
+
+        assert_eq!(batch_blocks(0, false), Blocks::One);
+        assert_eq!(batch_blocks(2, false), Blocks::One);
+        assert_eq!(batch_blocks(3, false), Blocks::List);
+        assert_eq!(batch_blocks(9, false), Blocks::List);
+        assert_eq!(batch_blocks(9, true), Blocks::All);
+    }
+
+    /// Retired flags fail loudly instead of silently meaning nothing.
     #[test]
     fn search_rejects_retired_flags() {
         for flag in ["--agent", "--all-chunks"] {

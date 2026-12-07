@@ -32,6 +32,9 @@ pub enum Blocks {
     One,
     /// Every hit, for `--all`.
     All,
+    /// Locations only: a batch line past the soft cap. The reader is told how
+    /// to get the block instead of paying for it on a query it may not need.
+    List,
 }
 
 /// How many declaration names a hit's list line shows.
@@ -325,9 +328,16 @@ pub fn render(
     }
     out.push('\n');
 
+    if blocks == Blocks::List && !results.is_empty() {
+        out.push_str(
+            "  + block withheld (batch cap 3 — run this query alone for its declaration)\n\n",
+        );
+    }
+
     let printed = match blocks {
         Blocks::One => 1,
         Blocks::All => results.len(),
+        Blocks::List => 0,
     };
     for (rank, (item, span)) in results.iter().zip(&spans).take(printed).enumerate() {
         let chunk = &item.result.chunk;
@@ -861,6 +871,18 @@ mod tests {
             !rendered.contains("28-36"),
             "a chunk that declares nothing is a fragment, not a block to name: {rendered}"
         );
+    }
+
+    /// A batch line past the cap still names where to look, and says how to get
+    /// the body; a reader can skip it without paying for a block it may not use.
+    #[test]
+    fn a_list_only_render_withholds_the_block_and_says_why() {
+        let mut item = result("src/a.ts", 3, 0.02);
+        item.result.chunk.content = "pub fn alpha() {}".into();
+        let rendered = render("alpha", &[item], &[], false, Blocks::List);
+        assert!(!rendered.contains("-- 1"), "{rendered}");
+        assert!(rendered.contains("src/a.ts:3-7"), "{rendered}");
+        assert!(rendered.contains("batch cap 3"), "{rendered}");
     }
 
     /// Every hit past the block cap is a location: the view is a few kilobytes,

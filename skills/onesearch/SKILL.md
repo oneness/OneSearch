@@ -36,7 +36,9 @@ is your job, not the tool's.
    is ranked on its own, so an exact identifier gets its declaration admitted at
    first-rank weight while the prose line catches what the guess missed. Three
    guessed names *alone* do worse (44%): a name guess needs the prose fallback
-   beside it. Past three lines the bytes grow faster than the answers.
+   beside it. Past the third line `os batch` still searches but prints only
+   locations, with a note; run that query alone when its block matters. `--all`
+   opts out of the cap.
 5. **Read the list, then the printed range.** One query puts the answer's file in
    the top ten nearly always and prints the answer's own lines 82% of the time on
    small corpora but a fifth of the time on a large one, where the `also:` lines
