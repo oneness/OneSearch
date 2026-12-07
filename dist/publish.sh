@@ -84,25 +84,16 @@ elif [ "$SMOKE" = "1" ]; then
 fi
 
 cat > "$work/NOTES.md" <<EOF
-OneSearch $TAG — portable binaries for Linux x86_64 (glibc 2.35+) and macOS arm64.
-
-Install (binary + \`os\` shortcut + skill):
+OneSearch $TAG — portable binaries for Linux x86_64 and macOS arm64.
 
     curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | bash
 
-Pinned:
+No embedding model, and nothing downloaded at search time. OneSearch is BM25
+over your code's own words, with rank-based boosting. Understanding the question
+and choosing the words to search for is the agent's job, not the tool's.
 
-    curl -fsSL https://raw.githubusercontent.com/$REPO/main/install.sh | ONESEARCH_VERSION=$TAG bash
-
-Notes:
-
-- The index builds on the first search; nothing is downloaded.
-- Installed before? The agent skill changed: `--rank` is gone. Re-run the
-  installer, or re-copy `skills/onesearch/SKILL.md`, to pick it up.
-- \`--repo-dir\` must be a Git checkout; defaults to the current directory.
-- Session results can contain private conversation text — review before sharing.
-
-Feedback and issues: https://github.com/$REPO/issues
+Upgrading? Re-run the installer for the new agent skill. Pin a version with
+ONESEARCH_VERSION=$TAG. Issues: https://github.com/$REPO/issues
 EOF
 
 if [ "$DRY_RUN" = "1" ]; then
