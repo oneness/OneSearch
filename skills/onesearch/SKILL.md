@@ -52,10 +52,12 @@ printf '%s\n' \
 ### Exploring a repo: orient
 
 "What is this", "how does it fit together" is `os orient --agent`, not search: a
-cited map of purpose, entry points, landmarks, layers and flows. Use the names it
-prints as the exact queries above. It is a vocabulary source, not a locator — it
-cites the answer's line in about a third of questions and never cites one a search
-misses.
+short cited map — purpose, main call flows, where to start, and the files that
+carry each role. Demo, fixture and experiment trees are excluded, so on a monorepo
+the flows run through the product rather than the example apps. Every claim cites
+a file and line: use those names and paths as the exact queries above. It is a
+vocabulary source, not a locator — it cites the answer's line in about a third of
+questions and never cites one a search misses.
 
 ## Setup
 

@@ -80,6 +80,49 @@ mod tests {
         ));
     }
 
+    /// The agent view is a map, not an inventory: the structural catalogues
+    /// are what made orient 12 KB on a monorepo while its flow sat at the end.
+    #[test]
+    fn agent_view_drops_inventory_sections() {
+        let dir = fixture();
+        fs::write(
+            dir.path().join("README.md"),
+            "# What\n\nA small map of a small repo.\n",
+        )
+        .unwrap();
+        let document = render_with(dir.path(), true).unwrap();
+        assert!(document.contains("## Core flow"));
+        for section in [
+            "## Concepts",
+            "## Workspace",
+            "## Entry points",
+            "## Runtime surfaces",
+            "## Layers",
+        ] {
+            assert!(!document.contains(section), "still present: {section}");
+        }
+    }
+
+    /// A demo's `dev` script is an entry point of the demo, not of the repo.
+    #[test]
+    fn a_demo_tree_does_not_seed_the_core_flow() {
+        let dir = fixture();
+        fs::create_dir_all(dir.path().join("examples/demo")).unwrap();
+        fs::write(
+            dir.path().join("examples/demo/package.json"),
+            "{\"scripts\": {\"dev\": \"node demo.js\"}}",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("examples/demo/demo.js"),
+            "function demoMain() { demoStep(); }\nfunction demoStep() {}\n",
+        )
+        .unwrap();
+        let document = render_with(dir.path(), true).unwrap();
+        assert!(!document.contains("examples/demo"), "{document}");
+        assert!(document.contains("src/main.rs"));
+    }
+
     #[test]
     fn a_readme_becomes_a_cited_purpose_brief() {
         let dir = fixture();

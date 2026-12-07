@@ -2,6 +2,7 @@
 
 use super::analyze::build_graph;
 use super::purpose;
+use super::rank::is_peripheral_path;
 use super::rank::overview;
 use anyhow::{bail, Result};
 use serde_json::json;
@@ -33,6 +34,79 @@ fn boxed(rows: &[String]) -> String {
 /// `--agent` keeps every section but trades the ASCII flow boxes for cited
 /// one-line paths, which are cheaper for a model to read.
 pub(crate) fn render_with(root: &Path, agent: bool) -> Result<String> {
+    let document = render_full(root, agent)?;
+    if agent {
+        return Ok(agent_view(&document));
+    }
+    Ok(document)
+}
+
+/// A reader of `--agent` wants a map, not an inventory. Keep the sections that
+/// answer "how does this work" and "where do I start", in that order, and drop
+/// the structural catalogues: on a monorepo they are mostly demo apps and
+/// generated concept links, and they push the real flow to the bottom.
+fn agent_view(document: &str) -> String {
+    const KEEP: &[(&str, usize)] = &[
+        ("## Purpose", 5),
+        ("## Core flow", 5),
+        ("## Start here", 8),
+        ("## Landmarks", 8),
+        ("## Subsystems", 6),
+        ("## Shape", 3),
+    ];
+    let mut split = document.splitn(2, "\n## ");
+    let preamble = split.next().unwrap_or("").to_owned();
+    // The first split consumes the first heading; put it back before splitting
+    // the remainder, or the first section is silently dropped.
+    let rest = split
+        .next()
+        .map(|rest| format!("## {rest}"))
+        .unwrap_or_default();
+    // Index once by heading. A linear `find` per heading consumes the iterator
+    // when a section is absent (the small fixture has no Purpose), silently
+    // dropping every section after it.
+    let mut sections: BTreeMap<String, String> = rest
+        .split("\n## ")
+        .filter_map(|section| {
+            let (heading, body) = section.split_once('\n')?;
+            Some((format!("## {heading}"), body.to_owned()))
+        })
+        .collect();
+    let mut collected: Vec<(String, String, usize)> = KEEP
+        .iter()
+        .filter_map(|(heading, limit)| {
+            sections
+                .remove(*heading)
+                .map(|body| ((*heading).to_owned(), body, *limit))
+        })
+        .collect();
+    let mut out = preamble.trim_end().to_owned();
+    out.push_str("\n\n");
+    for (heading, body, limit) in &mut collected {
+        let lines: Vec<&str> = body
+            .lines()
+            .filter(|line| {
+                !line.trim().is_empty() && !line.split_whitespace().any(is_peripheral_path)
+            })
+            .collect();
+        out.push_str(heading);
+        out.push_str("\n\n");
+        for line in lines.iter().take(*limit) {
+            out.push_str(line);
+            out.push('\n');
+        }
+        if lines.len() > *limit {
+            out.push_str(&format!(
+                "- {} more in `orient --json`\n",
+                lines.len() - *limit
+            ));
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn render_full(root: &Path, agent: bool) -> Result<String> {
     let built = build_graph(root)?;
     if built.symbols.is_empty() {
         bail!(

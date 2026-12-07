@@ -18,7 +18,7 @@ mod hubs;
 mod overview;
 
 pub(crate) use components::components;
-pub(crate) use entry::{command_name, is_noise_path};
+pub(crate) use entry::{command_name, is_noise_path, is_peripheral_path};
 pub(crate) use flows::named_flows;
 pub(crate) use hubs::{file_graph, important_files, role_of, top_two};
 pub(crate) use overview::overview;

@@ -1,6 +1,8 @@
 //! Build the bounded overview consumed by both renderers.
 
-use super::entry::{entry_limit, is_command, is_entry_surface, is_generic, is_noise_path};
+use super::entry::{
+    entry_limit, is_command, is_entry_surface, is_generic, is_noise_path, is_peripheral_path,
+};
 use super::{components, file_graph, important_files, named_flows, path_of, Overview};
 use crate::orient::analyze::{CallGraph, Graph, Symbol};
 use crate::orient::concepts;
@@ -35,8 +37,26 @@ pub(crate) fn overview(built: &Graph) -> Overview {
         .iter()
         .filter(|symbol| !noisy.contains(symbol.path.as_str()))
         .collect();
-    let surfaces = runtime::detect(built);
-    let entrypoints = crate::orient::entrypoints::detect(built);
+    // Client calls in demo bots are examples of using the library, not surfaces
+    // of this repository; left in, they outrank the real server and CLI paths.
+    let surfaces: Vec<_> = runtime::detect(built)
+        .into_iter()
+        .filter(|surface| {
+            !surface
+                .root
+                .iter()
+                .any(|key| is_peripheral_path(path_of(key).as_str()))
+                && !surface.endpoints.iter().any(|endpoint| {
+                    is_peripheral_path(&endpoint.source) || is_peripheral_path(&endpoint.path)
+                })
+        })
+        .collect();
+    // A demo app's `dev` script is an entry point *of the demo*, not of this
+    // repository. Keeping them lets one example tree crowd out every real flow.
+    let entrypoints: Vec<_> = crate::orient::entrypoints::detect(built)
+        .into_iter()
+        .filter(|entry| !is_peripheral_path(&entry.path) && !is_peripheral_path(&entry.evidence))
+        .collect();
     let mut surface_keys: BTreeSet<String> = entrypoints
         .iter()
         .filter_map(|entry| entry.symbol.clone())
@@ -56,7 +76,7 @@ pub(crate) fn overview(built: &Graph) -> Overview {
     let mut commands: Vec<&Symbol> = visible
         .iter()
         .copied()
-        .filter(|symbol| is_command(symbol))
+        .filter(|symbol| is_command(symbol) && !is_peripheral_path(symbol.path.as_str()))
         .collect();
     commands.sort_by_key(|symbol| symbol.key());
     surface_keys.extend(commands.iter().map(|symbol| symbol.key()));
@@ -73,6 +93,7 @@ pub(crate) fn overview(built: &Graph) -> Overview {
     let mut entry_points: Vec<&Symbol> = visible
         .iter()
         .copied()
+        .filter(|symbol| !is_peripheral_path(symbol.path.as_str()))
         .filter(|symbol| !symbol.is_test)
         .filter(|symbol| !is_generic(&symbol.name))
         .filter(|symbol| !incoming.contains(symbol.key().as_str()))

@@ -35,6 +35,19 @@ fn is_test_path(path: &str) -> bool {
 }
 
 /// Minified and generated sources are not load-bearing modules.
+/// Demo and fixture trees, which are not the program being oriented. On a
+/// monorepo their `dev` scripts otherwise become every flow root: Medplum's
+/// eight manifest entry points were all `examples/*`, so seven of eight
+/// "core flows" ran through demo bots.
+pub(crate) fn is_peripheral_path(path: &str) -> bool {
+    path.replace('\\', "/").split('/').any(|part| {
+        matches!(
+            part,
+            "examples" | "example" | "demos" | "demo" | "fixtures" | "__fixtures__" | "experiments"
+        )
+    })
+}
+
 pub(crate) fn is_noise_path(path: &str) -> bool {
     is_test_path(path)
         || path.contains(".min.")
