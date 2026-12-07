@@ -33,6 +33,11 @@ so the user's cache is never touched. `os orient` writes its cache inside the
 checkout it reads, so the fixture corpora are cleaned before and after and the
 checkout is never asked for a map.
 
+Three exact terms alone (P8) are the worst arm: 44% of answers named on this
+checkout, below one prose query (58%), and twice the bytes. One prose line plus
+two exact terms (P9) is the best three-line protocol: 63% here and 93% on the
+fixtures, with the prose fallback carrying what the name guesses miss.
+
 Two results worth not re-litigating, both measured here: a stripped query (P7)
 gains on the forty-file checkout (58% -> 62% named) and collapses on the fixtures
 (93% -> 83%, and 82% -> 41% of answers printed), because removing connecting words
@@ -305,6 +310,22 @@ def best_name(output: str, query: str) -> str | None:
     return best
 
 
+def exact_terms(query: str) -> list[str]:
+    """The question's own content words, code-shaped, at most three.
+
+    This stands in for the vocabulary an agent extracts when it reads a
+    question: the nouns and verbs that name code, without the connecting words.
+    """
+    out: list[str] = []
+    for word in re.split(r"[^A-Za-z0-9_]+", query):
+        if not word or word.lower() in STOP or len(word) < 3:
+            continue
+        for part in re.split(r"(?<=[a-z0-9])(?=[A-Z])|_", word):
+            if len(part) >= 3 and part.lower() not in STOP and part.lower() not in [w.lower() for w in out]:
+                out.append(part)
+    return out[:3]
+
+
 def code_words(query: str) -> str:
     """The question with its connecting words removed: one more phrasing."""
     return " ".join(
@@ -368,6 +389,27 @@ def protocols(
     if (stripped := code_words(query)) and stripped != query:
         lean = run(corpus_arg + ["search", stripped, "-k", str(TOP_K), "--filter", "code"], env)
         yield "P7 search stripped", 1, len(lean), answer in lean, tells(lean, target, name)
+
+    # P8: three exact terms, one query per line, in one batch call.
+    terms = exact_terms(query)
+    if terms:
+        both = run(
+            corpus_arg + ["batch", "-k", "3", "--filter", "code"],
+            env,
+            stdin="\n".join(terms) + "\n",
+        )
+        yield "P8 batch 3 exact", 1, len(both), answer in both, tells(both, target, name)
+
+    # P9: one prose line plus two exact terms, three lines in one batch.
+    terms = exact_terms(query)
+    if terms:
+        three = [query] + terms[:2]
+        both = run(
+            corpus_arg + ["batch", "-k", "3", "--filter", "code"],
+            env,
+            stdin="\n".join(three) + "\n",
+        )
+        yield "P9 prose+2 exact", 1, len(both), answer in both, tells(both, target, name)
 
     # P6: the second query the skill prescribes — a name read off the first result.
     if not p1_saw and (name := best_name(out, query)):

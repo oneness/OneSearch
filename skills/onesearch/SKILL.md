@@ -30,12 +30,13 @@ is your job, not the tool's.
 3. **Add one line in the user's own words** as the fallback, and only one: a name
    *appended* to a question ranks worse than either half alone (better in 1 of 7
    paired cases, worse in 6).
-4. **Run them in a single `batch`.** Each line is ranked on its own, which is the
-   point: an exact identifier has its declaration admitted at first-rank weight,
-   and a prose line catches what the guess missed. A second, sharper line pays —
-   67% of answers pointed at against 58% for one query. Each line also costs its
-   own block: three or four lines at `-k 3` to `-k 5` is the useful range, and
-   ten is a directory listing.
+4. **Run them in one `batch`: three lines, `-k 3`.** One line in the user's
+   words plus two exact terms is the measured best — 93% of answers named on the
+   small suites, 63% on a large repo, against 58% for one prose query. Each line
+   is ranked on its own, so an exact identifier gets its declaration admitted at
+   first-rank weight while the prose line catches what the guess missed. Three
+   guessed names *alone* do worse (44%): a name guess needs the prose fallback
+   beside it. Past three lines the bytes grow faster than the answers.
 5. **Read the list, then the printed range.** One query puts the answer's file in
    the top ten nearly always and prints the answer's own lines 82% of the time on
    small corpora but a fifth of the time on a large one, where the `also:` lines
