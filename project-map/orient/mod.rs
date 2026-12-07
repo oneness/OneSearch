@@ -28,12 +28,13 @@ use anyhow::Result;
 use std::path::Path;
 
 /// Render the overview to stdout. Redirect to keep a copy; the tool writes
-/// no files. `--json` emits the same facts as one structured document.
-pub(crate) fn print(root: &Path, json: bool, agent: bool) -> Result<()> {
+/// no files. `--json` emits the same facts as one structured document. The
+/// default is the compact map; `--full` asks for the ASCII inventory.
+pub(crate) fn print(root: &Path, json: bool, compact: bool) -> Result<()> {
     let document = if json {
         render_json(root)?
     } else {
-        render_with(root, agent)?
+        render_with(root, compact)?
     };
     print!("{document}");
     Ok(())

@@ -255,7 +255,7 @@ next: related django/contrib/auth/validators.py:1
       <div class="terminal">
         <div class="term-bar"><span>onesearch · this repository</span><span>orient, first section</span></div>
         <div class="term-body">
-<pre class="wrap-lines"><span class="prompt">$</span> os orient
+<pre class="wrap-lines"><span class="prompt">$</span> os orient --full
 # orientation — mental model
 
 Printed by `onesearch orient` from source. Every claim cites a file and line.
@@ -270,7 +270,7 @@ Calls resolve same-file, then by import, then by a unique global name; ambiguous
 </pre>
         </div>
       </div>
-      <p class="caption">Parse trees cover Rust, Python, JavaScript, TypeScript, Go and Swift. <code>orient --agent</code> swaps the ASCII flow diagram for compact cited flow lines. <code>orient --json</code> prints the same facts as a document.</p>
+      <p class="caption">Parse trees cover Rust, Python, JavaScript, TypeScript, Go and Swift. The default is a short cited map: purpose, main flows, where to start, and the files that carry each role. <code>orient --full</code> adds the ASCII flow diagram and every section. <code>orient --json</code> prints the same facts as a document.</p>
     </section>
 
     <section class="wrap" id="sessions">
@@ -281,7 +281,7 @@ Calls resolve same-file, then by import, then by a unique global name; ambiguous
 
     <section class="wrap" id="agents">
       <h2>Use it from an agent</h2>
-      <p>An agent that starts with <code>os orient --agent</code> gets cited flow lines instead of a whole-directory dump. It can then ask several questions in one process with <code>os batch</code>, one query per line, and pay the start-up once.</p>
+      <p>An agent that starts with <code>os orient</code> gets a cited how-it-works map instead of a whole-directory dump. It can then ask several questions in one process with <code>os batch</code>, one query per line, and pay the start-up once.</p>
       <p>The installer also copies a <code>SKILL.md</code> into <code>~/.claude/skills/onesearch</code>, and into <code>~/.codex/skills</code> and <code>~/.agents/skills</code> when those directories exist.</p>
     </section>
   </main>

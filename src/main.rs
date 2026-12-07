@@ -101,12 +101,14 @@ struct ClearArgs {
 
 #[derive(Args)]
 struct OrientArgs {
-    /// Emit one JSON document instead of the ASCII map.
+    /// Emit one JSON document instead of the map.
     #[arg(long)]
     json: bool,
-    /// Replace the ASCII flow diagram with compact, cited flow lines.
+    /// Print the full ASCII map: every section and the flow boxes.
+    ///
+    /// The default is the compact, cited map an agent reads before searching.
     #[arg(long)]
-    agent: bool,
+    full: bool,
 }
 
 #[derive(Subcommand)]
@@ -317,7 +319,7 @@ fn main() -> anyhow::Result<()> {
     // `orient` reads source only: it must not build a search index. It is
     // answered here, before the shared refresh.
     if let Command::Orient(args) = &cli.command {
-        orient::print(&repo_dir, args.json, args.agent)?;
+        orient::print(&repo_dir, args.json, !args.full)?;
         return Ok(());
     }
     let filter = cli.filter;
@@ -436,8 +438,11 @@ mod tests {
         assert!(matches!(cli.command, Command::Orient(args) if !args.json));
         let cli = Cli::try_parse_from(["onesearch", "orient", "--json"]).unwrap();
         assert!(matches!(cli.command, Command::Orient(args) if args.json));
-        let cli = Cli::try_parse_from(["onesearch", "orient", "--agent"]).unwrap();
-        assert!(matches!(cli.command, Command::Orient(args) if args.agent));
+        let cli = Cli::try_parse_from(["onesearch", "orient", "--full"]).unwrap();
+        assert!(matches!(cli.command, Command::Orient(args) if args.full));
+        // The compact map is the default; `--agent` is retired here as on search.
+        let err = parse_error(["onesearch", "orient", "--agent"]);
+        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
 
         let err = parse_error(["onesearch", "orient", "--out", "notes/model.md"]);
         assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
