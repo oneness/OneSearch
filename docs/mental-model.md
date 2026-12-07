@@ -50,7 +50,7 @@ finds in the query — for candidates, and scores their ranks into one order.
                                    |
                                    v
 +--------------------------------------------------------------------+
-| output    ranked hits + blocks; --agent top block; --json plan    |
+| output    names + purpose; numbered block; also; next              |
 +--------------------------------------------------------------------+
 ```
 
@@ -58,13 +58,18 @@ A snapshot is keyed by corpus and configuration, so deleting it costs a rebuild
 and nothing else. A symbol query's definition boost reads the declarations
 stored on each chunk, not the words inside it. `related` runs no query at all:
 the seed chunk's own text is the query, and its neighbours are the chunks that
-share that vocabulary. Session logs — OneLoop, Codex, Claude Code and Antigravity
-— are indexed the same way, one record per chunk.
+share that vocabulary. A text result names each hit's declarations, its file's
+purpose and the declaration a hit belongs to — a chunk the size limit cut out of
+a longer block is put back together from its file's other chunks — so the span it
+prints is the answer, not the lines that matched, and one block rather than ten
+carries it. Session logs — OneLoop, Codex, Claude Code and Antigravity — are
+indexed the same way, one record per chunk.
 <!-- module: search::index::code --> <!-- module: search::chunking --> <!-- module: search::answer -->
 <!-- module: search::index::lexical --> <!-- module: search::index::bm25 -->
 <!-- module: search::index::codec --> <!-- module: search::index::session -->
 <!-- module: search::index::session::agents --> <!-- module: search::ranking::fusion -->
 <!-- module: search::ranking::boosting --> <!-- module: search::ranking::penalties -->
+<!-- module: search::expand -->
 <!-- module: search::index::persist --> <!-- module: search::index::persist::build -->
 <!-- module: search::index::persist::snapshot --> <!-- module: search::index::persist::corpus -->
 <!-- module: search::index::codec::io --> <!-- module: search::config --> <!-- module: search::filter -->
@@ -85,6 +90,8 @@ share that vocabulary. Session logs — OneLoop, Codex, Claude Code and Antigrav
 <!-- edge: search::chunking::tree_sitter>search::chunking::declarations -->
 <!-- edge: search::ranking::boosting>search::chunking::declarations -->
 <!-- edge: search::ranking::penalties>search::content -->
+<!-- edge: output>search::expand --> <!-- edge: search::expand>search::index -->
+<!-- edge: search::expand>search::chunking -->
 <!-- edge: search::index::persist::build>search::chunking -->
 
 ## Where to start reading

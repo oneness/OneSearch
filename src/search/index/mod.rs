@@ -24,7 +24,11 @@ use std::time::{Duration, Instant};
 
 /// Whether two repository paths name the same file, treating `\\` as `/` and
 /// comparing without allocating.
-fn same_path(left: &str, right: &str) -> bool {
+///
+/// Shared with [`crate::search::expand`], which groups a hit's file the same
+/// way: one rule for what "the same file" is, so a view cannot miss the chunks
+/// the retrieval joined.
+pub(crate) fn same_path(left: &str, right: &str) -> bool {
     let normal = |character: char| if character == '\\' { '/' } else { character };
     left.chars().map(normal).eq(right.chars().map(normal))
 }

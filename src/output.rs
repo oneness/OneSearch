@@ -1,14 +1,15 @@
 //! How a result set is rendered, and what "one hit per file" means.
 //!
-//! Kept out of `main` so the policy — the fold, the label, the score scale — can
-//! be read and tested without a command line around it. Nothing here decides
-//! what ranks; it decides what a reader sees of what ranked.
+//! Kept out of `main` so the policy — the fold, the names beside a hit, the score
+//! scale, the one block and the next command — can be read and tested without a
+//! command line around it. Nothing here decides what ranks; it decides what a
+//! reader sees of what ranked.
 
 use crate::search::{
-    chunking,
+    chunking, expand,
     filter::Filter,
     index::SearchIndex,
-    types::{ExplainedResult, PlanFile, PlanRange, SearchResult, SourceType},
+    types::{Chunk, ExplainedResult, PlanFile, PlanRange, SearchResult, SourceType},
 };
 use anyhow::Result;
 
@@ -18,6 +19,27 @@ use anyhow::Result;
 /// is usually a sibling of its first. Three is enough headroom for the repeats
 /// seen in practice without asking the index for a materially different query.
 pub const PER_FILE_PREFETCH: usize = 3;
+
+/// How many hit blocks a text render prints after the list.
+///
+/// The blocks are almost the whole cost of the view: measured over the relevance
+/// suites, printing every hit's block is three times the bytes of printing one,
+/// and a reader answering one question reads the first. The rest stay as
+/// locations, which cost a line each and are what the reader asks about next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocks {
+    /// The best hit only.
+    One,
+    /// Every hit, for `--all-chunks`.
+    All,
+}
+
+/// How many declaration names a hit's list line shows.
+///
+/// A name is the word the reader's next query is made of, so the line carries
+/// the first few; a module's header declares several and the rest are one
+/// command away.
+const ANNOTATION_NAMES: usize = 3;
 
 /// Search for `query`, folding repeats of a file away when `fold` is set.
 ///
@@ -120,6 +142,15 @@ fn overlap(content: &str, terms: &[String]) -> usize {
 /// A read plan: the top distinct files, each with the indexed blocks worth
 /// opening. Blocks are chosen by query-term overlap, then proximity to the
 /// matching block. Language-agnostic: it only uses chunk boundaries and text.
+/// How many other blocks of the printed file a text result names.
+///
+/// The ranking picks a chunk, and the declaration a reader came for is often the
+/// next one in the same file: measured over the relevance suites, fifteen of the
+/// sixteen answers one search did not print sat in a plan range of the file it
+/// did print. Three is enough to cover that without turning the block into a
+/// file outline.
+const ALSO_RANGES: usize = 8;
+
 pub fn plan(
     index: &SearchIndex,
     query: &str,
@@ -222,14 +253,26 @@ fn rank_label(rank: Option<usize>) -> String {
     format!("{rank:?}")
 }
 
-/// The whole text of a result set, and the one thing the format is tested as.
+/// The text a reader or an agent sees: one line per hit, then the block behind
+/// the hits `blocks` selects.
 ///
 /// Pure, so the shape a reader and an agent sees is a value a test can assert
-/// rather than something only a terminal can show. The index comes first because
+/// rather than something only a terminal can show. The list comes first because
 /// a reader — most of all one piping through `head` — must be able to see where
-/// every hit is even when the previews are cut: each hit costs one line here and
-/// a dozen below it, so the order decides whether ten hits are visible or four.
-pub fn render(query: &str, results: &[ExplainedResult], explain: bool) -> String {
+/// every hit is even when the blocks are cut: each hit costs one line here and a
+/// dozen below it, so the order decides whether ten hits are visible or four.
+///
+/// Every line carries the hit's declaration names and its file's purpose, and
+/// every block is the declaration the hit belongs to. Both exist to keep the
+/// reader out of the files: a bare path sends it in to find out what the hit is,
+/// and a fragment sends it in again to find out what the fragment is part of.
+pub fn render(
+    query: &str,
+    results: &[ExplainedResult],
+    chunks: &[Chunk],
+    explain: bool,
+    blocks: Blocks,
+) -> String {
     if results.is_empty() {
         return format!("no matches for {query}\n");
     }
@@ -241,35 +284,64 @@ pub fn render(query: &str, results: &[ExplainedResult], explain: bool) -> String
         .fold(0.0_f32, f32::max);
     let top = if top > 0.0 { top } else { 1.0 };
 
+    let hits: Vec<&str> = results
+        .iter()
+        .map(|item| item.result.chunk.file_path.as_str())
+        .collect();
+    let files = expand::Files::new(chunks, &hits);
+    // One span per hit, used by the list and the blocks alike: a fragment named
+    // in the list and a declaration printed below it would be two answers to
+    // "where is this".
+    let spans: Vec<Option<expand::Span>> = results
+        .iter()
+        .map(|item| files.span(&item.result.chunk))
+        .collect();
+    let range = |span: &Option<expand::Span>, chunk: &Chunk| match span {
+        Some(span) => (span.start_line, span.end_line),
+        None => (chunk.start_line, chunk.end_line),
+    };
+
     let mut out = String::new();
     out.push_str(&format!(
         "{} hits for {query} (100 = best match):\n",
         results.len()
     ));
-    for (rank, item) in results.iter().enumerate() {
-        let result = &item.result;
-        let score = (result.score / top * 100.0).round() as i32;
+    for (rank, (item, span)) in results.iter().zip(&spans).enumerate() {
+        let chunk = &item.result.chunk;
+        let (start, end) = range(span, chunk);
+        let score = (item.result.score / top * 100.0).round() as i32;
         out.push_str(&format!(
-            "{:>2} {:>3}  {}:{}-{}  {}\n",
+            "{:>2} {:>3}  {}:{}-{}{}\n",
             rank + 1,
             score,
-            result.chunk.file_path,
-            result.chunk.start_line,
-            result.chunk.end_line,
-            label(&result.chunk.content)
+            chunk.file_path,
+            start,
+            end,
+            annotation(
+                &names_at(chunks, chunk, (start, end)),
+                files.purpose(&chunk.file_path).as_deref(),
+            ),
         ));
     }
     out.push('\n');
 
-    for (rank, item) in results.iter().enumerate() {
-        let result = &item.result;
+    let printed = match blocks {
+        Blocks::One => 1,
+        Blocks::All => results.len(),
+    };
+    for (rank, (item, span)) in results.iter().zip(&spans).take(printed).enumerate() {
+        let chunk = &item.result.chunk;
+        let (start, end) = range(span, chunk);
+        let body = span
+            .as_ref()
+            .map_or(chunk.content.as_str(), |span| span.content.as_str());
         out.push_str(&format!(
-            "-- {} {}:{}-{}\n{}\n\n",
+            "-- {} {}:{}-{}\n{}\n",
             rank + 1,
-            result.chunk.file_path,
-            result.chunk.start_line,
-            result.chunk.end_line,
-            result.chunk.content
+            chunk.file_path,
+            start,
+            end,
+            numbered(body, start)
         ));
         if explain {
             let b = &item.breakdown;
@@ -283,34 +355,177 @@ pub fn render(query: &str, results: &[ExplainedResult], explain: bool) -> String
                 b.noise_penalty,
             ));
         }
+        // The ranking picked a chunk, not always the declaration the reader came
+        // for. The file is already in hand, so name its other blocks worth
+        // opening instead of leaving the reader to the whole file.
+        if blocks == Blocks::One && chunk.source_type == SourceType::Code {
+            for range in also_ranges(&files, &plan_terms(query), chunk, (start, end)) {
+                out.push_str(&also_line(&chunk.file_path, &range));
+            }
+        }
+    }
+    // The reader's next move, in this tool's own vocabulary: `related` takes the
+    // `FILE:LINE` the list already prints, and a caller that has to remember the
+    // argument's shape spends a turn on it. A session record has no neighbours
+    // to walk, so only a code hit offers the move.
+    let next = results.iter().zip(&spans).find_map(|(item, span)| {
+        let chunk = &item.result.chunk;
+        (chunk.source_type == SourceType::Code)
+            .then(|| (chunk.file_path.as_str(), range(span, chunk).0))
+    });
+    if let Some((file_path, line)) = next {
+        out.push_str(&format!("next: related {file_path}:{line}\n"));
     }
     out
 }
 
-/// The compact agent view: every hit as one `path:start-end` line, then only
-/// the top hit's block. Later hits are pointers, not previews — an agent that
-/// needs one can open the range or ask `related`.
-pub fn render_agent(query: &str, results: &[ExplainedResult]) -> String {
-    if results.is_empty() {
-        return format!("no matches for {query}\n");
-    }
+/// The other declarations of the file a printed block came from.
+///
+/// Ordered as the plan orders a file's blocks — the query's words, then distance
+/// from the block already printed. Distance alone names the answer 35% of the time
+/// at a cap of three against 45% with the words first, because the printed block is
+/// often a file header and the nearest declarations are then all early in the file;
+/// at a cap of eight the two orderings tie, so the words cost nothing. A chunk that
+/// declares nothing is a fragment of a neighbour, so only named
+/// blocks are offered — the plan merges a file's blocks into contiguous ranges for
+/// `--json`, which on a small file collapses to the whole file, and that is not a
+/// place to look.
+fn also_ranges(
+    files: &expand::Files<'_>,
+    terms: &[String],
+    chunk: &Chunk,
+    printed: (u32, u32),
+) -> Vec<PlanRange> {
+    let Some(parts) = files.parts(&chunk.file_path) else {
+        return Vec::new();
+    };
+    let mut blocks: Vec<&Chunk> = parts
+        .iter()
+        .copied()
+        .filter(|candidate| {
+            !candidate.declarations.is_empty()
+                && candidate.source_type == chunk.source_type
+                && !candidate.is_test
+                // The block that was printed is not a place to look: the reader
+                // has it.
+                && (candidate.end_line < printed.0 || candidate.start_line > printed.1)
+        })
+        .collect();
+    blocks.sort_by_key(|candidate| {
+        (
+            std::cmp::Reverse(overlap(&candidate.content, terms)),
+            gap(printed, (candidate.start_line, candidate.end_line)),
+            candidate.start_line,
+        )
+    });
+    blocks.truncate(ALSO_RANGES);
+    blocks.sort_by_key(|candidate| candidate.start_line);
+    blocks
+        .into_iter()
+        .map(|candidate| PlanRange {
+            start_line: candidate.start_line,
+            end_line: candidate.end_line,
+            label: label(&candidate.content),
+            declarations: candidate
+                .declarations
+                .iter()
+                .map(|declaration| declaration.name.clone())
+                .collect(),
+            top_hit: false,
+            content: None,
+        })
+        .collect()
+}
+
+/// The distance between two line ranges: zero when they touch or overlap.
+///
+/// Lines between the ranges, not between their starts: the declaration just after
+/// the printed block is the nearest one however far down the file it began.
+fn gap(left: (u32, u32), right: (u32, u32)) -> u32 {
+    right
+        .0
+        .saturating_sub(left.1)
+        .max(left.0.saturating_sub(right.1))
+}
+
+/// One line naming another block of the printed file, with the names it declares.
+fn also_line(file_path: &str, range: &PlanRange) -> String {
+    let names: Vec<&str> = range
+        .declarations
+        .iter()
+        .map(String::as_str)
+        .take(ANNOTATION_NAMES)
+        .collect();
+    format!(
+        "also: {file_path}:{}-{}{}\n",
+        range.start_line,
+        range.end_line,
+        annotation(&names, None)
+    )
+}
+
+/// The lines of a printed block, each carrying the number its file gives it.
+///
+/// A reader quotes a line into its reply, and the number it quotes has to be the
+/// file's. Left to arithmetic over a printed range it is the one thing reliably
+/// got wrong — a measured run cited six line numbers that were each five to
+/// eleven lines low — so the block states them.
+fn numbered(content: &str, start_line: u32) -> String {
+    let lines = content.lines().count().max(1);
+    let width = (start_line as usize + lines).to_string().len();
     let mut out = String::new();
-    for (rank, item) in results.iter().enumerate() {
-        let chunk = &item.result.chunk;
-        out.push_str(&format!(
-            "{:>2} {}:{}-{}\n",
-            rank + 1,
-            chunk.file_path,
-            chunk.start_line,
-            chunk.end_line
-        ));
+    for (offset, line) in content.lines().enumerate() {
+        let number = start_line + offset as u32;
+        // A blank line gets its number and nothing else, the way `cat -n` leaves
+        // it: the separator is there to hold the text apart, and there is none.
+        if line.trim().is_empty() {
+            out.push_str(&format!("{number:>width$}\n"));
+        } else {
+            out.push_str(&format!("{number:>width$}  {line}\n"));
+        }
     }
-    let top = &results[0].result.chunk;
-    out.push_str(&format!(
-        "\n-- 1 {}:{}-{}\n{}\n",
-        top.file_path, top.start_line, top.end_line, top.content
-    ));
     out
+}
+
+/// What a hit's list line says beside its location: the names it declares, then
+/// the purpose its file states.
+///
+/// Names come first because a name is the word the reader's next query is made
+/// of; the purpose is what makes a hit that declares nothing the reader asked
+/// about decidable without opening the file.
+fn annotation(names: &[&str], purpose: Option<&str>) -> String {
+    match (names.is_empty(), purpose) {
+        (false, Some(purpose)) => format!("  {}  · {purpose}", names.join(", ")),
+        (false, None) => format!("  {}", names.join(", ")),
+        (true, Some(purpose)) => format!("  · {purpose}"),
+        (true, None) => String::new(),
+    }
+}
+
+/// The names a hit is known by: what it declares, or — when it is a fragment of a
+/// block the renderer widened — what that block declares.
+///
+/// The widened span does not always begin at the declaration: a chunk holds the
+/// documentation above a block as well, so the piece at the span's start can
+/// declare nothing while the block two lines later declares the name the reader
+/// came for. Any declaring chunk inside the span answers, in line order.
+fn names_at<'a>(chunks: &'a [Chunk], chunk: &'a Chunk, span: (u32, u32)) -> Vec<&'a str> {
+    let inside = |candidate: &&Chunk| {
+        candidate.source_type == chunk.source_type
+            && candidate.file_path == chunk.file_path
+            && span.0 <= candidate.start_line
+            && candidate.end_line <= span.1
+            && !candidate.declarations.is_empty()
+    };
+    let mut within: Vec<&Chunk> = chunks.iter().filter(inside).collect();
+    within.sort_by_key(|candidate| candidate.start_line);
+    let source = within.first().copied().unwrap_or(chunk);
+    source
+        .declarations
+        .iter()
+        .map(|declaration| declaration.name.as_str())
+        .take(ANNOTATION_NAMES)
+        .collect()
 }
 
 /// The `--json` object for a search: the ranking plus the read plan. The keys
@@ -328,14 +543,15 @@ fn object<T: serde::Serialize + ?Sized>(query: &str, results: &T) -> String {
     serde_json::json!({ "query": query, "results": results }).to_string()
 }
 
-/// Print the human text render.
-pub fn print(query: &str, results: &[ExplainedResult], explain: bool) {
-    print!("{}", render(query, results, explain));
-}
-
-/// Print the compact agent render.
-pub fn print_agent(query: &str, results: &[ExplainedResult]) {
-    print!("{}", render_agent(query, results));
+/// Print the text render.
+pub fn print(
+    query: &str,
+    results: &[ExplainedResult],
+    chunks: &[Chunk],
+    explain: bool,
+    blocks: Blocks,
+) {
+    print!("{}", render(query, results, chunks, explain, blocks));
 }
 
 /// Print the JSON object with the read plan.
@@ -352,12 +568,12 @@ pub fn render_related(file_path: &str, line: u32, results: &[SearchResult]) -> S
     let mut out = String::new();
     for result in results {
         out.push_str(&format!(
-            "{:.2} {}:{}-{}\n{}\n\n",
+            "{:.2} {}:{}-{}\n{}\n",
             result.score,
             result.chunk.file_path,
             result.chunk.start_line,
             result.chunk.end_line,
-            result.chunk.content
+            numbered(&result.chunk.content, result.chunk.start_line)
         ));
     }
     out
@@ -525,55 +741,160 @@ mod tests {
 
     /// The text a reader sees is the tool's other contract — the JSON one has
     /// `--json` — so its shape is asserted, not eyeballed. This pins the order
-    /// (every hit once, then every preview), the score scale, and the label.
+    /// (every hit once, then one preview), the score scale, the names a hit
+    /// declares, and the next command.
     #[test]
-    fn text_output_lists_every_hit_once_and_then_previews_it() {
+    fn text_output_lists_every_hit_once_and_previews_the_best_one() {
         let mut top = result("src/a.ts", 3, 0.02);
         top.result.chunk.end_line = 9;
         top.result.chunk.content = "export function alpha() {}".into();
+        top.result.chunk.declarations =
+            chunking::declarations::from_text("export function alpha() {}");
         let mut second = result("src/b.ts", 1, 0.01);
         second.result.chunk.content = "const beta = 1;".into();
+        let results = vec![top, second];
 
         assert_eq!(
-            render("alpha", &[top, second], false),
+            render("alpha", &results, &[], false, Blocks::One),
             concat!(
                 "2 hits for alpha (100 = best match):\n",
-                " 1 100  src/a.ts:3-9  export function alpha() {}\n",
-                " 2  50  src/b.ts:1-5  const beta = 1;\n",
+                " 1 100  src/a.ts:3-9  alpha\n",
+                " 2  50  src/b.ts:1-5\n",
                 "\n",
-                "-- 1 src/a.ts:3-9\nexport function alpha() {}\n\n",
-                "-- 2 src/b.ts:1-5\nconst beta = 1;\n\n",
+                "-- 1 src/a.ts:3-9\n3  export function alpha() {}\n\n",
+                "next: related src/a.ts:3\n",
+            )
+        );
+        // `--all-chunks` gives every hit its block; the list does not change.
+        assert_eq!(
+            render("alpha", &results, &[], false, Blocks::All),
+            concat!(
+                "2 hits for alpha (100 = best match):\n",
+                " 1 100  src/a.ts:3-9  alpha\n",
+                " 2  50  src/b.ts:1-5\n",
+                "\n",
+                "-- 1 src/a.ts:3-9\n3  export function alpha() {}\n\n",
+                "-- 2 src/b.ts:1-5\n1  const beta = 1;\n\n",
+                "next: related src/a.ts:3\n",
             )
         );
     }
 
+    /// A chunk as the index holds it, declarations included.
+    fn indexed(path: &str, start: u32, end: u32, content: &str) -> Chunk {
+        Chunk {
+            content: content.into(),
+            file_path: path.into(),
+            source_type: SourceType::Code,
+            start_line: start,
+            end_line: end,
+            language: Some("ts".into()),
+            is_test: false,
+            declarations: chunking::declarations::from_text(content),
+        }
+    }
+
+    /// The list names each hit's declaration and says what its file is for, and
+    /// the block behind a hit is the declaration it belongs to — not the
+    /// fragment that matched, which a reader would have to open the file to
+    /// resolve.
     #[test]
-    fn agent_output_lists_every_hit_but_prints_only_the_top_block() {
-        let mut top = result("src/a.ts", 3, 0.02);
-        top.result.chunk.end_line = 9;
-        top.result.chunk.content = "export function alpha() {}".into();
-        let mut second = result("src/b.ts", 1, 0.01);
-        second.result.chunk.content = "const beta = 1;".into();
+    fn a_hit_line_names_its_declaration_and_its_files_purpose() {
+        let index = vec![
+            indexed("src/report.rs", 1, 2, "//! Report formatting."),
+            indexed("src/report.rs", 3, 9, "fn format_row() {}"),
+            indexed("src/report.rs", 10, 12, "    return row;"),
+        ];
+        let mut fragment = result("src/report.rs", 10, 0.02);
+        fragment.result.chunk.end_line = 12;
+        fragment.result.chunk.content = "    return row;".into();
+        let mut other = result("src/other.rs", 1, 0.01);
+        other.result.chunk.content = "const beta = 1;".into();
 
         assert_eq!(
-            render_agent("alpha", &[top, second]),
+            render(
+                "how is a row formatted",
+                &[fragment, other],
+                &index,
+                false,
+                Blocks::One
+            ),
             concat!(
-                " 1 src/a.ts:3-9\n",
-                " 2 src/b.ts:1-5\n",
+                "2 hits for how is a row formatted (100 = best match):\n",
+                " 1 100  src/report.rs:3-12  format_row  · Report formatting.\n",
+                " 2  50  src/other.rs:1-5\n",
                 "\n",
-                "-- 1 src/a.ts:3-9\nexport function alpha() {}\n",
+                "-- 1 src/report.rs:3-12\n3  fn format_row() {}\n4      return row;\n",
+                "\n",
+                "next: related src/report.rs:3\n",
             )
         );
     }
 
+    /// The ranking picked one declaration in a file, and the answer is often the
+    /// next one: the block names its neighbours rather than leaving the reader to
+    /// the whole file. A chunk that declares nothing is a fragment and is not
+    /// offered as a place to look.
     #[test]
-    fn agent_output_with_no_hits_says_so() {
-        assert_eq!(render_agent("nothing", &[]), "no matches for nothing\n");
+    fn the_block_names_the_other_declarations_in_its_file() {
+        let index = vec![
+            indexed("src/report.rs", 1, 9, "fn format_row() {}"),
+            indexed("src/report.rs", 10, 18, "fn collapse_rows() {}"),
+            indexed("src/report.rs", 19, 27, "fn filter_rows() {}"),
+            indexed("src/report.rs", 28, 36, "    return rows;"),
+        ];
+        let mut hit = result("src/report.rs", 1, 0.02);
+        hit.result.chunk.end_line = 9;
+        hit.result.chunk.content = "fn format_row() {}".into();
+        hit.result.chunk.declarations = chunking::declarations::from_text("fn format_row() {}");
+
+        let rendered = render("how is a row formatted", &[hit], &index, false, Blocks::One);
+        assert!(
+            rendered.contains("also: src/report.rs:10-18  collapse_rows\n"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("also: src/report.rs:19-27  filter_rows\n"),
+            "{rendered}"
+        );
+        assert!(
+            !rendered.contains("28-36"),
+            "a chunk that declares nothing is a fragment, not a block to name: {rendered}"
+        );
+    }
+
+    /// Every hit past the block cap is a location: the view is a few kilobytes,
+    /// not the file list plus every body.
+    #[test]
+    fn one_block_is_printed_unless_every_chunk_was_asked_for() {
+        let results: Vec<ExplainedResult> = (0..5)
+            .map(|rank| {
+                let mut item = result(&format!("src/f{rank}.ts"), 1, 0.5 - rank as f32 * 0.01);
+                item.result.chunk.content = format!("const v{rank} = 1;");
+                item
+            })
+            .collect();
+        let one = render("alpha", &results, &[], false, Blocks::One);
+        assert_eq!(one.matches("\n-- ").count(), 1);
+        assert!(one.contains(" 5  92  src/f4.ts:1-5\n"), "{one}");
+        let all = render("alpha", &results, &[], false, Blocks::All);
+        assert_eq!(all.matches("\n-- ").count(), 5);
+    }
+
+    #[test]
+    fn a_render_with_no_hits_says_so() {
+        assert_eq!(
+            render("nothing", &[], &[], false, Blocks::One),
+            "no matches for nothing\n"
+        );
     }
 
     #[test]
     fn an_empty_result_set_says_so_rather_than_printing_a_header() {
-        assert_eq!(render("nothing", &[], false), "no matches for nothing\n");
+        assert_eq!(
+            render("nothing", &[], &[], false, Blocks::One),
+            "no matches for nothing\n"
+        );
         assert_eq!(
             render_related("src/a.ts", 3, &[]),
             "no related chunks for src/a.ts:3\n"
@@ -584,7 +905,13 @@ mod tests {
     /// means nothing on its own.
     #[test]
     fn explain_prints_the_multipliers() {
-        let text = render("alpha", &[result("src/a.ts", 1, 0.02)], true);
+        let text = render(
+            "alpha",
+            &[result("src/a.ts", 1, 0.02)],
+            &[],
+            true,
+            Blocks::One,
+        );
         assert!(
             text.contains("× definition 1.0 × name 1.00 × noise 1.0"),
             "{text}"
@@ -601,7 +928,7 @@ mod tests {
             lexical_rrf: 0.02,
             ..ScoreBreakdown::default()
         };
-        let text = render("alpha", &[lexical_item], true);
+        let text = render("alpha", &[lexical_item], &[], true, Blocks::One);
         assert!(
             text.contains("lexical_rrf 0.020000 [rank Some(1)]"),
             "{text}"
@@ -612,7 +939,13 @@ mod tests {
     /// always 100 rather than its raw ~0.01.
     #[test]
     fn one_hit_is_scaled_to_one_hundred() {
-        let text = render("alpha", &[result("src/a.ts", 1, 0.0123)], false);
+        let text = render(
+            "alpha",
+            &[result("src/a.ts", 1, 0.0123)],
+            &[],
+            false,
+            Blocks::One,
+        );
         assert!(text.contains(" 1 100  src/a.ts:1-5"), "{text}");
     }
 
@@ -629,7 +962,7 @@ mod tests {
         };
         assert_eq!(
             render_related("src/a.ts", 1, &[related]),
-            "9.12 src/a.ts:1-5\npub fn alpha() {}\n\n"
+            "9.12 src/a.ts:1-5\n1  pub fn alpha() {}\n\n"
         );
     }
 

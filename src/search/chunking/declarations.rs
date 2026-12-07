@@ -115,7 +115,8 @@ pub(crate) fn from_tree(root: &Node, content: &str, ext: &str) -> Vec<Located> {
     // and the depth of the file no longer decides whether indexing works.
     let mut pending = vec![*root];
     while let Some(node) = pending.pop() {
-        if languages::is_declaration_kind(node.kind()) {
+        let declares = languages::is_declaration_kind(node.kind());
+        if declares {
             if let Some(name_node) = node.child_by_field_name("name") {
                 let name = &content[name_node.byte_range()];
                 if is_identifier(name) {
@@ -136,6 +137,13 @@ pub(crate) fn from_tree(root: &Node, content: &str, ext: &str) -> Vec<Located> {
                     }
                 }
             }
+        }
+        // A declaration is a leaf unless it is a container: the `const` inside a
+        // function body is a local name, and reporting it as a declaration both
+        // mislabels the chunk and lets a symbol query for it take the
+        // definition boost. A class's methods are still the file's declarations.
+        if declares && !languages::is_declaration_container(node.kind()) {
+            continue;
         }
         let mut cursor = node.walk();
         pending.extend(node.children(&mut cursor));
@@ -196,6 +204,33 @@ mod tests {
             "Go capitalized names export"
         );
         assert!(found.iter().any(|item| item.declaration.name == "A"));
+    }
+
+    /// A body's own `const` and `let` lines are locals, not names the file offers.
+    /// They used to be reported, and being alphabetically first they displaced the
+    /// function's name on the line a reader reads.
+    #[test]
+    fn a_function_body_is_not_a_list_of_declarations() {
+        let source = "export function sweep(slots) {\n  const blocked = [];\n  let concurrent = 0;\n  return blocked;\n}\n";
+        let (tree, _) = parse(source, "ts");
+        let names: Vec<String> = from_tree(&tree.root_node(), source, "ts")
+            .into_iter()
+            .map(|found| found.declaration.name)
+            .collect();
+        assert_eq!(names, ["sweep"]);
+    }
+
+    /// A container is the exception: a method is something the file offers, even
+    /// though it sits inside a class, and the method's own body is still a leaf.
+    #[test]
+    fn a_class_method_is_a_declaration_of_the_file() {
+        let source = "class A {\n  run() {\n    const local = 1;\n    return local;\n  }\n}\n";
+        let (tree, _) = parse(source, "ts");
+        let names: Vec<String> = from_tree(&tree.root_node(), source, "ts")
+            .into_iter()
+            .map(|found| found.declaration.name)
+            .collect();
+        assert_eq!(names, ["A", "run"]);
     }
 
     #[test]

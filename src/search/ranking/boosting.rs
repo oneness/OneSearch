@@ -134,6 +134,16 @@ fn content_terms(query: &str) -> Vec<String> {
 ///
 /// It needs at least two topic terms to fire, so a single common word
 /// (`search`, `load`) cannot lift a chunk on its own.
+///
+/// Both of those numbers were swept against a frozen copy of this checkout, whose
+/// declaration a question names is often one term away — `multiplier` for "what
+/// dampens a test path" — so the floor looked like the fix. It was not: at a floor
+/// of one the answer's own line is named 60% of the time, exactly as at two, and
+/// the relevance gate fails on two counts. The weight is the live one: 0.5 lifts
+/// the printed block from 20% to 30% there without costing the fixtures anything,
+/// and still fails the gate on four, one of them swift-js "how are browser tabs
+/// discovered" dropping out of the top five. That is a judged answer lost to buy
+/// precision elsewhere, so it is a decision rather than a tuning: leave both.
 pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {
     if !is_source_file(&chunk.file_path, chunk.source_type) {
         return 1.0;

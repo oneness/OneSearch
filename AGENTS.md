@@ -73,16 +73,17 @@ Every repository question starts with OneSearch, not grep. Read
 [`skills/onesearch/SKILL.md`](skills/onesearch/SKILL.md) once per session for the
 invocation and query ladder.
 
-1. Ask by behavior, or name the symbol.
-2. Pick the filter that holds the answer: `code` (default), `docs`, `config`,
+1. Decide the mode. A question about behavior is a `batch` of exact queries;
+   "what is this repository" is `os orient`, whose names then feed those queries.
+2. Pull the core terms out of the question and write them the way the code would
+   declare them — `CamelCase`, `snake_case`, the quoted error, `path/file.ts` —
+   plus one line in the user's own words. Never append a name to a question.
+3. Pick the filter that holds the answer: `code` (default), `docs`, `config`,
    `session`, or `all`.
-3. Read the returned chunks; open whole files only when they fall short.
-4. Use `batch` when a question has two aspects — definition and behavior, read
-   path and write path — and let the ranking choose.
-5. If the words in the answer are not the words in your question, search again
-   in the repository's vocabulary: a name you can guess, the type it belongs to,
-   the file it would live in. The tool matches words, so the caller supplies the
-   synonyms; two or three `batch` lines cost almost nothing.
+4. Read the printed range, numbered, not the whole file: a bare-path read costs
+   what having no tool costs, and the search output is then paid for on top.
+5. If the answer is not in the first batch, search the names the results used.
+   The tool matches words, so the caller supplies the synonyms.
 
 Grep is for exhaustive literal checks, and for when OneSearch cannot run.
 Reaching for it first is a wasted step, not a shortcut.

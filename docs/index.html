@@ -178,41 +178,44 @@
       <p>Asked in a Django checkout at the SWE-bench base commit for <code>django__django-11099</code>. The top hit is the file the real fix changed, and the printed range holds the lines it touches.</p>
 
       <div class="terminal">
-        <div class="term-bar"><span>onesearch · ~/repos/Django</span><span>search --agent</span></div>
+        <div class="term-bar"><span>onesearch · ~/repos/Django</span><span>search</span></div>
         <div class="term-body">
-<pre><span class="prompt">$</span> os search 'ASCIIUsernameValidator trailing newline' -k 1 --agent
- 1 django/contrib/auth/validators.py:1-25
+<pre><span class="prompt">$</span> os search 'ASCIIUsernameValidator trailing newline' -k 1
+1 hits for ASCIIUsernameValidator trailing newline (100 = best match):
+ 1 100  django/contrib/auth/validators.py:1-25  ASCIIUsernameValidator, UnicodeUsernameValidator
 
 -- 1 django/contrib/auth/validators.py:1-25
-import re
+ 1  import re
+ 2
+ 3  from django.core import validators
+ 4  from django.utils.deconstruct import deconstructible
+ 5  from django.utils.translation import gettext_lazy as _
+ 6
+ 7
+ 8  @deconstructible
+ 9  class ASCIIUsernameValidator(validators.RegexValidator):
+10      regex = r'^[\w.@+-]+$'
+11      message = _(
+12          'Enter a valid username. This value may contain only English letters, '
+13          'numbers, and @/./+/-/_ characters.'
+14      )
+15      flags = re.ASCII
+16
+17
+18  @deconstructible
+19  class UnicodeUsernameValidator(validators.RegexValidator):
+20      regex = r'^[\w.@+-]+$'
+21      message = _(
+22          'Enter a valid username. This value may contain only letters, '
+23          'numbers, and @/./+/-/_ characters.'
+24      )
+25      flags = 0
 
-from django.core import validators
-from django.utils.deconstruct import deconstructible
-from django.utils.translation import gettext_lazy as _
-
-
-@deconstructible
-class ASCIIUsernameValidator(validators.RegexValidator):
-    regex = r'^[\w.@+-]+$'
-    message = _(
-        'Enter a valid username. This value may contain only English letters, '
-        'numbers, and @/./+/-/_ characters.'
-    )
-    flags = re.ASCII
-
-
-@deconstructible
-class UnicodeUsernameValidator(validators.RegexValidator):
-    regex = r'^[\w.@+-]+$'
-    message = _(
-        'Enter a valid username. This value may contain only letters, '
-        'numbers, and @/./+/-/_ characters.'
-    )
-    flags = 0
+next: related django/contrib/auth/validators.py:1
 </pre>
         </div>
       </div>
-      <p class="caption"><code>--agent</code> prints the ranked file list and only the top match's block; the other hits stay as locations. Without it, every hit prints its block. <code>--explain</code> adds the ranking detail, and <code>--json</code> returns the same results as data, with a list of ranges for each file.</p>
+      <p class="caption">Every hit is one line: its range, the names it declares, and — when the file states one — its purpose. The best hit's declaration follows in full, as the declaration it belongs to rather than the lines that matched, and every line carries the number the file gives it. <code>also:</code> lines name the other declarations in that file worth opening, and a <code>next:</code> line carries the follow-up command with its exact argument. <code>--all-chunks</code> prints every hit's block instead, <code>--explain</code> adds the ranking detail, and <code>--json</code> returns the same results as data, with a range list for each file.</p>
     </section>
 
     <section class="wrap" id="commands">
@@ -223,7 +226,7 @@ class UnicodeUsernameValidator(validators.RegexValidator):
             <tr><th scope="col">Command</th><th scope="col">What it does</th></tr>
           </thead>
           <tbody>
-            <tr><td><code>search QUERY</code></td><td>Answer one query and print the ranked hits, each with the body of its matching range. Text output keeps one hit per file.</td></tr>
+            <tr><td><code>search QUERY</code></td><td>Answer one query: the ranked hits, one per file, with the best hit's declaration and the next command.</td></tr>
             <tr><td><code>batch</code></td><td>Read one query per line from stdin. The index loads once.</td></tr>
             <tr><td><code>related FILE:LINE</code></td><td>Print the code nearest a location that a search already gave you. Accepts the <code>FILE:START-END</code> form.</td></tr>
             <tr><td><code>orient</code></td><td>Print a structural map built from source: purpose with citations, entry points, landmarks, layers and flows.</td></tr>
@@ -240,7 +243,7 @@ class UnicodeUsernameValidator(validators.RegexValidator):
         <dd>Session-log store to index. Repeatable. Defaults to <code>&lt;repo&gt;/.oneloop/sessions</code>.</dd>
         <dt>--filter code|docs|config|session|all</dt>
         <dd>Which files to search. Defaults to <code>code</code>, because docs and config files repeat a question's words and outrank the code it describes.</dd>
-        <dt>-k N, --agent, --json, --explain, --all-chunks, --timing</dt>
+        <dt>-k N, --json, --explain, --all-chunks, --timing</dt>
         <dd>Output controls on <code>search</code> and <code>batch</code>. <code>related</code> takes <code>-k</code>, <code>--json</code> and <code>--timing</code>.</dd>
       </dl>
     </section>

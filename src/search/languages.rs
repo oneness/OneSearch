@@ -89,6 +89,28 @@ pub const DECLARATION_NODE_KINDS: &[&str] = &[
     "typealias_declaration",
 ];
 
+/// Declaration kinds whose members are declarations the file offers.
+///
+/// What is inside a class, a module or a trait is something a reader can search
+/// for; what is inside a function body is not. A chunk cut from the middle of a
+/// body used to report that body's `const` and `let` lines as declarations, which
+/// then sorted ahead of the function's own name on the line a reader reads —
+/// `blocked, concurrent, events` where `intervalsExceedingCapacity` was the
+/// answer. This list is the exception to "a declaration is a leaf".
+pub const DECLARATION_CONTAINERS: &[&str] = &[
+    // Rust.
+    "mod_item",
+    "trait_item",
+    // JavaScript, TypeScript and Swift: Swift spells class, struct, enum and
+    // extension with one kind.
+    "class_declaration",
+    "enum_declaration",
+    "interface_declaration",
+    "protocol_declaration",
+    // Python.
+    "class_definition",
+];
+
 /// Top-level tree-sitter node kinds that start a chunk.
 pub const BOUNDARY_KINDS: &[&str] = &[
     "function_item",
@@ -184,6 +206,10 @@ pub fn is_declaration_kind(kind: &str) -> bool {
     DECLARATION_NODE_KINDS.contains(&kind)
 }
 
+pub fn is_declaration_container(kind: &str) -> bool {
+    DECLARATION_CONTAINERS.contains(&kind)
+}
+
 pub fn is_callable(keyword: &str) -> bool {
     CALLABLE_KEYWORDS.contains(&keyword)
 }
@@ -204,6 +230,15 @@ mod tests {
                 assert!(is_source(ext, SourceType::Code), "{ext}");
                 assert!(grammar(ext).is_some(), "{ext}");
             }
+        }
+    }
+
+    /// A container is only ever consulted for a node that already declares
+    /// something, so a kind outside that list would never be reached.
+    #[test]
+    fn every_container_declares_something() {
+        for kind in DECLARATION_CONTAINERS {
+            assert!(is_declaration_kind(kind), "{kind}");
         }
     }
 

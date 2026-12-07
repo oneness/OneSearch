@@ -1,6 +1,6 @@
 ---
 name: onesearch
-description: Code and session search over the current repo, matched against the words the code uses. Use before grepping when exploring unfamiliar code; use `os orient` to get familiar with a repo before changing it.
+description: Code and session search over the current repo, matched against the words the code uses. Use before grepping on any question about behavior; use `os orient` when you need a repo's shape or its vocabulary.
 ---
 
 # OneSearch
@@ -9,57 +9,59 @@ Retrieval over the current repository (and its OneLoop session logs), matched
 against the words the code uses. One process, a warm index, a fraction of a
 millisecond per query.
 
-## Reach for it first
+## Ask first, before grep
 
 Unfamiliar code, no context, or a question about behavior rather than a name:
-invoke OneSearch **before** grepping, listing, or guessing at paths. Treat the
-answer as a pointer into the codebase — a librarian giving you a section range,
-not the book itself.
+invoke OneSearch **before** grepping, listing, or guessing at paths. Then pick one
+of two modes — they are not the same call.
 
-Phrase the query the way the code would: **name the resource, operation or
-symbol, and the verb it performs.** Naming the thing beats repeating the
-user's own words.
+### A question: exact queries, one batch
 
-Keep the user's phrasing only for genuine prose questions — "why was this
-designed this way" — and add `--filter docs` when the answer is likely prose.
-For anything about behavior, name the code.
+The retriever is BM25 over the code's own words: no synonyms, no notion of
+meaning. The words that matter are the ones the code would use, and finding them
+is your job, not the tool's.
 
-**Ask twice — two aspects, not two phrasings.** Turn the question into two
-queries that reach its core from different sides — most often the definition
-and the behaviour ("what declares and constrains X" and "what happens to X
-when Y runs"), or the read path and the write path. Two aspects of one
-question, not a rewording of one phrase: a paraphrase mostly returns the
-chunks you already had. `batch` runs both in one pass, for one tool call.
+1. **Pull the core terms out of the question** — the nouns that name a thing
+   (resource, operation, config key, error string) and the verbs that name the
+   behaviour. Drop the connecting words: they match prose everywhere.
+2. **Write each term the way the code would declare it**: `CamelCase`,
+   `snake_case`, `path/file.ts`, the quoted error text, `Resource $operation`, and
+   the plausible alternatives for one idea — `reschedule` / `rebook` / `moved`.
+3. **Add one line in the user's own words** as the fallback, and only one: a name
+   *appended* to a question ranks worse than either half alone (better in 1 of 7
+   paired cases, worse in 6).
+4. **Run them in a single `batch`.** Each line is ranked on its own, which is the
+   point: an exact identifier has its declaration admitted at first-rank weight,
+   and a prose line catches what the guess missed. A second, sharper line pays —
+   67% of answers pointed at against 58% for one query. Each line also costs its
+   own block: three or four lines at `-k 3` to `-k 5` is the useful range, and
+   ten is a directory listing.
+5. **Read the list, then the printed range.** One query puts the answer's file in
+   the top ten nearly always and prints the answer's own lines 82% of the time on
+   small corpora but a fifth of the time on a large one, where the `also:` lines
+   name the rest.
 
 ```sh
 printf '%s\n' \
-  "where <subject> is declared, configured and validated" \
-  "what happens to <subject> when <event> runs" | os batch
+  'appointmentRescheduleHandler' \
+  'ignore-appointment' \
+  'reschedule' \
+  'how is an appointment rescheduled' | os batch
 ```
 
-Skip the second query when the first already names the thing precisely and the
-index confirms it.
+### Exploring a repo: orient
 
-## Orient before changing a repo
-
-When asked to get familiar with a repository, or before implementing a feature,
-run `os orient` first. It prints a cited map — purpose, entry points,
-applications, core flows and the files that carry them — from tracked source
-and docs, without loading a search index. Use that map to decide
-where to search or read, then use `search` and `related` for details. Add
-`--agent` when compact, cited flow lines are enough instead of ASCII diagrams.
+"What is this", "how does it fit together" is `os orient --agent`, not search: a
+cited map of purpose, entry points, landmarks, layers and flows. Use the names it
+prints as the exact queries above. It is a vocabulary source, not a locator — it
+cites the answer's line in about a third of questions and never cites one a search
+misses.
 
 ## Setup
 
-If `os` is not on PATH, install it (binary + this skill):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/oneness/OneSearch/main/install.sh | bash
-```
-
-`os` is shorthand for `onesearch`. `--repo-dir` must be a Git checkout and
-defaults to the current directory. The first search builds the index; nothing is
-downloaded, and a warm query is a fraction of a millisecond.
+The installer puts `os` on PATH — call it directly instead of probing `--help`.
+It is shorthand for `onesearch`; `--repo-dir` must be a Git checkout and defaults
+here. The first search builds the index; nothing is downloaded.
 
 ## Filter
 
@@ -74,87 +76,77 @@ Omit it unless the question is not about source code. The default is `code`.
 | `all` | everything | rarely; docs and logs then rank against the code |
 
 Documentation and configuration repeat a question's vocabulary and win on words
-alone, so they are searched only when asked for. If a conceptual question
-returns nothing useful in code, try `--filter docs` before giving up.
-`--filter` is global, so it may come before or after the subcommand.
+alone, so they are searched only when asked for; if a conceptual question finds
+nothing in code, try `--filter docs`. The flag is global.
 
 ## search or related
 
-- **`search`** — nothing pinned down yet. Describe the behavior, get candidate
-  ranges back.
+- **`batch`** — a question, turned into several exact queries (above). One process,
+  one index load, every line ranked independently.
+- **`search`** — one query, when you already know which single line to ask.
 - **`related FILE:LINE`** (alias `rel`) — one chunk is already right and you
   want its neighbours: sibling implementations, callers, tests, the rest of an
   interface. It searches with the seed chunk's own text — the names it declares
   first, then its body — and stays inside the seed's language. Defaults to
-  `-k 5`.
-
-## Search matches words, so you supply the vocabulary
-
-There is one retriever: BM25 over the indexed text, widened by any code-shaped
-names in the query. It has no synonyms and no notion of meaning, so a question
-in the user's words finds the code only when the code uses those words.
-
-You are the part that knows the synonyms. Two habits cover almost all of it:
-
-- **A name you already have** — symbol, error string, path, config key — search
-  the bare name. A declaration is admitted directly, so "where is X defined"
-  becomes `X`.
-- **A behavior you cannot name** — search it twice: once in the user's words,
-  once in the words the code would use. Or, and it is usually better, read the
-  file list a first search returned and search again with a name you can see in
-  it. A name from the result list is the vocabulary the code actually uses.
-
-`--explain` prints each hit's retrieval rank and every score multiplier, which
-is the cheapest way to see why a hit is where it is.
-
-Follow the ladder: **search** in the code's vocabulary, **`related`** to walk
-out from the hit you trust.
+  `-k 5`. It is a comprehension move, not a recovery one: on a forty-file checkout
+  it costs a call and doubles the bytes for five points of recall. Reading the
+  `also:` range is the cheaper way to reach a declaration you were pointed at.
 
 ## Reading the results
 
-1. **The list is the map.** Default `search` prints every hit once as
-   `path:start-end` with its score and declaration label, then its full block.
-   Read the whole list before opening any one block.
-2. **Read the printed range, not the file.** `path:start-end` is the answer's
-   neighbourhood; jumping to a whole-file read is the expensive failure mode.
-3. **`--agent` is the compact view.** It keeps the ordered file list but prints
-   only the top hit's block, in the same `-- 1 file:range` style. Hits 2..k stay
-   as locations — open one or use `related` if it matters.
-4. Ranks are reading order, not probability. `--explain` prints each hit's
-   retrieval rank with every score multiplier, `--json` carries `results` and a
-   `plan` of ranges per file, `--timing` reports cost.
-4. **Open before searching again.** After a search, read one returned range
-   before issuing another search or a grep. A grep is justified only by a
-   literal you already hold; rewriting a hit into a grep throws away the ranking
-   you just paid for.
-5. If the top chunks are wrong, requery with the vocabulary the results actually
-   used. The index holds the code's words, and their words are often not the
-   user's.
+```text
+ 1 100  src/search/index/mod.rs:117-167  candidates  · The `SearchIndex`: add chunks…
+ 2  97  src/output.rs:44-59  ranked  · How a result set is rendered…
+also: src/search/index/mod.rs:168-181  candidate_depth
+next: related src/search/index/mod.rs:117
+```
+
+1. **The list is the map.** Every hit is one line: `path:start-end`, then the
+   names it declares, then its file's purpose. Read the whole list before
+   opening anything; the answer is often a range you have not read yet.
+2. **Read the printed range, and pass its numbers to your reader.** Every line
+   gives `path:start-end`; open *that span* — `offset`/`limit`, or
+   `sed -n 'START,ENDp'` — rather than the bare path. A bare-path read costs what
+   having no tool costs, and the search output is then paid for on top: in one
+   measured run ten of eleven reads were whole files, so the tool's own answer
+   was pure extra context. The range is the declaration the hit belongs to, not
+   the three lines that matched. Every line of the block carries its own number:
+   quote those rather than counting them off a range. When you read a range
+   yourself, read it numbered (`cat -n`, `grep -n`) — a citation is the one thing
+   arithmetic over an unnumbered page gets wrong.
+3. **`also:` names the other declarations in the same file.** The ranking often
+   picks a neighbour of the declaration you asked for, so read the `also:` range
+   that matches your question — still a range, never the file. It is the
+   difference between a fifth and three fifths of answers being pointed at
+   directly on a real checkout.
+4. **`next:` is the move to make**, with the exact argument: `related` on the
+   hit that scored. Use it to walk to callers, callees and siblings.
+5. **Ranks are reading order, not probability.** `--explain` adds the retrieval
+   rank and every multiplier, `--json` carries `results` and a `plan` of ranges
+   per file, `--all-chunks` prints every hit's block at about five times the
+   bytes. There is **no `--agent` flag** — the compact view is the default; the
+   flag was retired and passing it costs a failed call and a retry.
+6. **Open before searching again.** A grep is justified only by a literal you
+   already hold; rewriting a hit into a grep throws away the ranking you paid
+   for. If the chunks are wrong, requery with the words the results used.
 
 ## Command shape
 
 The first argument is always a subcommand — `search`, `related`, `batch` (one
-query per stdin line, loading the index once), `index`, `clear` — so
+query per stdin line, loading the index once), `orient`, `index`, `clear` — so
 a query that happens to be a command word is still searchable. `search`
 reindexes a stale snapshot by itself.
 
 ```sh
 os search "how are sessions persisted"
-os search "how are sessions persisted" --agent
-os search "how is the retry policy designed" --filter docs
-printf 'first phrasing\nsecond phrasing\n' | os batch
+printf 'first query\nsecond query\n' | os batch
 os related src/session.ts:120-160 -k 5
-os --repo-dir ~/other/checkout --session-dir ~/logs search "retry logic"
+os --repo-dir ~/other/checkout search "retry logic"
 ```
 
-`-k` caps output (10 files for `search`, 5 for `related`). Text output keeps one
-hit per file and prints every matched block; `--agent` prints only the top
-block, and `--all-chunks` keeps repeats of a file and prints every body. Pipe
-through `head` knowingly. Sessions keep one hit per turn, not per day's file.
-
-`index` builds or refreshes the snapshot and prints its size; `clear` deletes
-it (safe — the next search rebuilds). A `session` hit can be a tool call or a
-tool result as well as prose — `ToolCall: bash cargo test ...` answers "what was
-run", `ToolResult: bash ...` carries the head and tail of the output, so an
-error's verdict is at the end of the chunk. Session results can contain private
-conversation text — review before sharing.
+`-k` caps output (10 files for `search`, 5 for `related`); text output keeps one
+hit per file and ends with the `next:` command. `index` rebuilds the snapshot,
+`clear` deletes it (safe — the next search rebuilds). A `session` hit can be a
+tool call or a result as well as prose: `ToolResult: bash ...` carries the head
+and tail, so an error's verdict is at the end. Session text can hold private
+conversation — review before sharing.

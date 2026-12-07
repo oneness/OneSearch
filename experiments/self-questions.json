@@ -1,0 +1,470 @@
+[
+  {
+    "query": "where is the snapshot cache file path built",
+    "source": "code",
+    "expected_path": "src/search/index/persist/snapshot.rs",
+    "line": 57,
+    "anchor": "pub fn cache_path(corpus: &Corpus) -> PathBuf {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "where is the snapshot checksum computed",
+    "source": "code",
+    "expected_path": "src/search/index/codec.rs",
+    "line": 244,
+    "anchor": "let checksum = blake3::hash(out);",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how are test files recognised by name",
+    "source": "code",
+    "expected_path": "src/search/ranking/penalties.rs",
+    "line": 54,
+    "anchor": "fn is_test_file(file: &str) -> bool {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how does the tool decide a query is a symbol",
+    "source": "code",
+    "expected_path": "src/search/ranking/mod.rs",
+    "line": 43,
+    "anchor": "pub fn classify(query: &str) -> QueryClass {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "where is the progress line redrawn on the terminal",
+    "source": "code",
+    "expected_path": "src/progress.rs",
+    "line": 104,
+    "anchor": "fn redraw(line: &str) {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a session log split into records",
+    "source": "code",
+    "expected_path": "src/search/index/session.rs",
+    "line": 100,
+    "anchor": "pub fn chunk_jsonl(content: &str, path: &str, code_root: Option<&Path>) -> Vec<Chunk> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a long tool result clipped",
+    "source": "code",
+    "expected_path": "src/search/index/session.rs",
+    "line": 312,
+    "anchor": "pub(super) fn clip(text: &str) -> String {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how are extra session stores added to a corpus",
+    "source": "code",
+    "expected_path": "src/search/index/persist/corpus.rs",
+    "line": 42,
+    "anchor": "pub fn checkout_with(root: impl Into<PathBuf>, sessions: Vec<PathBuf>) -> Self {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "where does the command line reject a bare query",
+    "source": "code",
+    "expected_path": "src/main.rs",
+    "line": 306,
+    "anchor": "clap::error::ErrorKind::MissingSubcommand",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a read plan range merged",
+    "source": "code",
+    "expected_path": "src/output.rs",
+    "line": 224,
+    "anchor": "fn merge_ranges(mut ranges: Vec<PlanRange>) -> Vec<PlanRange> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a hit widened to the declaration it belongs to",
+    "source": "code",
+    "expected_path": "src/search/expand.rs",
+    "line": 77,
+    "anchor": "pub(crate) fn span(&self, hit: &Chunk) -> Option<Span> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "where is a file purpose line read from",
+    "source": "code",
+    "expected_path": "src/search/expand.rs",
+    "line": 146,
+    "anchor": "fn purpose_line(content: &str) -> Option<String> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "what multiplier damps a test path",
+    "source": "code",
+    "expected_path": "src/search/ranking/penalties.rs",
+    "line": 15,
+    "anchor": "pub fn multiplier(path: &str) -> f32 {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is the name match boost computed",
+    "source": "code",
+    "expected_path": "src/search/ranking/boosting.rs",
+    "line": 137,
+    "anchor": "pub fn name_match_multiplier(query: &str, chunk: &Chunk) -> f32 {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is the candidate depth chosen",
+    "source": "code",
+    "expected_path": "src/search/index/mod.rs",
+    "line": 168,
+    "anchor": "fn candidate_depth(&self, class: ranking::QueryClass, top_k: usize) -> usize {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a query tokenized into identifier components",
+    "source": "code",
+    "expected_path": "src/search/index/bm25/tokenize.rs",
+    "line": 95,
+    "anchor": "fn split_word(word: &str, emphasis: usize, lower: &mut String, emit: &mut impl FnMut(&str)) {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is the code half of a refresh walked",
+    "source": "code",
+    "expected_path": "src/search/index/persist/build.rs",
+    "line": 114,
+    "anchor": "pub(super) fn refresh_code(&mut self, root: &Path) -> Result<()> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how does the cache decide a snapshot is reusable",
+    "source": "code",
+    "expected_path": "src/search/index/persist/mod.rs",
+    "line": 83,
+    "anchor": "fn lexical_policy(config: &Config) -> String {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "where is a session turn located in the index",
+    "source": "code",
+    "expected_path": "src/search/index/mod.rs",
+    "line": 211,
+    "anchor": "pub fn resolve_chunk(&self, file_path: &str, line: u32) -> Option<usize> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a related chunk found from a seed",
+    "source": "code",
+    "expected_path": "src/search/index/mod.rs",
+    "line": 243,
+    "anchor": "pub fn find_related(",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "which files are treated as metadata rather than code",
+    "source": "code",
+    "expected_path": "src/search/content.rs",
+    "line": 65,
+    "anchor": "pub fn is_metadata(path: &str) -> bool {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how does a filter reject a chunk it may not return",
+    "source": "code",
+    "expected_path": "src/search/filter.rs",
+    "line": 29,
+    "anchor": "pub fn allows(self, chunk: &Chunk) -> bool {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "when does a search need the session logs indexed",
+    "source": "code",
+    "expected_path": "src/search/filter.rs",
+    "line": 48,
+    "anchor": "pub fn needs_sessions(self) -> bool {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how many threads does an index build use",
+    "source": "code",
+    "expected_path": "src/search/index/parallel.rs",
+    "line": 23,
+    "anchor": "pub(crate) fn worker_count(items: usize) -> usize {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is work spread across threads",
+    "source": "code",
+    "expected_path": "src/search/index/parallel.rs",
+    "line": 39,
+    "anchor": "pub(crate) fn map_parallel<State, Item, Output>(",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a number written into the snapshot bytes",
+    "source": "code",
+    "expected_path": "src/search/index/codec.rs",
+    "line": 73,
+    "anchor": "fn put_u32(out: &mut Vec<u8>, value: u32) {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is the snapshot turned into bytes",
+    "source": "code",
+    "expected_path": "src/search/index/codec.rs",
+    "line": 186,
+    "anchor": "pub fn encode(",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a declaration recognised from one line of source",
+    "source": "code",
+    "expected_path": "src/search/chunking/declarations.rs",
+    "line": 26,
+    "anchor": "pub(crate) fn declaration(line: &str) -> Option<(&str, &str)> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how are declarations pulled out of a chunk text",
+    "source": "code",
+    "expected_path": "src/search/chunking/declarations.rs",
+    "line": 53,
+    "anchor": "pub(crate) fn from_text(content: &str) -> Vec<Declaration> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is the span around a matched line found in source",
+    "source": "code",
+    "expected_path": "src/search/answer.rs",
+    "line": 74,
+    "anchor": "pub fn span(source: &str, path: &str, line: usize, innermost: bool) -> Option<(usize, usize)> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a file and line target parsed",
+    "source": "code",
+    "expected_path": "src/location.rs",
+    "line": 12,
+    "anchor": "pub fn parse(target: &str) -> anyhow::Result<(String, u32)> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a path made relative to the checkout",
+    "source": "code",
+    "expected_path": "src/location.rs",
+    "line": 35,
+    "anchor": "pub fn normalize(path: &str, repo: &Path) -> String {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is elapsed time recorded in a phase timer",
+    "source": "code",
+    "expected_path": "src/timing.rs",
+    "line": 58,
+    "anchor": "pub fn add(&mut self, elapsed: Duration) {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is the percentage bar drawn as characters",
+    "source": "code",
+    "expected_path": "src/progress.rs",
+    "line": 132,
+    "anchor": "fn bar(ratio: f64) -> String {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how does the tool tell which agent wrote a session log",
+    "source": "code",
+    "expected_path": "src/search/index/session/agents/mod.rs",
+    "line": 29,
+    "anchor": "pub(super) fn detect(content: &str) -> Option<Format> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a tool call rendered as a searchable line",
+    "source": "code",
+    "expected_path": "src/search/index/session/agents/mod.rs",
+    "line": 164,
+    "anchor": "fn tool_text(name: &str, targets: &str) -> String {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is an entry key written into the snapshot",
+    "source": "code",
+    "expected_path": "src/search/index/entry_key.rs",
+    "line": 87,
+    "anchor": "pub(crate) fn encode(&self) -> (u8, &str) {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a session log keyed from its path",
+    "source": "code",
+    "expected_path": "src/search/index/entry_key.rs",
+    "line": 47,
+    "anchor": "pub fn session(path: &Path) -> Result<Self> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a path checked to be inside the repository root",
+    "source": "code",
+    "expected_path": "src/search/index/entry_key.rs",
+    "line": 63,
+    "anchor": "pub fn within_root(path: &Path, root: &Path) -> bool {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a source file cut into blocks",
+    "source": "code",
+    "expected_path": "src/search/chunking/mod.rs",
+    "line": 20,
+    "anchor": "pub fn chunk(content: &str, path: &str) -> Result<Vec<Chunk>> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how large can one code block be",
+    "source": "code",
+    "expected_path": "src/search/chunking/mod.rs",
+    "line": 11,
+    "anchor": "pub const MAX_CHARS: usize = 750;",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "which grammar is picked for a file extension",
+    "source": "code",
+    "expected_path": "src/search/languages.rs",
+    "line": 155,
+    "anchor": "pub fn grammar(ext: &str) -> Option<Language> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "which keywords count as callable",
+    "source": "code",
+    "expected_path": "src/search/languages.rs",
+    "line": 187,
+    "anchor": "pub fn is_callable(keyword: &str) -> bool {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "where does the snapshot cache directory come from",
+    "source": "code",
+    "expected_path": "src/search/index/persist/snapshot.rs",
+    "line": 41,
+    "anchor": "pub(super) fn cache_dir() -> PathBuf {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is the configuration summarised for the cache key",
+    "source": "code",
+    "expected_path": "src/search/index/persist/snapshot.rs",
+    "line": 30,
+    "anchor": "fn config_string(config: &Config) -> String {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a stored lexical index refused when it cannot be trusted",
+    "source": "code",
+    "expected_path": "src/search/index/bm25.rs",
+    "line": 208,
+    "anchor": "pub fn restore(snapshot: Bm25Snapshot, params: Bm25Params) -> Option<Self> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how are index parts built on several cores merged",
+    "source": "code",
+    "expected_path": "src/search/index/bm25.rs",
+    "line": 159,
+    "anchor": "pub fn merge(parts: Vec<Self>, params: Bm25Params) -> Option<Self> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a term rarity weighted",
+    "source": "code",
+    "expected_path": "src/search/index/bm25.rs",
+    "line": 289,
+    "anchor": "let idf =",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a code-like token scored as an anchor",
+    "source": "code",
+    "expected_path": "src/search/ranking/anchors.rs",
+    "line": 42,
+    "anchor": "fn score(token: &str, backticked: bool) -> Option<i32> {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how many code-like names are taken from one query",
+    "source": "code",
+    "expected_path": "src/search/ranking/anchors.rs",
+    "line": 12,
+    "anchor": "const MAX_ANCHORS: usize = 12;",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how is a rebuild seeded from the previous run",
+    "source": "code",
+    "expected_path": "src/search/index/persist/build.rs",
+    "line": 97,
+    "anchor": "pub(super) fn new(config: Config, old: BTreeMap<EntryKey, codec::FileEntry>) -> Self {",
+    "top_k": 1,
+    "kind": "natural-language"
+  },
+  {
+    "query": "how much is documentation damped for a natural language question",
+    "source": "code",
+    "expected_path": "src/search/ranking/penalties.rs",
+    "line": 13,
+    "anchor": "const METADATA_MULTIPLIER: f32 = 0.5;",
+    "top_k": 1,
+    "kind": "natural-language"
+  }
+]
