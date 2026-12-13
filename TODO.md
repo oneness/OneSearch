@@ -5,3 +5,4 @@
 - [ ] **Seperate Code and Prose indexing** ?
 - [ ] **Support Popular coding agents session indexing** ?
 - [ ] **Do more research on BM25 tuning** ?
+- [ ] **https://wasp.sh/blog/2026/12/03/should-you-read-ai-code**
